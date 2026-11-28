@@ -1,5 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../features/ai/domain/agent/chat_persistence.dart';
+import '../../features/branches/data/branch_api.dart';
 import '../../features/branches/data/branch_scope.dart';
 import '../../features/core_business/data/local_directory/directory_database.dart';
 import '../../features/core_business/data/local_directory/directory_pilot.dart';
@@ -74,6 +76,9 @@ Future<BackupSpace?> resolveBackupSpace(BackupRead read, BackupKind kind) async 
       section: MediaSection.business,
       dbPath: DirectoryDatabase.filePath(await businessDirectoryRoot(), scope.workspace),
       dbKeyHex: key,
+      // With every run: the account's branches (id + name, so a restore after
+      // a reset brings them back) and the Business Sara conversation.
+      extras: () => businessBackupExtras(read),
       accountKey: () => read(accountBackupKeysProvider).business(scope.workspace.organizationId),
     );
   } catch (_) {
@@ -90,3 +95,26 @@ final backupSchedulerProvider = Provider<void>((ref) {
           if (await resolveBackupSpace(ref.read, k) case final s?) s,
       ]);
 });
+
+/// Business data kept outside the ledger, saved with every backup run.
+Future<Map<String, dynamic>> businessBackupExtras(BackupRead read) async {
+  final out = <String, dynamic>{};
+  try {
+    final rows = await read(branchApiProvider).list().timeout(const Duration(seconds: 6));
+    out['branches'] = [
+      for (final b in rows)
+        if (b['id'] != null && b['is_archived'] != true) {'id': '${b['id']}', 'name': '${b['name'] ?? ''}'},
+    ];
+  } catch (_) {
+    // Offline: the next run adds them.
+  }
+  try {
+    final user = read(currentUserProvider)?.id;
+    if (user != null) {
+      out['sara_business'] = [
+        for (final m in await ChatPersistence.instance.loadMessages('${user}_business')) m.toJson(),
+      ];
+    }
+  } catch (_) {}
+  return out;
+}

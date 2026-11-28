@@ -6987,5 +6987,9 @@
   "si4ChangeRole": "Its place in FYONA",
   "si4ChangeWhat": "Field",
   "si4ChangeBefore": "Before (system)",
-  "si4ChangeAfter": "After (Sara)"
+  "si4ChangeAfter": "After (Sara)",
+  "bk2Err_rejected": "This backup cannot be used here ({why}).",
+  "bk2Err_denied": "Cannot restore now: open a branch (not «All branches») as the account owner, then try again.",
+  "bk2Err_disk": "A problem with the device storage: {why}",
+  "bk2ErrGenericWhy": "The operation failed ({why}). Try again; if it repeats, send us the problem name."
 }

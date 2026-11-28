@@ -346,6 +346,25 @@ extension BusinessSyncEngine on DirectoryDatabase {
         await txn.delete(_syncState, where: "key NOT IN ('replica_id', 'author_user', 'author_name')");
       });
 
+  /// Every branch that has records in this database (a whole-account
+  /// backup copy holds all of the account's branches).
+  Future<Set<String>> branchesWithData() => _transactionRaw((txn) async {
+        final out = <String>{};
+        final tables = [
+          for (final r in await txn.rawQuery(
+              "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'android_%'"))
+            r['name'] as String,
+        ];
+        for (final t in tables) {
+          final cols = await txn.rawQuery('PRAGMA table_info("$t")');
+          if (!cols.any((c) => c['name'] == 'branch_id')) continue;
+          for (final r in await txn.rawQuery('SELECT DISTINCT branch_id AS b FROM "$t" WHERE branch_id IS NOT NULL')) {
+            out.add('${r['b']}');
+          }
+        }
+        return out;
+      });
+
   /// Who appears as the author of the operations made on this device.
   Future<void> syncSetAuthor({required String userId, required String name}) =>
       _transactionRaw((txn) async {

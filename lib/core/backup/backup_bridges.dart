@@ -130,24 +130,52 @@ abstract final class BackupBridges {
       'status': 'active', 'business_setup_completed': true,
       'sections': {'business': {'active': true, 'end_date': DateTime.now().add(const Duration(days: 1)).toIso8601String()}},
     });
-    final grant = BusinessLedgerAccess(access, {BusinessLedgerAction.manageBackup});
-    final archive = File('${work.path}/branch.fybackup');
-    final code = BusinessBackupCode.generate();
+    // The whole account (owner, 28-11): every branch in the copy comes back,
+    // the one the user is in first. Each branch goes through the app's own
+    // branch restore (verified, all or nothing, only into an empty branch);
+    // a branch that already holds the same backup is simply left as it is.
+    final inCopy = await copy.withSync(access, (db) => db.branchesWithData());
+    final order = [access.branchId, ...inCopy.where((b) => b != access.branchId)];
+    BusinessBackupRestore? mine;
     try {
-      // Same archive format and rules as a branch backup, but no 64 MB cap:
-      // SQLite copies the rows page by page on disk.
-      await copy.withLedger(grant, () => access, (l) => l.captureBackup(grant,
-          id: const Uuid().v4(), destination: archive, code: code, allowed: allowed,
-          maxBytes: businessBackupRebuildMaxBytes));
-      await copy.close();
-      // The copy is no longer needed: free its disk space before the restore.
-      for (final f in [copyFile, '$copyFile-journal', '$copyFile-wal', '$copyFile-shm']) {
-        if (File(f).existsSync()) File(f).deleteSync();
+      for (var i = 0; i < order.length; i++) {
+        final scope = DirectoryAccess(
+          workspace: access.workspace,
+          branchId: order[i],
+          readable: {for (final k in DirectoryPartyKind.values) if (access.canRead(k)) k},
+          writable: {for (final k in DirectoryPartyKind.values) if (access.canCreate(k)) k},
+          financialCutover: access.financialCutover,
+          member: access.member,
+        );
+        if (i > 0) {
+          await copy.remember(scope, {
+            'status': 'active', 'business_setup_completed': true,
+            'sections': {'business': {'active': true, 'end_date': DateTime.now().add(const Duration(days: 1)).toIso8601String()}},
+          });
+        }
+        final grant = BusinessLedgerAccess(scope, {BusinessLedgerAction.manageBackup});
+        final archive = File('${work.path}/branch-$i.fybackup');
+        final code = BusinessBackupCode.generate();
+        // Same archive format and rules as a branch backup, but no 64 MB
+        // cap: SQLite copies the rows page by page on disk.
+        await copy.withLedger(grant, () => scope, (l) => l.captureBackup(grant,
+            id: const Uuid().v4(), destination: archive, code: code, allowed: allowed,
+            maxBytes: businessBackupRebuildMaxBytes));
+        void progress(double f) => onProgress?.call('applying', (i + f) / order.length);
+        try {
+          final r = await live.withLedger(grant, () => scope,
+              (l) => l.restoreBackup(grant, source: archive, code: code, allowed: allowed,
+                  maxBytes: businessBackupRebuildMaxBytes, onProgress: onProgress == null ? null : progress));
+          if (i == 0) mine = r;
+        } on BusinessBackupRejected catch (e) {
+          // Another branch that already has its records here: kept as it is
+          // (never doubled). The branch the user is in must restore.
+          if (i == 0 || e.problem != BusinessBackupProblem.notEmpty) rethrow;
+        } finally {
+          if (await archive.exists()) await archive.delete();
+        }
       }
-      return await live.withLedger(grant, () => access,
-          (l) => l.restoreBackup(grant, source: archive, code: code, allowed: allowed,
-              maxBytes: businessBackupRebuildMaxBytes,
-              onProgress: onProgress == null ? null : (f) => onProgress('applying', f)));
+      return mine!;
     } finally {
       await copy.close();
       if (await work.exists()) await work.delete(recursive: true);

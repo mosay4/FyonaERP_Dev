@@ -1,9 +1,15 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../shared/providers/current_user_provider.dart';
+import '../../../features/branches/data/branch_epoch.dart';
+import '../../../features/branches/data/branch_api.dart';
+import '../../../features/ai/domain/agent/chat_persistence.dart';
 import '../../../features/core_business/data/local_directory/directory_database.dart';
+import '../../../features/core_business/data/local_directory/directory_scope.dart';
 import '../../../features/core_business/data/local_directory/directory_pilot.dart';
 import '../../../features/core_business/data/local_ledger/business_local_backups.dart';
 import '../../../features/core_business/presentation/providers/business_backup_provider.dart';
@@ -69,8 +75,12 @@ class _BusinessBackupHomeState extends ConsumerState<BusinessBackupHome> {
     if (e is NotEnoughSpace) return _t('bk2NoSpace', {'mb': '${e.missingMb}'});
     if (e is BackupRestoreFailure) return _t('bk2Err_${e.code}');
     if (e is BusinessBackupRejected && e.problem == BusinessBackupProblem.notEmpty) return _t('bk2Err_not_empty');
+    if (e is BusinessBackupRejected) return _t('bk2Err_rejected', {'why': e.problem.name});
+    if (e is DirectoryAccessDenied) return _t('bk2Err_denied');
     if (e is SocketException) return _t('bkhOffline');
-    return _t('bk2ErrGeneric');
+    if (e is FileSystemException) return _t('bk2Err_disk', {'why': e.osError?.message ?? e.message});
+    // Never silent: the kind of problem is named (to fix it precisely).
+    return _t('bk2ErrGenericWhy', {'why': '${e.runtimeType}'});
   }
 
   Future<bool> _verify(String reason) async =>
@@ -216,6 +226,19 @@ class _BusinessBackupHomeState extends ConsumerState<BusinessBackupHome> {
         final copy = item.device != null
             ? await _c.restoreDeviceFile(space, item.device!, onProgress: stage)
             : await _c.rebuild(space, item.cloud!, onProgress: stage);
+        // The account's branches come back first (after a reset only the
+        // first one is left), then every branch's records, then Sara.
+        final branches = [
+          for (final b in (copy.extras?['branches'] as List?) ?? const [])
+            if (b is Map) Map<String, dynamic>.from(b),
+        ];
+        if (branches.isNotEmpty) {
+          try {
+            await ref.read(branchApiProvider).restoreDeviceBranches(branches);
+          } catch (_) {
+            // Offline: the records still come back; the branch list follows.
+          }
+        }
         final r = await BackupBridges.applyBusiness(
           copyPath: copy.path,
           dbKeyHex: space.dbKeyHex,
@@ -224,6 +247,9 @@ class _BusinessBackupHomeState extends ConsumerState<BusinessBackupHome> {
           allowed: () => backupBusinessAllowed(ref.read, scope),
           onProgress: stage,
         );
+        await _restoreSara(copy.extras?['sara_business']);
+        ref.invalidate(branchesProvider);
+        ref.read(branchEpochProvider.notifier).state++;
         if (r.alreadyRestored) m.stage(_t('bk2AlreadyRestored'), 1);
       });
     } catch (_) {
@@ -232,6 +258,24 @@ class _BusinessBackupHomeState extends ConsumerState<BusinessBackupHome> {
       if (mounted) setState(() => _busy = false);
       await _load();
     }
+  }
+
+  /// The Business Sara conversation from the backup: messages not here yet
+  /// are added (never twice), in their order.
+  Future<void> _restoreSara(Object? saved) async {
+    final user = ref.read(currentUserProvider)?.id;
+    if (user == null || saved is! List || saved.isEmpty) return;
+    try {
+      final key = '${user}_business';
+      final now = await ChatPersistence.instance.loadMessages(key);
+      final seen = {for (final m in now) jsonEncode(m.toJson())};
+      final back = [
+        for (final raw in saved)
+          if (raw is Map && !seen.contains(jsonEncode(raw))) ChatPersistMessage.fromJson(Map<String, dynamic>.from(raw)),
+      ];
+      if (back.isEmpty) return;
+      await ChatPersistence.instance.saveMessages(key, [...back, ...now]);
+    } catch (_) {}
   }
 
   /// An older branch file (.fyonabiz): the business's own key first; a file

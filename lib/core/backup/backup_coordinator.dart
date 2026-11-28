@@ -244,7 +244,11 @@ class BackupCoordinator {
           m['last_error'] = r.error;
         }
         await _save(space.id, m);
-        if (m['cloud'] == true && r.backupId != null) await _push(space, m, sets, r.backupId!);
+        // Every run sends what FYONA SERVER does not have yet — also when
+        // nothing changed now but an earlier upload failed (offline): the
+        // server copy always catches up with the device.
+        final current = r.backupId ?? (r.state['id'] as String?);
+        if (m['cloud'] == true && current != null && r.error == null) await _push(space, m, sets, current);
         return BackupStatus(m);
       });
 

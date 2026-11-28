@@ -405,6 +405,28 @@ void main() {
       expect(await c.refreshDeviceFile(s), isNull);
     });
 
+    test('offline when the data changed: the next run (nothing new) still brings FYONA SERVER up to date', () async {
+      final s = await spaceWith(accountA);
+      final c = BackupCoordinator(remoteFor: (_) => cloud, root: () async => Directory('${dir.path}/catchup'));
+      await c.ensureEnabled(s);
+      await write(s.dbPath, "INSERT INTO t VALUES (60, 'v', 1)");
+      await c.runNow(s);
+      final first = Map.of(cloud.objects);
+      cloud.down = true;
+      await write(s.dbPath, "INSERT INTO t VALUES (61, 'w', 2)");
+      expect((await c.runNow(s)).cloudError, isNotNull);
+      cloud.down = false;
+      // No new change, but the server copy catches up.
+      final st = await c.runNow(s);
+      expect(st.cloudError, isNull);
+      expect(cloud.objects.length, greaterThan(first.length));
+      final set = (await c.listSets(s)).firstWhere((x) => x.cloud);
+      final copy = await c.rebuild(s, BackupSetInfo(id: set.id, local: false, cloud: true, bytes: set.bytes));
+      final db = await openLedgerFile(copy.path, '');
+      expect((await db.rawQuery('SELECT COUNT(*) AS n FROM t WHERE id IN (60, 61)')).single['n'], 2);
+      await db.close();
+    });
+
     test('a cloud backup deleted by the user is gone; the next run starts a complete new one', () async {
       final s = await spaceWith(accountA);
       final c = BackupCoordinator(remoteFor: (_) => cloud, root: () async => Directory('${dir.path}/del'));

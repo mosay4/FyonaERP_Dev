@@ -325,9 +325,18 @@ async def reset_all_business(
         # each employee's copy of this workspace) to empty its copy. The
         # server's own branches are emptied around the device branches.
         from app.domain.services import business_relay as relay
-        keep = set((await db.execute(text(
-            f"SELECT branch_id FROM {qa_business_ledger.SCOPE_TABLE} WHERE organization_id = :o"
-        ), {"o": UUID(org_id)})).scalars().all())
+        # Only the first branch stays (as the account was when it was
+        # created); the others are deleted, with their registration, and
+        # come back with a restore of a backup (restore-device-branches).
+        registered = (await db.execute(text(
+            f"SELECT branch_id, slot FROM {qa_business_ledger.SCOPE_TABLE} "
+            "WHERE organization_id = :o ORDER BY slot"
+        ), {"o": UUID(org_id)})).all()
+        keep = {registered[0].branch_id} if registered else set()
+        for row in registered[1:]:
+            for table in ("public.fyona_qa_directory_scope", qa_business_ledger.SCOPE_TABLE):
+                await db.execute(text(f"DELETE FROM {table} WHERE organization_id = :o AND branch_id = :b"),
+                                 {"o": UUID(org_id), "b": row.branch_id})
         conn = await db.connection()
         await relay.install(conn)
         told = await relay.reset_organization(
@@ -350,6 +359,61 @@ async def reset_all_business(
         raise HTTPException(status_code=400, detail=str(e))
     await db.commit()
     return ok(svc.branch_dict(branch), "تم تصفير حساب الأعمال بالكامل")
+
+
+class RestoredBranch(BaseModel):
+    id: UUID
+    name: str = Field(min_length=1, max_length=120)
+
+
+class RestoreBranchesIn(BaseModel):
+    branches: List[RestoredBranch] = Field(max_length=2)
+
+
+@router.post("/restore-device-branches", summary="إرجاع فروع الجهاز من نسخة احتياطية")
+async def restore_device_branches(
+    body: RestoreBranchesIn,
+    org_id: str = Depends(get_current_org_id),
+    user_id: UUID = Depends(get_current_user_uuid),
+    db: AsyncSession = Depends(get_db),
+):
+    """A backup of the whole account is restored after a reset: its branches
+    (only id and name; the data stays on the device) come back with the
+    same ids, registered on the device store again (two at most, as when
+    they were made). Branches that exist are left as they are."""
+    owner = await _require_owner(db, user_id, org_id)
+    org = UUID(org_id)
+    if not await qa_business_ledger.contains_registered_ledger(db, org):
+        raise HTTPException(409, detail="لا يوجد دفتر أعمال على الجهاز")
+    from app.domain.services.branch_service import clean_branch_name
+    restored = []
+    for b in body.branches:
+        branch = (await db.execute(select(Branch).where(Branch.id == b.id))).scalar_one_or_none()
+        if branch is not None and branch.organization_id != org:
+            raise HTTPException(403, detail="غير مصرح")
+        if branch is None:
+            branch = Branch(id=b.id, organization_id=org, name=clean_branch_name(b.name) or b.name,
+                            is_default=False, is_active=True, is_archived=False)
+            db.add(branch)
+            await db.flush()
+        slots = (await db.execute(text(
+            f"SELECT branch_id, slot FROM {qa_business_ledger.SCOPE_TABLE} WHERE organization_id = :o"
+        ), {"o": org})).all()
+        if any(r.branch_id == b.id for r in slots):
+            restored.append(str(b.id))
+            continue
+        free = next((n for n in (1, 2) if n not in {r.slot for r in slots}), None)
+        if free is None:
+            continue
+        params = {"organization": org, "account": owner.id, "branch": b.id, "slot": free}
+        for table in ("public.fyona_qa_directory_scope", qa_business_ledger.SCOPE_TABLE):
+            await db.execute(text(f"""
+                INSERT INTO {table} (organization_id, account_id, branch_id, slot)
+                VALUES (:organization, :account, :branch, :slot) ON CONFLICT DO NOTHING
+            """), params)
+        restored.append(str(b.id))
+    await db.commit()
+    return ok({"branches": restored})
 
 
 @router.post("/{branch_id}/image", summary="تحديث صورة الفرع")

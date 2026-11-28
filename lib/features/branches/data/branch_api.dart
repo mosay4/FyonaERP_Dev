@@ -496,6 +496,15 @@ class BranchApi {
     return Map<String, dynamic>.from(_data(r) as Map? ?? {});
   }
 
+  /// A whole-account backup restored after a reset: its branches (id and
+  /// name) come back on the server with the same ids.
+  Future<void> restoreDeviceBranches(List<Map<String, dynamic>> branches) async {
+    if (branches.isEmpty) return;
+    await _client.post('/branches/restore-device-branches', data: {
+      'branches': [for (final b in branches.take(2)) {'id': b['id'], 'name': b['name']}],
+    });
+  }
+
   Future<void> deletePermanently(String id) =>
       _localChange(id, {'deleted': true});
 
