@@ -627,6 +627,16 @@ final class LocalCommerceBridge {
 
   /// Product management in the original body contract, with category links
   /// scoped to the same branch transaction.
+  /// A smart import writes thousands of products: while [quiet] is on,
+  /// the screens are not told after every one (and nothing is read back);
+  /// they are refreshed once when it ends ([endQuiet]).
+  bool quiet = false;
+
+  void endQuiet() {
+    quiet = false;
+    _operationsChanged?.call();
+  }
+
   Future<Map<String, dynamic>> createProduct(Map<String, dynamic> body) async {
     const permissions = ['inventory', 'inventory.add'];
     final created = await _run(
@@ -655,6 +665,7 @@ final class LocalCommerceBridge {
       ),
     );
     _require(permissions);
+    if (quiet) return {'id': '${created['id']}'};
     _operationsChanged?.call();
     return _productRow('${created['id']}');
   }
@@ -1486,6 +1497,10 @@ final class LocalInventoryApi extends InventoryApi {
   /// Only the Falcon's analysis goes to the server (the figures come from
   /// this phone; the server keeps no stock data).
   final ApiClient _network;
+
+  /// Smart import: no screen refresh per product; once at the end.
+  void beginQuietImport() => _bridge.quiet = true;
+  void endQuietImport() => _bridge.endQuiet();
 
   /// Figures and summary on this phone; only the compact summary is sent.
   late final FalconDeviceRunner _falcon = FalconDeviceRunner(

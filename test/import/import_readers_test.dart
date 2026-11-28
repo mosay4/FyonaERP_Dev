@@ -170,6 +170,12 @@ void main() {
     test('nested archive, too many entries, XML entities, unknown encoding, empty', () async {
       await refused('n.zip', _zip({'inner.zip': _zip({'a.csv': utf8.encode('a\n1')})}), 'nested');
       await refused('many.zip', _zip({for (var i = 0; i < 2001; i++) 'f$i.csv': utf8.encode('a\n1')}), 'bomb');
+      // Thousands of pictures next to one table are fine (FYONA's own export
+      // has a picture per product).
+      final pics = File('${dir.path}/pics.zip')
+        ..writeAsBytesSync(_zip({'p.csv': utf8.encode('name,image\nقلم,p1.png'), for (var i = 0; i < 3000; i++) 'img/p$i.png': [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]}));
+      expect((await readImportFile(pics)).single.name, contains('p.csv'));
+      expect((await readImportImages(pics)).names.length, 3000);
       await refused('e.xml', utf8.encode('<?xml version="1.0"?><!DOCTYPE l [<!ENTITY a "aaaa"><!ENTITY b "&a;&a;&a;">]><r><x>&b;</x><x>&b;</x></r>'), 'format');
       await refused('w.csv', [0x43, 0xC7, 0xE1, 0x0A, 0xE3, 0xCD], 'encoding');
       await refused('e.csv', [], 'empty');

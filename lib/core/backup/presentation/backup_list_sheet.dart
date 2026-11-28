@@ -44,8 +44,11 @@ typedef BackupDelete = Future<List<BackupListItem>> Function(List<BackupListItem
 /// trash button switches to selection: pick any backups and delete them.
 class BackupListSheet extends StatefulWidget {
   const BackupListSheet(
-      {super.key, required this.title, required this.icon, required this.items, required this.empty, this.onDelete});
+      {super.key, required this.title, required this.icon, required this.items, required this.empty, this.onDelete, this.header});
   final String title;
+
+  /// Shown above the list (e.g. pausing copies in this place).
+  final Widget? header;
   final IconData icon;
   final List<BackupListItem> items;
   final String empty;
@@ -56,7 +59,8 @@ class BackupListSheet extends StatefulWidget {
       required IconData icon,
       required List<BackupListItem> items,
       required String empty,
-      BackupDelete? onDelete}) {
+      BackupDelete? onDelete,
+      Widget? header}) {
     for (var i = 0; i < items.length; i++) {
       items[i].serial = i + 1;
     }
@@ -66,7 +70,8 @@ class BackupListSheet extends StatefulWidget {
       backgroundColor: AppColors.background,
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
       builder: (_) =>
-          BackupListSheet(title: title, icon: icon, items: items.reversed.toList(), empty: empty, onDelete: onDelete),
+          BackupListSheet(
+              title: title, icon: icon, items: items.reversed.toList(), empty: empty, onDelete: onDelete, header: header),
     );
   }
 
@@ -157,6 +162,8 @@ class _BackupListSheetState extends State<BackupListSheet> {
                       ),
             ]),
           ),
+          if (widget.header != null && !_selecting)
+            Padding(padding: const EdgeInsets.fromLTRB(14, 0, 14, 6), child: widget.header!),
           if (items.isEmpty)
             Padding(
               padding: const EdgeInsets.all(28),

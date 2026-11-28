@@ -5,6 +5,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../accounting_export_writer.dart';
+import '../../../features/core_business/data/local_directory/directory_scope.dart';
+import '../../../features/core_business/data/local_directory/directory_database.dart';
+import '../../../features/branches/data/branch_scope.dart';
+import '../../../features/branches/data/branch_api.dart';
+import '../../backup/presentation/backup_message.dart';
 import '../../../features/core_business/data/local_directory/directory_pilot.dart';
 import '../../config/app_config.dart';
 import '../../localization/app_localizations.dart';
@@ -73,6 +79,54 @@ class _AccountingExportPageState extends ConsumerState<AccountingExportPage> {
   final Set<String> _parts = {'parties', 'stock'};
   bool _images = true;
   bool _busy = false;
+  ExportFormat _format = ExportFormat.xlsx;
+  ExportLayout _layout = ExportLayout.fyona;
+
+  /// The branches with records on this phone (id → name); null = the one
+  /// the user is in. «جميع الفروع»: every one of them in one file.
+  Map<String, String> _branches = const {};
+  String? _branch; // null: all branches (only offered with more than one)
+
+  @override
+  void initState() {
+    super.initState();
+    _loadBranches();
+  }
+
+  Future<void> _loadBranches() async {
+    final scope = ref.read(businessLocalLedgerScopeProvider);
+    if (scope == null) return;
+    try {
+      final here = await ref.read(directoryPilotStoreProvider).withSync(scope, (db) => db.branchesWithData());
+      final names = <String, String>{};
+      try {
+        for (final b in await ref.read(branchApiProvider).list().timeout(const Duration(seconds: 6))) {
+          names['${b['id']}'] = '${b['name'] ?? ''}';
+        }
+      } catch (_) {}
+      final all = {scope.branchId, ...here};
+      if (!mounted) return;
+      setState(() {
+        _branches = {for (final id in all) id: names[id] ?? (id == scope.branchId ? (BranchScope.branchName ?? id) : id)};
+        _branch = scope.branchId;
+      });
+    } catch (_) {}
+  }
+
+  DirectoryAccess _scopeOf(DirectoryAccess base, String id) => DirectoryAccess(
+        workspace: base.workspace,
+        branchId: id,
+        readable: {for (final k in DirectoryPartyKind.values) if (base.canRead(k)) k},
+        writable: {for (final k in DirectoryPartyKind.values) if (base.canCreate(k)) k},
+        financialCutover: base.financialCutover,
+      );
+
+  String get _ext => switch (_format) { ExportFormat.xlsx => 'xlsx', ExportFormat.csv => 'zip', ExportFormat.json => 'json' };
+  String get _mime => switch (_format) {
+        ExportFormat.xlsx => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        ExportFormat.csv => 'application/zip',
+        ExportFormat.json => 'application/json',
+      };
   String? _done;
   int _warnings = 0;
 
@@ -103,7 +157,7 @@ class _AccountingExportPageState extends ConsumerState<AccountingExportPage> {
     try {
       final base = await getTemporaryDirectory();
       // One Excel workbook: opens in any accounting program (not a ZIP).
-      final name = 'FYONA-${_t('axFile_${_kind.name}')}-${_day(_cutoff)}.xlsx';
+      final name = 'FYONA-${_t('axFile_${_kind.name}')}-${_day(_cutoff)}.$_ext';
       final r = await exportBusinessAccounting(
         store: ref.read(directoryPilotStoreProvider),
         access: scope,
@@ -115,26 +169,38 @@ class _AccountingExportPageState extends ConsumerState<AccountingExportPage> {
         images: _images && _hasStock,
         appVersion: AppConfig.appVersion,
         only: _sheets,
+        format: _format,
+        layout: _layout,
+        branches: _branch == null
+            ? [for (final e in _branches.entries) (_scopeOf(scope, e.key), e.value)]
+            : _branch == scope.branchId
+                ? null
+                : [(_scopeOf(scope, _branch!), _branches[_branch] ?? '')],
       );
       if (!mounted) return;
       setState(() {
         _done = r.file.path;
         _warnings = r.result.warnings.length;
       });
-      await Share.shareXFiles(
-          [XFile(r.file.path, mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')],
-          text: name);
+      await Share.shareXFiles([XFile(r.file.path, mimeType: _mime)], text: name);
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text(_t('axFailed'), style: const TextStyle(fontFamily: _font)),
-          backgroundColor: AppColors.danger,
-        ));
+        showBackupMessage(context, _t('axFailed'), kind: BackupMessageKind.error);
       }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
+
+  Widget _choice(String key, IconData icon, String label, bool on, VoidCallback onTap) => ChoiceChip(
+        key: Key(key),
+        avatar: Icon(icon, size: 18, color: on ? Colors.white : AppColors.primary),
+        label: Text(label, style: TextStyle(fontFamily: _font, fontWeight: FontWeight.w700, color: on ? Colors.white : null)),
+        selected: on,
+        selectedColor: AppColors.primary,
+        showCheckmark: false,
+        onSelected: _busy ? null : (_) => onTap(),
+      );
 
   Widget _kindCard(ExportKind k, IconData icon) {
     final on = _kind == k;
@@ -219,7 +285,40 @@ class _AccountingExportPageState extends ConsumerState<AccountingExportPage> {
                           ]),
                         ),
                 ),
-                const SizedBox(height: 6),
+                if (_branches.length > 1) ...[
+                  const SizedBox(height: 6),
+                  Text(_t('axBranch'), style: const TextStyle(fontFamily: _font, fontSize: 15, fontWeight: FontWeight.w800)),
+                  const SizedBox(height: 8),
+                  Wrap(spacing: 8, runSpacing: 8, children: [
+                    _choice('ax-branch-all', Icons.hub_rounded, _t('axAllBranches'), _branch == null,
+                        () => setState(() => _branch = null)),
+                    for (final e in _branches.entries)
+                      _choice('ax-branch-${e.key}', Icons.storefront_rounded, e.value, _branch == e.key,
+                          () => setState(() => _branch = e.key)),
+                  ]),
+                  const SizedBox(height: 12),
+                ],
+                Text(_t('axFormat'), style: const TextStyle(fontFamily: _font, fontSize: 15, fontWeight: FontWeight.w800)),
+                const SizedBox(height: 8),
+                Wrap(spacing: 8, runSpacing: 8, children: [
+                  _choice('ax-format-xlsx', Icons.grid_on_rounded, 'Excel (.xlsx)', _format == ExportFormat.xlsx,
+                      () => setState(() => _format = ExportFormat.xlsx)),
+                  _choice('ax-format-csv', Icons.table_rows_rounded, 'CSV', _format == ExportFormat.csv,
+                      () => setState(() => _format = ExportFormat.csv)),
+                  _choice('ax-format-json', Icons.data_object_rounded, 'JSON', _format == ExportFormat.json,
+                      () => setState(() => _format = ExportFormat.json)),
+                ]),
+                const SizedBox(height: 12),
+                Text(_t('axLayout'), style: const TextStyle(fontFamily: _font, fontSize: 15, fontWeight: FontWeight.w800)),
+                const SizedBox(height: 4),
+                Text(_t('axLayoutHint'), style: TextStyle(fontFamily: _font, fontSize: 12, color: AppColors.textSecondary)),
+                const SizedBox(height: 8),
+                Wrap(spacing: 8, runSpacing: 8, children: [
+                  for (final l in ExportLayout.values)
+                    _choice('ax-layout-${l.name}', Icons.swap_horiz_rounded, _t('axLayout_${l.name}'), _layout == l,
+                        () => setState(() => _layout = l)),
+                ]),
+                const SizedBox(height: 12),
                 Container(
                   decoration: BoxDecoration(
                       color: AppColors.surface, borderRadius: BorderRadius.circular(18), border: Border.all(color: AppColors.border)),
@@ -260,7 +359,7 @@ class _AccountingExportPageState extends ConsumerState<AccountingExportPage> {
                         ]),
                       ),
                       IconButton(
-                        onPressed: () => Share.shareXFiles([XFile(_done!, mimeType: 'application/zip')]),
+                        onPressed: () => Share.shareXFiles([XFile(_done!, mimeType: _mime)]),
                         icon: const Icon(Icons.share_rounded, color: AppColors.success),
                       ),
                     ]),

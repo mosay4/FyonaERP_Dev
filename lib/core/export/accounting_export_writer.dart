@@ -21,18 +21,30 @@ import 'package:archive/archive_io.dart';
 /// never sit in memory; the workbook is packed in a background isolate
 /// from the files. Text that a spreadsheet would run as a formula
 /// (`= + - @` …) is kept as text.
+/// The file the export is written as.
+enum ExportFormat { xlsx, csv, json }
+
+/// Column names: FYONA's own, or those another program's import expects.
+enum ExportLayout { fyona, odoo, quickbooks, zoho }
+
 class AccountingExportWriter {
   AccountingExportWriter({
     required this.work,
     required this.sheets,
     required this.numeric,
     required this.arabic,
+    this.format = ExportFormat.xlsx,
+    this.layout = ExportLayout.fyona,
   });
 
   final Directory work;
   final Map<String, List<String>> sheets;
   final Set<String> numeric;
   final bool arabic;
+  final ExportFormat format;
+  final ExportLayout layout;
+  final _csv = <String, IOSink>{};
+  final _json = <String, IOSink>{};
 
   static const maxSheetRows = 1048575; // Excel limit minus the header row
 
@@ -49,10 +61,18 @@ class AccountingExportWriter {
     if (_open) return;
     _open = true;
     await Directory('${work.path}/xl').create(recursive: true);
+    await Directory('${work.path}/csv').create(recursive: true);
     for (final s in sheets.keys) {
       rows[s] = 0;
       _xml[s] = [];
-      _newPart(s);
+      if (format == ExportFormat.xlsx) _newPart(s);
+      if (format == ExportFormat.csv) {
+        final sink = File('${work.path}/csv/${_fileName(s)}.csv').openWrite();
+        sink.add(const [0xEF, 0xBB, 0xBF]); // BOM: Excel reads UTF-8 (Arabic)
+        sink.write('${sheets[s]!.map((c) => _csvCell(_header(c))).join(',')}\r\n');
+        _csv[s] = sink;
+      }
+      if (format == ExportFormat.json) _json[s] = File('${work.path}/$s.jsonl').openWrite();
     }
   }
 
@@ -93,6 +113,19 @@ class AccountingExportWriter {
   Future<void> add(String sheet, List<Object?> values) async {
     await _start();
     final cols = sheets[sheet]!;
+    if (format != ExportFormat.xlsx) {
+      String v(int i) => _text(i < values.length ? values[i] : null);
+      if (format == ExportFormat.csv) {
+        _csv[sheet]!.write('${[for (var i = 0; i < cols.length; i++) _csvCell(v(i))].join(',')}\r\n');
+      } else {
+        _json[sheet]!.writeln(jsonEncode({
+          for (var i = 0; i < cols.length; i++)
+            _header(cols[i]): numeric.contains(cols[i]) && _number.hasMatch(v(i)) ? num.parse(v(i)) : (v(i).isEmpty ? null : v(i)),
+        }));
+      }
+      rows[sheet] = rows[sheet]! + 1;
+      return;
+    }
     var part = _xml[sheet]!.last;
     if (part.rows >= maxSheetRows) {
       _newPart(sheet);
@@ -136,6 +169,8 @@ class AccountingExportWriter {
 
   Future<File> finish(File out, Map<String, Object?> details, {Map<String, File> files = const {}}) async {
     await _start();
+    if (format == ExportFormat.csv) return _finishCsv(out, details, files);
+    if (format == ExportFormat.json) return _finishJson(out, details);
     final parts = [for (final l in _xml.values) ...l];
     final media = <String>[]; // xl/media/imageN.ext ← file
     final mediaOf = <String, int>{};
@@ -189,6 +224,65 @@ class AccountingExportWriter {
     return out;
   }
 
+  /// CSV: one file per table (UTF-8, Excel-ready), the pictures, and the
+  /// file details — in one ZIP (CSV is one table per file by nature).
+  Future<File> _finishCsv(File out, Map<String, Object?> details, Map<String, File> files) async {
+    for (final s in _csv.values) {
+      await s.flush();
+      await s.close();
+    }
+    final info = File('${work.path}/csv/${arabic ? 'معلومات الملف' : 'File details'}.txt');
+    await info.writeAsString([
+      for (final e in {...details, 'sheets': rows}.entries) '${e.key}: ${e.value is String ? e.value : jsonEncode(e.value)}',
+    ].join('\n'));
+    await out.parent.create(recursive: true);
+    final entries = <String, String>{
+      for (final s in sheets.keys) '${_fileName(s)}.csv': '${work.path}/csv/${_fileName(s)}.csv',
+      info.uri.pathSegments.last: info.path,
+      for (final e in files.entries) e.key: e.value.path,
+    };
+    final path = out.path;
+    await Isolate.run(() => _buildZip(path, entries));
+    return out;
+  }
+
+  /// JSON: one file, every table as a list of records, with the details.
+  Future<File> _finishJson(File out, Map<String, Object?> details) async {
+    for (final s in _json.values) {
+      await s.flush();
+      await s.close();
+    }
+    await out.parent.create(recursive: true);
+    final sink = out.openWrite();
+    sink.write('{"details":${jsonEncode({...details, 'sheets': rows})},"tables":{');
+    var first = true;
+    for (final s in sheets.keys) {
+      sink.write('${first ? '' : ','}${jsonEncode(_fileName(s))}:[');
+      first = false;
+      var row = true;
+      await for (final line in File('${work.path}/$s.jsonl').openRead().transform(utf8.decoder).transform(const LineSplitter())) {
+        if (line.isEmpty) continue;
+        sink.write(row ? line : ',$line');
+        row = false;
+      }
+      sink.write(']');
+    }
+    sink.write('}}');
+    await sink.flush();
+    await sink.close();
+    return out;
+  }
+
+  String _fileName(String sheet) => _safeSheet(_sheetTitle(sheet));
+
+  static String _csvCell(String v) {
+    var s = v;
+    // A cell starting with = + - @ runs as a formula in spreadsheets.
+    if (s.isNotEmpty && '=+-@\t\r'.contains(s[0]) && !_number.hasMatch(s)) s = "'$s";
+    if (s.contains(RegExp('[",\r\n]')) || s.startsWith(' ') || s.endsWith(' ')) s = '"${s.replaceAll('"', '""')}"';
+    return s;
+  }
+
   static String? _pictureExt(File f) {
     try {
       final raf = f.openSync();
@@ -201,7 +295,28 @@ class AccountingExportWriter {
     return null;
   }
 
-  String _header(String key) => (arabic ? _ar : _en)[key] ?? key;
+  String _header(String key) =>
+      _presets[layout]?[key] ?? (layout == ExportLayout.fyona && arabic ? _ar : _en)[key] ?? key;
+
+  /// The column names other programs' imports expect (customers/suppliers,
+  /// products); the rest keep FYONA's English names.
+  static const _presets = <ExportLayout, Map<String, String>>{
+    ExportLayout.odoo: {
+      'name': 'Name', 'phone': 'Phone', 'email': 'Email', 'currency': 'Currency', 'balance_cutoff': 'Opening Balance',
+      'barcode': 'Barcode', 'sku': 'Internal Reference', 'unit': 'Unit of Measure', 'quantity_cutoff': 'Quantity On Hand',
+      'avg_cost': 'Cost', 'kind': 'Contact Type', 'branch': 'Company',
+    },
+    ExportLayout.quickbooks: {
+      'name': 'Display Name', 'phone': 'Phone', 'email': 'Email', 'currency': 'Currency', 'balance_cutoff': 'Opening Balance',
+      'barcode': 'Barcode', 'sku': 'SKU', 'unit': 'Unit', 'quantity_cutoff': 'Quantity On Hand', 'avg_cost': 'Purchase Cost',
+      'kind': 'Type', 'branch': 'Location',
+    },
+    ExportLayout.zoho: {
+      'name': 'Display Name', 'phone': 'Phone', 'email': 'EmailID', 'currency': 'Currency Code',
+      'balance_cutoff': 'Opening Balance', 'barcode': 'UPC', 'sku': 'SKU', 'unit': 'Unit', 'quantity_cutoff': 'Opening Stock',
+      'avg_cost': 'Purchase Rate', 'kind': 'Contact Type', 'branch': 'Branch',
+    },
+  };
   String _sheetTitle(String key) => (arabic ? _arSheets : _enSheets)[key] ?? key;
 
   static String _safeSheet(String s) {
@@ -243,7 +358,7 @@ class AccountingExportWriter {
     'discount': 'الخصم', 'tax_rate': 'نسبة الضريبة', 'payment_id': 'معرف الدفعة', 'method': 'طريقة الدفع',
     'payment_currency': 'عملة الدفع', 'original': 'المبلغ الأصلي', 'applied': 'المبلغ المطبق', 'debt_currency': 'عملة الدين',
     'exchange_rate': 'سعر الصرف', 'return_id': 'معرف المرتجع', 'date_time': 'التاريخ والوقت', 'delta': 'المبلغ',
-    'balance_after': 'الرصيد بعد الحركة', 'reference': 'المرجع',
+    'balance_after': 'الرصيد بعد الحركة', 'reference': 'المرجع', 'branch': 'الفرع',
   };
   static const _en = {
     'account_id': 'Account ID', 'bank': 'Bank', 'account_name': 'Account name', 'account_number': 'Account number',
@@ -259,7 +374,7 @@ class AccountingExportWriter {
     'tax_rate': 'Tax rate', 'payment_id': 'Payment ID', 'method': 'Method', 'payment_currency': 'Payment currency',
     'original': 'Original amount', 'applied': 'Applied amount', 'debt_currency': 'Debt currency',
     'exchange_rate': 'Exchange rate', 'return_id': 'Return ID', 'date_time': 'Date and time', 'delta': 'Amount',
-    'balance_after': 'Balance after', 'reference': 'Reference',
+    'balance_after': 'Balance after', 'reference': 'Reference', 'branch': 'Branch',
   };
 }
 
@@ -378,4 +493,16 @@ Future<void> _buildXlsx(String path, List<String> sheetFiles, List<String> names
   }
   await enc.close();
   dir.deleteSync(recursive: true);
+}
+
+Future<void> _buildZip(String path, Map<String, String> entries) async {
+  final enc = ZipFileEncoder()..create(path, level: 6);
+  for (final e in entries.entries) {
+    final input = InputFileStream(e.value);
+    final f = ArchiveFile.stream(e.key, input);
+    if (e.key.startsWith('images/')) f.compression = CompressionType.none;
+    enc.addArchiveFile(f);
+    await input.close();
+  }
+  await enc.close();
 }

@@ -151,7 +151,7 @@ const _nameHints = <TableRole, List<String>>{
   TableRole.products: ['product', 'item', 'stock', 'inventory', 'goods', 'article', 'منتج', 'منتجات', 'صنف', 'اصناف', 'مواد', 'مخزون', 'بضاع'],
   TableRole.accounts: ['account', 'bank', 'cash', 'wallet', 'treasury', 'حساب', 'حسابات', 'بنك', 'بنوك', 'صندوق', 'صناديق', 'خزين', 'خزنه'],
   TableRole.history: ['invoice', 'sale', 'purchase', 'order', 'payment', 'receipt', 'voucher', 'transaction', 'journal', 'return',
-      'movement', 'entry', 'entries', 'ledger', 'expense', 'income', 'مصروف', 'مصاريف', 'ايراد', 'فاتور', 'فواتير', 'مبيع', 'مشتري', 'سند', 'سندات', 'دفع', 'مدفوع', 'قبض', 'حرك', 'مرتجع', 'قيود'],
+      'movement', 'move', 'entry', 'entries', 'ledger', 'expense', 'income', 'مصروف', 'مصاريف', 'ايراد', 'فاتور', 'فواتير', 'مبيع', 'مشتري', 'سند', 'سندات', 'دفع', 'مدفوع', 'قبض', 'حرك', 'مرتجع', 'قيود'],
   TableRole.unsupported: ['employee', 'staff', 'salary', 'payroll', 'attendance', 'leave', 'asset', 'user', 'role', 'permission',
       'setting', 'config', 'log', 'session', 'task', 'project', 'contract', 'warranty', 'subscription', 'plan', 'maintenance',
       'work order', 'equipment', 'vehicle', 'ticket', 'appointment', 'booking', 'reservation', 'audit', 'notification', 'message',

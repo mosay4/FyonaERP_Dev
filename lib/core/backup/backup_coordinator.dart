@@ -53,6 +53,9 @@ class BackupStatus {
   final Map<String, dynamic> raw;
   bool get enabled => raw['enabled'] == true;
   bool get cloud => raw['cloud'] == true;
+
+  /// Copies kept on this device (on unless the user paused them).
+  bool get device => raw['device'] != false;
   bool get media => raw['media'] != false;
   int? get lastOkAt => (raw['last_ok'] as num?)?.toInt();
   int? get cloudOkAt => (raw['cloud_ok'] as num?)?.toInt();
@@ -290,6 +293,15 @@ class BackupCoordinator {
     Future<void> tick() async {
       try {
         for (final s in await spaces()) {
+          // On by default for every account, unless the user turned it off.
+          final m = await _load(s.id);
+          if (m['enabled'] != true && m['user_off'] != true) {
+            try {
+              await ensureEnabled(s);
+            } catch (_) {
+              // Needs the account key once (online): tried again next tick.
+            }
+          }
           final st = await runNow(s);
           if (st.enabled) await refreshDeviceFile(s);
         }
@@ -477,7 +489,7 @@ class BackupCoordinator {
   /// "Back up now" writes a file.
   Future<DeviceBackupFile?> refreshDeviceFile(BackupSpace space, {DateTime? now}) async {
     final m = await _load(space.id);
-    if (m['enabled'] != true || m['device_dirty'] != true || m['last_error'] != null) return null;
+    if (m['enabled'] != true || m['device'] == false || m['device_dirty'] != true || m['last_error'] != null) return null;
     final last = (m['device_at'] as num?)?.toInt() ?? 0;
     final t = (now ?? DateTime.now()).millisecondsSinceEpoch;
     if (t - last < deviceEvery.inMilliseconds) return null;
@@ -493,12 +505,16 @@ class BackupCoordinator {
 
   /// Keeps the newest local set as one file in the FYONA folder (it
   /// survives reinstalling the app); the 3 newest files are kept.
-  Future<DeviceBackupFile?> saveToDevice(BackupSpace space, {BackupProgress? onProgress, bool replaceNewest = false}) async {
-    // Only a file the automatic refresh wrote itself is replaced: a copy
-    // made with "Back up now" (or kept before a reset) is never overwritten.
-    final auto = (await _load(space.id))['device_auto_name'];
-    final newest = replaceNewest ? (await deviceFiles(space)).firstOrNull : null;
-    final before = newest != null && newest.name == auto ? newest : null;
+  Future<DeviceBackupFile?> saveToDevice(BackupSpace space,
+      {BackupProgress? onProgress, bool replaceNewest = false, bool force = false}) async {
+    // The latest copy follows the data (automatic run and "Back up now"
+    // update it); a NEW copy is only made by "Create a new copy" (or kept
+    // before a reset): those are never overwritten afterwards.
+    final m0 = await _load(space.id);
+    if (m0['device'] == false && !force) return null; // paused by the user
+    final latest = m0['device_latest'];
+    final newest = replaceNewest ? (await deviceFiles(space)).where((f) => f.name == latest).firstOrNull : null;
+    final before = newest;
     final sets = (await listSets(space)).where((s) => s.local).toList();
     if (sets.isEmpty) return null;
     final set = sets.first;
@@ -517,11 +533,7 @@ class BackupCoordinator {
       final m = await _load(space.id);
       m['device_at'] = DateTime.now().millisecondsSinceEpoch;
       m.remove('device_dirty');
-      if (replaceNewest) {
-        m['device_auto_name'] = name;
-      } else {
-        m.remove('device_auto_name');
-      }
+      m['device_latest'] = name;
       await _save(space.id, m);
     });
     if (before != null && before.name != name) {
@@ -543,9 +555,40 @@ class BackupCoordinator {
   Future<void> startNewSet(String id) => _lock(id).synchronized(() async {
         final m = await _load(id);
         (m['state'] as Map?)?.remove('id');
-        m.remove('device_auto_name');
+        m.remove('device_latest');
         await _save(id, m);
       });
+
+  /// Pauses / resumes keeping copies on this device or on FYONA SERVER
+  /// (each on its own; the other goes on).
+  Future<void> setPlace(String id, {bool? device, bool? server}) => _lock(id).synchronized(() async {
+        final m = await _load(id);
+        if (device != null) m['device'] = device;
+        if (server != null) m['cloud'] = server;
+        await _save(id, m);
+      });
+
+  /// The user turned automatic backup off themselves (it is on by default
+  /// otherwise: [start] turns it on for every account that has not).
+  Future<void> setUserOff(String id, bool off) => _lock(id).synchronized(() async {
+        final m = await _load(id);
+        m['user_off'] = off;
+        await _save(id, m);
+      });
+
+  /// "Create a new copy" on FYONA SERVER: a new numbered set holding the
+  /// whole account; later updates go into it.
+  Future<BackupStatus> newServerCopy(BackupSpace space) async {
+    await startNewSet(space.id);
+    return runNow(space, force: true);
+  }
+
+  /// "Create a new copy" on this device: a new numbered file holding the
+  /// whole account; later updates go into it.
+  Future<DeviceBackupFile?> newDeviceCopy(BackupSpace space, {BackupProgress? onProgress}) async {
+    await runNow(space, force: true);
+    return saveToDevice(space, onProgress: onProgress, force: true);
+  }
 
   /// Deletes the backup [id] from FYONA cloud. The set the schedule is
   /// still writing starts over as a new set on the next run, so the cloud

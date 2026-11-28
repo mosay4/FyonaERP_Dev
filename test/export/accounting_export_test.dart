@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fyona_flutter/core/backup/backup_worker.dart';
 import 'package:fyona_flutter/core/config/directory_pilot_build.dart';
 import 'package:fyona_flutter/core/export/accounting_export_service.dart';
+import 'package:fyona_flutter/core/export/accounting_export_writer.dart';
 import 'package:fyona_flutter/core/import/import_plan.dart';
 import 'package:fyona_flutter/core/import/import_source.dart';
 import 'package:fyona_flutter/core/media/media_store.dart';
@@ -318,6 +319,35 @@ void main() {
     for (final key in (past.manifest['parts'] as List).cast<String>()) {
       expect(past.table(key).length, (past.manifest['sheets'] as Map)[key] + 1, reason: key);
     }
+  });
+
+  test('all branches in one file (each row with its branch); CSV, JSON and another program\'s column names', () async {
+    final a = branch(_id()), b = branch(_id());
+    for (final (s, name) in [(a, 'أ'), (b, 'ب')]) {
+      await store.remember(s, _entitlement());
+      final g = BusinessLedgerAccess(s, BusinessLedgerAction.values.toSet());
+      await store.withLedger(g, () => s, (l) => l.addPartyWithOpeningDebt(g, DirectoryPartyKind.customer,
+          commandId: _id(), name: 'عميل $name', amountMinor: 1000, currency: 'SAR'));
+    }
+    Future<File> run(ExportFormat f, {ExportLayout layout = ExportLayout.fyona}) async =>
+        (await exportBusinessAccounting(store: store, access: a, cutoff: DateTime.now(), arabic: true,
+                work: Directory('${root.path}/w-${f.name}'), into: File('${root.path}/all-${f.name}-${layout.name}.${f.name}'),
+                media: media, format: f, layout: layout, only: {'opening_parties'},
+                branches: [(a, 'فرع أ'), (b, 'فرع ب')]))
+            .file;
+    // JSON: one file, every record with its branch.
+    final json = jsonDecode(await (await run(ExportFormat.json)).readAsString()) as Map;
+    final rows = ((json['tables'] as Map).values.single as List).cast<Map>();
+    expect({for (final r in rows) r['الفرع']: r['الاسم']}, {'فرع أ': 'عميل أ', 'فرع ب': 'عميل ب'});
+    // CSV: a table per file, UTF-8 with BOM.
+    final zip = ZipDecoder().decodeBytes((await run(ExportFormat.csv)).readAsBytesSync());
+    final csv = zip.files.firstWhere((f) => f.name.endsWith('.csv'));
+    final bytes = csv.content as List<int>;
+    expect(bytes.sublist(0, 3), [0xEF, 0xBB, 0xBF]);
+    expect(utf8.decode(bytes.sublist(3)), allOf(contains('فرع أ'), contains('عميل ب')));
+    // Zoho Books: the column names its import expects.
+    final zoho = _Export(await run(ExportFormat.xlsx, layout: ExportLayout.zoho));
+    expect(zoho.table('opening_parties').first, containsAll(['Branch', 'Display Name', 'Opening Balance', 'Currency Code']));
   });
 
   test('100 000 invoices: streamed export, bounded memory (measured)', () async {

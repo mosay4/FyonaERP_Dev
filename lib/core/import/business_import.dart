@@ -219,6 +219,19 @@ class BusinessImporter {
     }
     final total = preview.ready;
     var done = 0;
+    // What each row created, written in groups (one disk write per 200 rows
+    // instead of one per row). A crash loses nothing: the rows' command ids
+    // make a resumed import find what they already saved.
+    final items = <Map<String, Object?>>[];
+    Future<void> flush() async {
+      if (items.isEmpty) return;
+      final batch = db.batch();
+      for (final i in items) {
+        batch.insert('import_items', i, conflictAlgorithm: ConflictAlgorithm.ignore);
+      }
+      items.clear();
+      await batch.commit(noResult: true);
+    }
     final g = _grant;
     skippedRows.clear();
     // A row FYONA's own rules still refuse (the review checks the same
@@ -253,10 +266,10 @@ class BusinessImporter {
               currency: r.currency,
             )));
         if (res != null) {
-          await db.insert('import_items', {
+          items.add({
             'batch_id': id, 'kind': 'party', 'entity_id': '${res['party_id']}', 'party_kind': r.kind,
             'opening_id': res['invoice_id'], 'row_no': r.row,
-          }, conflictAlgorithm: ConflictAlgorithm.ignore);
+          });
           // Its balances in other currencies: one opening debt each, as the
           // card screen adds them (recordOpeningDebt).
           final ref = DirectoryPartyReference(scope: access, kind: kind, id: '${res['party_id']}');
@@ -270,14 +283,15 @@ class BusinessImporter {
                   currency: cur,
                 )));
             if (open != null) {
-              await db.insert('import_items', {
+              items.add({
                 'batch_id': id, 'kind': 'opening', 'entity_id': '${open['invoice_id']}', 'party_kind': r.kind,
                 'opening_id': '${res['party_id']}', 'row_no': r.row,
-              }, conflictAlgorithm: ConflictAlgorithm.ignore);
+              });
             }
           }
         }
         if (++done % 200 == 0 || done == total) {
+          await flush();
           await db.update('import_batches', {'rows_done': done}, where: 'id = ?', whereArgs: [id]);
           onProgress?.call(done, total);
         }
@@ -299,10 +313,10 @@ class BusinessImporter {
                   description: 'رصيد مستورد — ${r.name}',
                 )));
             if (moved != null) {
-              await db.insert('import_items', {
+              items.add({
                 'batch_id': id, 'kind': 'cash', 'entity_id': cmd, 'opening_id': cashId, 'row_no': r.row,
                 'amount_minor': r.amountMinor,
-              }, conflictAlgorithm: ConflictAlgorithm.ignore);
+              });
             }
           }
         } else {
@@ -318,11 +332,12 @@ class BusinessImporter {
                 // As the banks screen: one account per bank, currency and type.
                 managed: true,
               )));
-          if (res != null) await db.insert('import_items', {
+          if (res != null) items.add({
             'batch_id': id, 'kind': 'account', 'entity_id': '${res['id']}', 'opening_id': cmd, 'row_no': r.row,
-          }, conflictAlgorithm: ConflictAlgorithm.ignore);
+          });
         }
         if (++done % 200 == 0 || done == total) {
+          await flush();
           await db.update('import_batches', {'rows_done': done}, where: 'id = ?', whereArgs: [id]);
           onProgress?.call(done, total);
         }
@@ -383,20 +398,28 @@ class BusinessImporter {
           if (r.barcodes[b] == r.barcode) continue;
           await row(r.row, () => addBarcode!(pid, {'command_id': _uuid.v5(_ns, '$cmd|barcode|$b'), 'barcode': r.barcodes[b]}));
         }
-        await db.insert('import_items', {
+        items.add({
           'batch_id': id, 'kind': 'product', 'entity_id': '${created['id']}', 'row_no': r.row,
-        }, conflictAlgorithm: ConflictAlgorithm.ignore);
+        });
         if (++done % 200 == 0 || done == total) {
+          await flush();
           await db.update('import_batches', {'rows_done': done}, where: 'id = ?', whereArgs: [id]);
           onProgress?.call(done, total);
         }
       }
     }
     // The header row of an archive batch, for showing it later.
+    await flush();
+    // Rows FYONA refused while saving (with the reason): kept with the
+    // batch so the history says which ones and why.
+    final summary = jsonDecode('${(await registry.batch(id))?['summary'] ?? '{}'}') as Map;
+    final refused = Map<String, dynamic>.from((summary['refused'] as Map?) ?? const {})
+      ..addAll({for (final e in skippedRows.entries) '${e.key}': e.value});
     await db.update('import_batches', {
       'status': 'done',
       'rows_done': done,
       'finished_us': DateTime.now().toUtc().microsecondsSinceEpoch,
+      'summary': jsonEncode({...summary, 'refused': refused}),
     }, where: 'id = ?', whereArgs: [id]);
     onProgress?.call(total, total);
     return id;

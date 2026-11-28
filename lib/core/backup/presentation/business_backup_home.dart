@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../shared/providers/current_user_provider.dart';
+import '../../../features/personal/domain/services/backup_service.dart';
 import '../../../features/branches/data/branch_epoch.dart';
 import '../../../features/branches/data/branch_api.dart';
 import '../../../features/ai/domain/agent/chat_persistence.dart';
@@ -101,8 +102,74 @@ class _BusinessBackupHomeState extends ConsumerState<BusinessBackupHome> {
         final st = await _c.runNow(space, force: true);
         if (st.lastError != null) throw const BackupRestoreFailure('apply_failed');
         m.stage(_t('bkhStageDevice'), 0.6);
-        await _c.saveToDevice(space, onProgress: (_, d) => m.progress(0.6 + d * 0.38));
+        // Updates the latest copy (a new one only with «إنشاء نسخة جديدة»).
+        await _c.saveToDevice(space, replaceNewest: true, onProgress: (_, d) => m.progress(0.6 + d * 0.38));
         if (st.cloud && st.cloudError != null) m.stage(_t('bkhCloudLater'), 0.99);
+      });
+    } catch (_) {
+      // shown by the motion
+    } finally {
+      if (mounted) setState(() => _busy = false);
+      await _load();
+    }
+  }
+
+  /// «إنشاء نسخة جديدة»: on FYONA SERVER or on this device; a new numbered
+  /// copy of the whole account, and later updates go into it.
+  Future<void> _newCopy() async {
+    final space = _space;
+    if (space == null || _busy) return;
+    final server = await showModalBottomSheet<bool>(
+      context: context,
+      backgroundColor: AppColors.background,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Text(_t('bkhNewCopyWhere'), style: const TextStyle(fontFamily: _font, fontSize: 16, fontWeight: FontWeight.w800)),
+            const SizedBox(height: 4),
+            Text(_t('bkhNewCopyHint'), style: TextStyle(fontFamily: _font, fontSize: 12.5, color: AppColors.textSecondary)),
+            const SizedBox(height: 14),
+            Row(children: [
+              Expanded(
+                child: _Square(
+                    key: const Key('bkh-new-server'),
+                    icon: Icons.dns_rounded,
+                    title: _t('bkhNewOnServer'),
+                    color: const Color(0xFF1E5AA8),
+                    onTap: () => Navigator.pop(ctx, true)),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: _Square(
+                    key: const Key('bkh-new-device'),
+                    icon: Icons.phone_android_rounded,
+                    title: _t('bkhNewOnDevice'),
+                    color: const Color(0xFF9E1B32),
+                    onTap: () => Navigator.pop(ctx, false)),
+              ),
+            ]),
+          ]),
+        ),
+      ),
+    );
+    if (server == null || !mounted) return;
+    setState(() => _busy = true);
+    try {
+      await OperationMotion.run(context, kind: MotionKind.backup, doneText: _t('bkhNewCopyDone'), failureText: _failure,
+          work: (m) async {
+        m.stage(_t('bkhStagePreparing'), 0.05);
+        await _c.ensureEnabled(space);
+        if (server) {
+          m.stage(_t('bkhStageSaving'), 0.2);
+          final st = await _c.newServerCopy(space);
+          if (st.lastError != null) throw const BackupRestoreFailure('apply_failed');
+          if (st.cloudError != null) throw const BackupRestoreFailure('cloud_unavailable');
+        } else {
+          m.stage(_t('bkhStageDevice'), 0.2);
+          await _c.newDeviceCopy(space, onProgress: (_, d) => m.progress(0.2 + d * 0.78));
+        }
       });
     } catch (_) {
       // shown by the motion
@@ -116,6 +183,7 @@ class _BusinessBackupHomeState extends ConsumerState<BusinessBackupHome> {
     final space = _space;
     if (space == null) return;
     try {
+      await _c.setUserOff(space.id, !on);
       if (on) {
         await _c.ensureEnabled(space);
       } else {
@@ -147,6 +215,29 @@ class _BusinessBackupHomeState extends ConsumerState<BusinessBackupHome> {
         icon: Icons.phone_android_rounded,
         items: items,
         empty: _t('bkhNoDevice'),
+        header: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          _PlaceSwitch(
+            key: const Key('bkh-pause-device'),
+            title: _t('bkhKeepOnDevice'),
+            value: _status?.device ?? true,
+            onChanged: (v) async {
+              await _c.setPlace(space.id, device: v);
+              await _load();
+            },
+          ),
+          // After reinstalling the app, Android shows the files of the old
+          // install only once the FYONA ERP folder is granted (one time).
+          if (Platform.isAndroid)
+            TextButton.icon(
+              key: const Key('bkh-find-old'),
+              onPressed: () async {
+                Navigator.of(context).pop();
+                if (await BackupService.selectBackupFolder() != null) await _restoreFromDevice();
+              },
+              icon: const Icon(Icons.folder_open_rounded, size: 19),
+              label: Text(_t('bkhFindOld'), style: const TextStyle(fontFamily: _font, fontWeight: FontWeight.w700)),
+            ),
+        ]),
         onDelete: (picked) async => [
               for (final it in picked)
                 if (await _tryDelete(() => DeviceBackupFolder.delete(it.device!))) it,
@@ -174,6 +265,15 @@ class _BusinessBackupHomeState extends ConsumerState<BusinessBackupHome> {
         icon: Icons.cloud_rounded,
         items: items,
         empty: error ?? _t('bkhNoCloud'),
+        header: _PlaceSwitch(
+          key: const Key('bkh-pause-server'),
+          title: _t('bkhKeepOnServer'),
+          value: _status?.cloud ?? true,
+          onChanged: (v) async {
+            await _c.setPlace(space.id, server: v);
+            await _load();
+          },
+        ),
         onDelete: (picked) async => [
               for (final it in picked)
                 if (await _tryDelete(() => _c.deleteCloudSet(space, it.cloud!.id))) it,
@@ -377,6 +477,21 @@ class _BusinessBackupHomeState extends ConsumerState<BusinessBackupHome> {
             label: Text(_t('bkhNow'), style: const TextStyle(fontFamily: _font, fontSize: 16, fontWeight: FontWeight.w800)),
           ),
         ),
+        const SizedBox(height: 10),
+        SizedBox(
+          height: 48,
+          child: OutlinedButton.icon(
+            key: const Key('bkh-new-copy'),
+            style: OutlinedButton.styleFrom(
+              foregroundColor: AppColors.primary,
+              side: const BorderSide(color: AppColors.primary),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+            ),
+            onPressed: _busy || _space == null ? null : _newCopy,
+            icon: const Icon(Icons.add_circle_outline_rounded),
+            label: Text(_t('bkhNewCopy'), style: const TextStyle(fontFamily: _font, fontSize: 14.5, fontWeight: FontWeight.w800)),
+          ),
+        ),
         const SizedBox(height: 14),
         // The two ways to restore, side by side as squares, each in its
         // own colour (as the screen was before; owner, 28-11).
@@ -493,6 +608,39 @@ class _Hero extends StatelessWidget {
             ]),
           ),
         ]),
+      );
+}
+
+/// Keep copies in this place, or pause them (the other place goes on).
+class _PlaceSwitch extends StatefulWidget {
+  const _PlaceSwitch({super.key, required this.title, required this.value, required this.onChanged});
+  final String title;
+  final bool value;
+  final Future<void> Function(bool) onChanged;
+  @override
+  State<_PlaceSwitch> createState() => _PlaceSwitchState();
+}
+
+class _PlaceSwitchState extends State<_PlaceSwitch> {
+  late bool _on = widget.value;
+  @override
+  Widget build(BuildContext context) => Container(
+        decoration: BoxDecoration(
+          color: AppColors.surface,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: AppColors.border),
+        ),
+        child: SwitchListTile.adaptive(
+          dense: true,
+          value: _on,
+          title: Text(widget.title, style: const TextStyle(fontFamily: _font, fontWeight: FontWeight.w700, fontSize: 13.5)),
+          subtitle: Text(_on ? _t('bkhPlaceOn') : _t('bkhPlacePaused'),
+              style: TextStyle(fontFamily: _font, fontSize: 12, color: _on ? const Color(0xFF2E7D32) : const Color(0xFFB45309))),
+          onChanged: (v) async {
+            setState(() => _on = v);
+            await widget.onChanged(v);
+          },
+        ),
       );
 }
 

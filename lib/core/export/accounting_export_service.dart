@@ -24,21 +24,33 @@ Future<AccountingExportFile> exportBusinessAccounting({
   bool images = true,
   String appVersion = '',
   Set<String>? only,
+  ExportFormat format = ExportFormat.xlsx,
+  ExportLayout layout = ExportLayout.fyona,
+  /// Several branches in one file (each row says its branch); null: [access]
+  /// alone. Each is (its access, its name).
+  List<(DirectoryAccess, String)>? branches,
 }) async {
   if (access.member || !access.financialCutover) throw const DirectoryAccessDenied();
+  final targets = branches ?? [(access, '')];
+  if (targets.any((b) => b.$1.member || !b.$1.financialCutover || b.$1.workspace.storageId != access.workspace.storageId)) {
+    throw const DirectoryAccessDenied();
+  }
+  final multi = targets.length > 1;
   if (await work.exists()) await work.delete(recursive: true);
   await work.create(recursive: true);
-  final grant = BusinessLedgerAccess(access, {BusinessLedgerAction.readBank, BusinessLedgerAction.readDebt});
-  // Only the parts asked for (final balances, all, or chosen parts).
+  // Only the parts asked for (final balances, all, or chosen parts); with
+  // several branches every row starts with its branch.
   final sheets = {
     for (final e in businessExportSheets.entries)
-      if (only == null || only.contains(e.key)) e.key: e.value,
+      if (only == null || only.contains(e.key)) e.key: [if (multi) 'branch', ...e.value],
   };
   if (sheets.isEmpty) throw ArgumentError('nothing to export');
   if (!sheets.containsKey('opening_stock')) images = false;
-  final writer = AccountingExportWriter(work: work, sheets: sheets, numeric: businessExportNumeric, arabic: arabic);
+  final writer = AccountingExportWriter(
+      work: work, sheets: sheets, numeric: businessExportNumeric, arabic: arabic, format: format, layout: layout);
+  var branchName = '';
   Future<void> emit(String sheet, List<Object?> row) async {
-    if (sheets.containsKey(sheet)) await writer.add(sheet, row);
+    if (sheets.containsKey(sheet)) await writer.add(sheet, multi ? [branchName, ...row] : row);
   }
 
   String name(String ref, String productId) {
@@ -47,8 +59,22 @@ Future<AccountingExportFile> exportBusinessAccounting({
   }
 
   try {
-    final result = await store.withLedger(grant, () => access,
-        (l) => l.exportAccounting(grant, cutoff: cutoff, emit: emit, imageName: name));
+    BusinessExportResult? result;
+    final perBranch = <String, Object?>{};
+    for (final (scope, label) in targets) {
+      branchName = label;
+      final grant = BusinessLedgerAccess(scope, {BusinessLedgerAction.readBank, BusinessLedgerAction.readDebt});
+      final r = await store.withLedger(grant, () => scope,
+          (l) => l.exportAccounting(grant, cutoff: cutoff, emit: emit, imageName: name));
+      if (multi) perBranch[label.isEmpty ? scope.branchId : label] = r.toJson();
+      if (result == null) {
+        result = r;
+      } else {
+        result.warnings.addAll(r.warnings);
+        result.images.addAll(r.images);
+      }
+    }
+    result!;
     final files = <String, File>{};
     var missing = 0;
     var unsupported = 0;
@@ -76,7 +102,9 @@ Future<AccountingExportFile> exportBusinessAccounting({
       'scope': {'organization': access.workspace.organizationId, 'branch': access.branchId},
       'language': arabic ? 'ar' : 'en',
       'parts': sheets.keys.toList(),
+      'layout': layout.name,
       ...result.toJson(),
+      if (multi) 'branches': perBranch,
       'definitions': {
         'balance_cutoff': 'today\'s balance with every later movement taken back (end of the cut-off day, device time)',
         'remaining_cutoff': 'document total minus payments and returns dated on or before the cut-off',

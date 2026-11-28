@@ -387,17 +387,29 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 1100));
       final manual = await c.saveToDevice(s);
       expect(await c.deviceFiles(s), hasLength(2));
-      // A copy made by hand (or kept before a reset) is never replaced: the
-      // next automatic file is a new one, and then that one follows the data.
-      for (var round = 0; round < 2; round++) {
-        await Future<void>.delayed(const Duration(milliseconds: 1100));
-        await write(s.dbPath, "INSERT INTO t VALUES (${700 + round}, 'n', 1)");
-        await c.runNow(s);
-        expect(await c.refreshDeviceFile(s), isNotNull);
-        final names = (await c.deviceFiles(s)).map((f) => f.name).toList();
-        expect(names, contains(manual!.name));
-        expect(names, hasLength(3));
-      }
+      // That new copy is the latest now: the next updates go into it.
+      await Future<void>.delayed(const Duration(milliseconds: 1100));
+      await write(s.dbPath, "INSERT INTO t VALUES (700, 'n', 1)");
+      await c.runNow(s);
+      expect(await c.refreshDeviceFile(s), isNotNull);
+      final names = (await c.deviceFiles(s)).map((f) => f.name).toList();
+      expect(names, hasLength(2));
+      expect(names, isNot(contains(manual!.name)), reason: 'the latest copy was updated, not a third one added');
+      // A copy kept before a reset (startNewSet) is never replaced: the next
+      // update writes a new file.
+      final kept = names.first;
+      await c.startNewSet(s.id);
+      await Future<void>.delayed(const Duration(milliseconds: 1100));
+      await write(s.dbPath, "INSERT INTO t VALUES (701, 'n', 1)");
+      await c.runNow(s);
+      expect(await c.refreshDeviceFile(s), isNotNull);
+      expect((await c.deviceFiles(s)).map((f) => f.name), contains(kept));
+      // Paused on this device: nothing is written there.
+      await c.setPlace(s.id, device: false);
+      await write(s.dbPath, "INSERT INTO t VALUES (702, 'n', 1)");
+      await c.runNow(s);
+      expect(await c.refreshDeviceFile(s), isNull);
+      await c.setPlace(s.id, device: true);
       // Automatic backup off: changes do not touch the folder.
       await c.configure(s.id, enabled: false);
       await write(s.dbPath, "INSERT INTO t VALUES (999, 'z', 1)");

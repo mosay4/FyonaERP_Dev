@@ -585,20 +585,13 @@ class _SmartImportPageState extends ConsumerState<SmartImportPage> {
       Future<List<String>> work(void Function(String) stage, void Function(double) progress) async {
         final reg = await _reg();
         final imp = _importer(reg);
-        var base = 0;
-        final ids = <String>[];
-        for (final e in ready) {
-          final p = e.value.toPreview();
-          stage(_t('siImportingTable', {'t': _t('si2Role_${e.key.role.name}')}));
-          progress(base / total);
-          ids.add(await imp.apply(p,
-              fileSha: _batchKey(e.key),
-              fileName: _file!.uri.pathSegments.last,
-              onProgress: (d, n) => progress((base + d) / total)));
-          refusedByRules += imp.skippedRows.length;
-          base += p.ready;
+        final inv = ref.read(inventoryApiProvider);
+        if (inv is LocalInventoryApi) inv.beginQuietImport();
+        try {
+          return await _applyAll(imp, ready, total, stage, progress, (n) => refusedByRules += n);
+        } finally {
+          if (inv is LocalInventoryApi) inv.endQuietImport();
         }
-        return ids;
       }
 
       if (widget.initialFile != null) {
@@ -624,6 +617,71 @@ class _SmartImportPageState extends ConsumerState<SmartImportPage> {
       if (mounted) setState(() => _busy = false);
       await _loadBatches();
     }
+  }
+
+  Future<List<String>> _applyAll(BusinessImporter imp, List<MapEntry<TableAnalysis, ImportReview>> ready, int total,
+      void Function(String) stage, void Function(double) progress, void Function(int) refused) async {
+    var base = 0;
+    final ids = <String>[];
+    for (final e in ready) {
+      final p = e.value.toPreview();
+      stage(_t('siImportingTable', {'t': _t('si2Role_${e.key.role.name}')}));
+      progress(base / total);
+      ids.add(await imp.apply(p,
+          fileSha: _batchKey(e.key),
+          fileName: _file!.uri.pathSegments.last,
+          onProgress: (d, n) => progress((base + d) / total)));
+      refused(imp.skippedRows.length);
+      base += p.ready;
+    }
+    return ids;
+  }
+
+  /// Rows FYONA refused while saving a batch (row → reason code).
+  Map<String, String> _refusedOf(Map<String, Object?> b) {
+    try {
+      final m = jsonDecode('${b['summary'] ?? '{}'}') as Map;
+      return {for (final e in ((m['refused'] as Map?) ?? const {}).entries) '${e.key}': '${e.value}'};
+    } catch (_) {
+      return const {};
+    }
+  }
+
+  /// Which rows were not saved, and why (in words, with the exact code).
+  Future<void> _showRefused(String file, Map<String, String> rows) => showModalBottomSheet<void>(
+        context: context,
+        backgroundColor: AppColors.background,
+        shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(26))),
+        builder: (_) => SafeArea(
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            const _Grip(),
+            _SheetTitle(icon: Icons.error_outline_rounded, title: _t('si4RefusedTitle'), hint: file),
+            Flexible(
+              child: ListView(shrinkWrap: true, padding: const EdgeInsets.fromLTRB(14, 0, 14, 16), children: [
+                for (final e in rows.entries)
+                  ListTile(
+                    dense: true,
+                    leading: const Icon(Icons.block_rounded, color: _red),
+                    title: Text(_t('siRowN', {'n': e.key}), style: const TextStyle(fontFamily: _font, fontWeight: FontWeight.w800)),
+                    subtitle: Text('${_refusedWords(e.value)}  (${e.value})', style: const TextStyle(fontFamily: _font, fontSize: 12)),
+                  ),
+              ]),
+            ),
+          ]),
+        ),
+      );
+
+  String _refusedWords(String code) {
+    final key = 'si4Why_${code.split(':').last}';
+    final t = _t(key);
+    return t == key ? _t('si4WhyOther') : t;
+  }
+
+  /// A batch that stopped halfway: the same file again — what was saved is
+  /// recognised as already there, only the rest is added.
+  Future<void> _resume(String fileName) async {
+    _snack(_t('si4ResumeHint', {'f': fileName}), kind: BackupMessageKind.info);
+    await _pick();
   }
 
   Future<void> _undo(String id) async {
@@ -809,19 +867,41 @@ class _SmartImportPageState extends ConsumerState<SmartImportPage> {
               title: Text(_t('siBatches'), style: const TextStyle(fontFamily: _font, fontWeight: FontWeight.w800)),
               children: [
                 for (final b in _batches)
-                  ListTile(
-                    dense: true,
-                    title: Text('${b['file_name']}', style: const TextStyle(fontFamily: _font, fontWeight: FontWeight.w700)),
-                    subtitle: Text('${_t('siStatus_${b['status']}')} · ${b['rows_done']}/${b['rows_ready']}',
-                        style: const TextStyle(fontFamily: _font, fontSize: 12)),
-                    trailing: b['status'] == 'undone'
-                        ? null
-                        : TextButton(
-                            style: TextButton.styleFrom(minimumSize: const Size(0, 36)),
-                            onPressed: _busy ? null : () => _undo('${b['id']}'),
-                            child: Text(_t('siUndo'), style: const TextStyle(fontFamily: _font, color: _red)),
-                          ),
-                  ),
+                  Builder(builder: (_) {
+                    final refused = _refusedOf(b);
+                    final applying = b['status'] == 'applying';
+                    return ListTile(
+                      key: Key('si-batch-${b['id']}'),
+                      dense: true,
+                      onTap: refused.isEmpty ? null : () => _showRefused('${b['file_name']}', refused),
+                      title: Text('${b['file_name']}', style: const TextStyle(fontFamily: _font, fontWeight: FontWeight.w700)),
+                      subtitle: Text(
+                          [
+                            '${_t('siStatus_${b['status']}')} · ${b['rows_done']}/${b['rows_ready']}',
+                            if (refused.isNotEmpty) _t('si4RefusedN', {'n': '${refused.length}'}),
+                          ].join(' · '),
+                          style: TextStyle(fontFamily: _font, fontSize: 12, color: refused.isEmpty ? null : _red)),
+                      trailing: b['status'] == 'undone'
+                          ? null
+                          : Wrap(spacing: 4, children: [
+                              // Stopped halfway: the same file continues it
+                              // (what was saved is recognised, never doubled).
+                              if (applying)
+                                TextButton(
+                                  key: Key('si-resume-${b['id']}'),
+                                  style: TextButton.styleFrom(minimumSize: const Size(0, 36)),
+                                  onPressed: _busy ? null : () => _resume('${b['file_name']}'),
+                                  child: Text(_t('si4Resume'),
+                                      style: const TextStyle(fontFamily: _font, color: _green, fontWeight: FontWeight.w800)),
+                                ),
+                              TextButton(
+                                style: TextButton.styleFrom(minimumSize: const Size(0, 36)),
+                                onPressed: _busy ? null : () => _undo('${b['id']}'),
+                                child: Text(_t('siUndo'), style: const TextStyle(fontFamily: _font, color: _red)),
+                              ),
+                            ]),
+                    );
+                  }),
               ],
             ),
           ),

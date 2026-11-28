@@ -803,8 +803,17 @@ Future<List<ImportTable>> _sqlite(File file) async {
 
 // ── ZIP of files ─────────────────────────────────────────────────────────
 
+/// Data files (tables) one ZIP may hold; pictures may be many more.
+const importMaxZipTables = 2000;
+
 Future<List<ImportTable>> _zip(File file) async {
   final zip = _Zip.open(await file.readAsBytes());
+  const tableExt = {'csv', 'tsv', 'txt', 'xlsx', 'json', 'xml', 'sql'};
+  final tableFiles = zip.where((f) {
+    final base = f.name.replaceAll('\\', '/').split('/').last;
+    return f.isFile && base.contains('.') && tableExt.contains(base.split('.').last.toLowerCase());
+  }).length;
+  if (tableFiles > importMaxZipTables) throw const ImportRejected('bomb', 'entries');
   final out = <ImportTable>[];
   for (final f in zip) {
     if (!f.isFile) continue;
