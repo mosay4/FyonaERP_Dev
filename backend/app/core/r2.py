@@ -141,12 +141,12 @@ def _auth_headers(cfg: R2Config, method: str, key: str, query: Mapping[str, str]
 
 async def _request(cfg: R2Config, method: str, key: str = "",
                    query: Optional[Mapping[str, str]] = None, body: bytes = b"",
-                   timeout: float = 10.0) -> httpx.Response:
+                   timeout: float = 10.0, extra: Optional[Mapping[str, str]] = None) -> httpx.Response:
     if key:
         check_key(key)
     q = dict(query or {})
     sha = hashlib.sha256(body).hexdigest() if body else _EMPTY_SHA
-    headers = _auth_headers(cfg, method, key, q, sha)
+    headers = {**_auth_headers(cfg, method, key, q, sha), **(extra or {})}
     path = f"/{cfg.bucket}/{quote(key, safe='/-_.~')}" if key else f"/{cfg.bucket}"
     url = f"https://{cfg.host}{path}" + (f"?{_canonical_query(q)}" if q else "")
     async with httpx.AsyncClient(timeout=timeout) as client:
@@ -186,6 +186,30 @@ async def delete(cfg: R2Config, key: str) -> None:
     r = await _request(cfg, "DELETE", key)
     if r.status_code not in (200, 204, 404):
         r.raise_for_status()
+
+
+async def delete_many(cfg: R2Config, keys: list[str]) -> int:
+    """Deletes [keys] 1000 at a time (one request each, S3 DeleteObjects).
+    A backup with thousands of parts (product pictures) is gone in a few
+    requests instead of thousands — one by one it ran out of time and the
+    user saw "could not delete"."""
+    import base64
+    done = 0
+    for i in range(0, len(keys), 1000):
+        chunk = keys[i:i + 1000]
+        for k in chunk:
+            check_key(k)
+        body = ('<?xml version="1.0" encoding="UTF-8"?><Delete><Quiet>true</Quiet>'
+                + "".join(f"<Object><Key>{html.escape(k, quote=False)}</Key></Object>" for k in chunk)
+                + "</Delete>").encode()
+        md5 = base64.b64encode(hashlib.md5(body).digest()).decode()
+        r = await _request(cfg, "POST", "", {"delete": ""}, body=body, timeout=60.0,
+                           extra={"content-md5": md5, "content-type": "application/xml"})
+        r.raise_for_status()
+        if "<Error>" in r.text:
+            raise httpx.HTTPError("some parts were not deleted")
+        done += len(chunk)
+    return done
 
 
 async def list_prefix(cfg: R2Config, prefix: str, limit: int = 1_000_000) -> list[tuple[str, int]]:

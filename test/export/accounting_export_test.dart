@@ -9,6 +9,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fyona_flutter/core/backup/backup_worker.dart';
 import 'package:fyona_flutter/core/config/directory_pilot_build.dart';
 import 'package:fyona_flutter/core/export/accounting_export_service.dart';
+import 'package:fyona_flutter/core/import/import_plan.dart';
+import 'package:fyona_flutter/core/import/import_source.dart';
 import 'package:fyona_flutter/core/media/media_store.dart';
 import 'package:fyona_flutter/core/network/api_client.dart';
 import 'package:fyona_flutter/features/core_business/data/local_commerce/local_commerce_api.dart';
@@ -290,6 +292,17 @@ void main() {
     expect(sha256.convert(pics[(row, col)]!).toString(), MediaStore.shaOf(photo));
     expect(utf8.decode(past.files['xl/workbook.xml']!), contains('أرصدة العملاء والموردين'));
     expect(utf8.decode(past.files['xl/workbook.xml']!), contains('معلومات الملف'));
+    // FYONA's own export comes back through the smart import, pictures
+    // included (a workbook with thousands of pictures is not a "bomb").
+    final tables = await readImportFile(past.file);
+    final stockTable = tables.firstWhere((t) => t.name == 'المخزون الافتتاحي');
+    final images = await readImportImages(past.file);
+    final review = await ImportReview.load(
+        stockTable, ImportTarget.products, autoMapColumns(ImportTarget.products, stockTable.columns),
+        defaultCurrency: 'SAR', enabledCurrencies: {'SAR'}, images: images.names);
+    final withPicture = review.rows.firstWhere((r) => r['name'] == 'منتج س');
+    expect(withPicture['image'], isNotNull, reason: 'the picture in its row maps to the product');
+    expect(sha256.convert((await images.load(withPicture['image']!))!.$1).toString(), MediaStore.shaOf(photo));
     final en = await export(d2, arabic: false);
     expect(en.table('opening_accounts').first.first, 'Account ID');
     expect(utf8.decode(en.files['xl/workbook.xml']!), contains('File details'));

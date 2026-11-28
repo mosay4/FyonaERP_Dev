@@ -217,7 +217,7 @@ const List<HelpEntry> kHelpPersonal = [
   HelpEntry(
     id: 'p.home.svc.sara',
     keys: ['homeServiceSara'],
-    icon: Icons.auto_awesome_rounded,
+    icon: Icons.chat_rounded,
     ar: 'تكلم سارة، مساعدتك الذكية، وتسوي لك اللي تبيه بكلمة.',
     en: 'Talk to Sara, your smart assistant, and get things done in a word.',
   ),

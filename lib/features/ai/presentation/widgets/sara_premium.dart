@@ -265,7 +265,7 @@ class _SaraFirstEncounterState extends State<SaraFirstEncounter> with SingleTick
         final diameter = math.min(box.maxWidth * .44, 190.0);
         final start = Rect.fromCenter(center: Offset(box.maxWidth / 2, box.maxHeight * .39), width: diameter, height: diameter);
         final rect = Rect.lerp(start, _destination ?? start, move)!;
-        final words = (widget.arabic ? 'أهلًا بك، أنا سارة ✨ جاهزة أساعدك في كل خطوة.' : 'Welcome, I’m Sara ✨ Ready to help you every step.').split(' ');
+        final words = (widget.arabic ? 'أهلًا بك، أنا سارة، جاهزة أساعدك في كل خطوة.' : 'Welcome, I’m Sara. Ready to help you every step.').split(' ');
         final count = (((t - .16) / .40).clamp(0.0, 1.0) * words.length).ceil();
         return Stack(children: [
           Positioned.fill(child: ClipRect(child: BackdropFilter(filter: ImageFilter.blur(sigmaX: 2 * fade, sigmaY: 2 * fade),

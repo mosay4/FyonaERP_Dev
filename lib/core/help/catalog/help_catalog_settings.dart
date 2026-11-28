@@ -1439,7 +1439,7 @@ const List<HelpEntry> kHelpSettings = [
   HelpEntry(
     id: 's.ai.generate',
     keys: ['aiGenerateTooltip'],
-    icon: Icons.auto_awesome_rounded,
+    icon: Icons.lightbulb_rounded,
     ar: 'يطلّع لك اقتراحات جديدة حسب بياناتك.',
     en: 'Creates fresh suggestions from your data.',
   ),
@@ -1606,7 +1606,7 @@ const List<HelpEntry> kHelpSettings = [
     id: 's.sara.suggestionChip',
     row: true,
     scopes: _sara,
-    icon: Icons.auto_awesome_rounded,
+    icon: Icons.lightbulb_rounded,
     arTitle: 'اقتراح سريع',
     enTitle: 'Quick question',
     ar: 'اضغط على السؤال وينرسل لسارة على طول.',

@@ -4,6 +4,7 @@ import '../../localization/app_localizations.dart';
 import '../../theme/app_colors.dart';
 import '../backup_coordinator.dart';
 import '../device_backup_folder.dart';
+import 'backup_message.dart';
 
 String _t(String key, [Map<String, dynamic>? p]) => AppLocalizations.t(key, p);
 const _font = 'Cairo';
@@ -114,9 +115,7 @@ class _BackupListSheetState extends State<BackupListSheet> {
       _picked.clear();
       _selecting = false;
       if (failed > 0) {
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
-            backgroundColor: AppColors.danger,
-            content: Text(_t('bklDeleteFailed', {'n': '$failed'}), style: const TextStyle(fontFamily: _font))));
+        showBackupMessage(context, _t('bklDeleteFailed', {'n': '$failed'}), kind: BackupMessageKind.error);
       }
     });
   }

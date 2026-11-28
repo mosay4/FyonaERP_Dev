@@ -151,9 +151,15 @@ async def _delete_backup(tenant: str, backup_id: str) -> dict:
         raise HTTPException(422, detail={"code": "bad_backup_ref", "message": "مرجع نسخة غير صالح"})
     cfg = _cfg()
     rows = await r2.list_prefix(cfg, f"t/{tenant}/b/{backup_id}/")
-    for key, _ in rows:
-        await r2.delete(cfg, key)
-    return {"success": True, "data": {"deleted": len(rows)}}
+    keys = [key for key, _ in rows]
+    try:
+        await r2.delete_many(cfg, keys)
+    except Exception:
+        # Fallback: one by one, several at a time.
+        import asyncio
+        for i in range(0, len(keys), 32):
+            await asyncio.gather(*(r2.delete(cfg, k) for k in keys[i:i + 32]))
+    return {"success": True, "data": {"deleted": len(keys)}}
 
 
 # ── Personal + chat (/storage) ────────────────────────────────────────────

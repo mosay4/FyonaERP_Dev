@@ -10,7 +10,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../features/auth/presentation/widgets/app_pin_sheet.dart';
 import '../../../features/branches/data/branch_api.dart';
-import '../../../features/branches/data/branch_epoch.dart';
 import '../../../features/branches/data/branch_scope.dart';
 import '../../../features/core_business/data/local_commerce/local_commerce_api.dart';
 import '../../../features/core_business/data/local_directory/directory_pilot.dart';
@@ -20,7 +19,6 @@ import '../../../features/inventory/presentation/providers/inventory_providers.d
 import '../../backup/presentation/operation_motion.dart';
 import '../../di/providers.dart';
 import '../../localization/app_localizations.dart';
-import '../../services/connectivity_service.dart';
 import '../../services/currency/business_currency_scope.dart';
 import '../../media/media_store.dart';
 import '../../theme/app_colors.dart';
@@ -31,6 +29,7 @@ import '../import_session.dart';
 import '../import_source.dart';
 import '../sara_mapping.dart';
 import 'sara_scan.dart';
+import '../../backup/presentation/backup_message.dart';
 import '../../../shared/widgets/biz_currency_items.dart';
 import '../../utils/currency_formatter.dart' show currencyLabel;
 
@@ -268,19 +267,14 @@ class _SmartImportPageState extends ConsumerState<SmartImportPage> {
     } catch (_) {}
   }
 
-  void _snack(String text, {bool error = false, VoidCallback? retry}) {
+  void _snack(String text, {bool error = false, VoidCallback? retry, BackupMessageKind? kind}) {
     if (!mounted) return;
-    // The newest message replaces the one on screen (never queued behind).
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(
-      backgroundColor: error ? _red : null,
-      content: Text(text, style: const TextStyle(fontFamily: _font)),
-      action: retry == null
-          ? null
-          : SnackBarAction(label: _t('si3SaraRetry'), textColor: Colors.white, onPressed: retry),
-    ));
+    showBackupMessage(context, text,
+        kind: kind ?? (error ? BackupMessageKind.error : BackupMessageKind.success),
+        actionLabel: retry == null ? null : _t('si3SaraRetry'),
+        onAction: retry);
   }
+
 
   String _failure(Object e) {
     if (e is ImportRejected) return _t('siErr_${e.code}');
@@ -306,39 +300,6 @@ class _SmartImportPageState extends ConsumerState<SmartImportPage> {
   }
 
   // ── step 0: where to, and the file ──────────────────────────────────
-
-  /// The FYONA branch the data goes to: the app's own branch switch, done
-  /// right here (before any file), then this window follows it.
-  Future<void> _selectTarget(Map<String, dynamic> picked) async {
-    final id = '${picked['id']}';
-    if (!BranchScope.allMode && id == BranchScope.branchId) return;
-    final org = BranchScope.organizationId ?? _scope?.workspace.organizationId;
-    if (org == null) return;
-    await _guard(() async {
-      await ref.read(branchApiProvider).selectFromDrawer(
-            organizationId: org,
-            branchId: id,
-            all: false,
-            connected: ref.read(connectivityServiceProvider).isOnline,
-          );
-      ref.invalidate(branchAccessProvider);
-      ref.read(branchEpochProvider.notifier).state++;
-      // The ledger scope follows the switch: wait for it (a moment).
-      for (var i = 0; i < 50 && ref.read(businessLocalLedgerScopeProvider)?.branchId != id; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 100));
-      }
-      await _registry?.close();
-      _registry = null;
-      _session = null;
-      _file = null;
-      _currencyChosen = false;
-      try {
-        _enabled = (await ref.read(bizEnabledCurrenciesProvider.future)).toList();
-      } catch (_) {}
-      await _loadBatches();
-    });
-    if (mounted) setState(() {});
-  }
 
   Future<void> _pick() async {
     final picked = await FilePicker.pickFiles(type: FileType.any, withData: false);
@@ -445,7 +406,7 @@ class _SmartImportPageState extends ConsumerState<SmartImportPage> {
       await s.revertSara(a);
       if (_step == 2) await s.buildReviews();
     });
-    _snack(_t('si4SaraUndone'));
+    _snack(_t('si4SaraUndone'), kind: BackupMessageKind.info);
   }
 
   /// «تحليل سارة» in the header: her picture and the name, nothing else.
@@ -649,7 +610,8 @@ class _SmartImportPageState extends ConsumerState<SmartImportPage> {
             failureText: _failure,
             work: (m) => work(m.stage, m.progress));
       }
-      _snack(refusedByRules == 0 ? _t('si3Done', {'n': '$total'}) : _t('si2DoneSome', {'n': '$refusedByRules'}));
+      _snack(refusedByRules == 0 ? _t('si3Done', {'n': '$total'}) : _t('si2DoneSome', {'n': '$refusedByRules'}),
+          kind: refusedByRules == 0 ? BackupMessageKind.success : BackupMessageKind.warning);
       setState(() {
         _step = 0;
         _session = null;
@@ -755,6 +717,8 @@ class _SmartImportPageState extends ConsumerState<SmartImportPage> {
           key: key,
           style: FilledButton.styleFrom(
             minimumSize: const Size(0, 52),
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
           ),
           onPressed: onPressed,
@@ -762,12 +726,11 @@ class _SmartImportPageState extends ConsumerState<SmartImportPage> {
           label: Text(label,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontFamily: _font, fontSize: 15.5, fontWeight: FontWeight.w800)),
+              style: const TextStyle(fontFamily: _font, fontSize: 15.5, fontWeight: FontWeight.w800, height: 1.2)),
         ),
       );
 
   Widget _fileStep() {
-    final branches = ref.watch(smartImportBranchesProvider).valueOrNull ?? const <Map<String, dynamic>>[];
     final needsBranch = BranchScope.allMode;
     return ListView(padding: const EdgeInsets.fromLTRB(16, 14, 16, 28), children: [
       Text(_t('si3Hero'), style: const TextStyle(fontFamily: _font, fontSize: 19, fontWeight: FontWeight.w800)),
@@ -810,27 +773,19 @@ class _SmartImportPageState extends ConsumerState<SmartImportPage> {
       const SizedBox(height: 16),
       // Where the data goes: the owner's FYONA branches, chosen right here
       // (before the file). One branch: it is simply the one.
-      Text(_t('si4TargetTitle'), style: const TextStyle(fontFamily: _font, fontSize: 14.5, fontWeight: FontWeight.w800)),
-      const SizedBox(height: 8),
-      if (branches.length < 2 && !needsBranch)
-        _SettingChip(
-          key: const Key('si-target'),
-          icon: Icons.storefront_rounded,
-          label: _t('si3TargetLabel'),
-          value: BranchScope.branchName ?? _t('si3TargetCurrent'),
-          showArrow: false,
-        )
-      else
-        for (final b in branches)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: _BranchCard(
-              key: Key('si-target-${b['id']}'),
-              name: '${b['name'] ?? ''}',
-              on: !BranchScope.allMode && '${b['id']}' == BranchScope.branchId,
-              onTap: _busy ? null : () => _selectTarget(b),
-            ),
-          ),
+      // The branch the user is in (owner, 28-11): to import into another
+      // branch, switch to it first, then open the import there.
+      _SettingChip(
+        key: const Key('si-target'),
+        icon: Icons.storefront_rounded,
+        label: _t('si3TargetLabel'),
+        value: needsBranch ? _t('si3TargetChoose') : (BranchScope.branchName ?? _t('si3TargetCurrent')),
+        showArrow: false,
+      ),
+      if (needsBranch) ...[
+        const SizedBox(height: 6),
+        _Note(text: _t('si4PickBranchFirst'), color: _yellow, icon: Icons.info_outline_rounded),
+      ],
       const SizedBox(height: 12),
       _primary(
         key: const Key('si-pick'),
@@ -929,6 +884,7 @@ class _SmartImportPageState extends ConsumerState<SmartImportPage> {
                 onRole: _busy ? null : _changeRole,
                 onColumns: _busy ? null : _editColumns,
                 bySara: s.saraBefore.containsKey(a),
+                saraBefore: s.saraBefore[a],
                 onUndoSara: _busy ? null : () => _undoSara(a),
               ),
           ] else
@@ -1050,17 +1006,21 @@ class _SmartImportPageState extends ConsumerState<SmartImportPage> {
           // A bounded width: the app's buttons are as wide as they may be
           // (an unbounded Row made the whole screen blank).
           SizedBox(
-            width: 150,
-            height: 48,
+            width: 156,
+            height: 54,
             child: FilledButton.icon(
               key: const Key('si-next'),
+              // Room for the whole label (Cairo's tall letters were cut).
               style: FilledButton.styleFrom(
-                minimumSize: const Size(0, 48),
+                minimumSize: const Size(0, 54),
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                textStyle: const TextStyle(fontFamily: _font, fontSize: 15, fontWeight: FontWeight.w800, height: 1.2),
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
               ),
               onPressed: _busy || total == 0 ? null : () => setState(() => _step = 3),
               icon: const Icon(Icons.arrow_forward_rounded, size: 19),
-              label: Text(_t('si3Next'), style: const TextStyle(fontFamily: _font, fontWeight: FontWeight.w800)),
+              label: Text(_t('si3Next'), maxLines: 1, style: const TextStyle(fontFamily: _font, fontWeight: FontWeight.w800, height: 1.2)),
             ),
           ),
         ]),
@@ -1445,10 +1405,14 @@ class _TableCard extends StatelessWidget {
       this.onRole,
       this.onColumns,
       this.bySara = false,
+      this.saraBefore,
       this.onUndoSara});
 
   /// Sara changed this table: marked, with one tap back to the system's.
   final bool bySara;
+
+  /// How the system had placed it (to show exactly what Sara changed).
+  final SaraUndo? saraBefore;
   final VoidCallback? onUndoSara;
   final TableAnalysis analysis;
   final int? rows;
@@ -1507,21 +1471,24 @@ class _TableCard extends StatelessWidget {
                 color: AppColors.primary.withValues(alpha: .06),
                 borderRadius: BorderRadius.circular(14),
               ),
-              child: Row(children: [
-                const SaraAvatar(size: 24),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(_t('si4BySara'),
-                      style: const TextStyle(
-                          fontFamily: _font, fontSize: 12, fontWeight: FontWeight.w800, color: AppColors.primary)),
-                ),
-                TextButton.icon(
-                  key: Key('si-sara-undo-${a.table.name}'),
-                  style: TextButton.styleFrom(minimumSize: const Size(0, 32), padding: const EdgeInsets.symmetric(horizontal: 10)),
-                  onPressed: onUndoSara,
-                  icon: const Icon(Icons.undo_rounded, size: 17),
-                  label: Text(_t('si4UndoSara'), style: const TextStyle(fontFamily: _font, fontWeight: FontWeight.w800)),
-                ),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                Row(children: [
+                  const SaraAvatar(size: 24),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(_t('si4BySara'),
+                        style: const TextStyle(
+                            fontFamily: _font, fontSize: 12, fontWeight: FontWeight.w800, color: AppColors.primary)),
+                  ),
+                  TextButton.icon(
+                    key: Key('si-sara-undo-${a.table.name}'),
+                    style: TextButton.styleFrom(minimumSize: const Size(0, 32), padding: const EdgeInsets.symmetric(horizontal: 10)),
+                    onPressed: onUndoSara,
+                    icon: const Icon(Icons.undo_rounded, size: 17),
+                    label: Text(_t('si4UndoSara'), style: const TextStyle(fontFamily: _font, fontWeight: FontWeight.w800)),
+                  ),
+                ]),
+                if (saraBefore != null) _SaraChanges(key: Key('si-sara-changes-${a.table.name}'), now: a, before: saraBefore!),
               ]),
             ),
           ],
@@ -1583,47 +1550,64 @@ class _TableCard extends StatelessWidget {
   }
 }
 
-/// One FYONA branch the import can go to (a tap switches to it).
-class _BranchCard extends StatelessWidget {
-  const _BranchCard({super.key, required this.name, required this.on, this.onTap});
-  final String name;
-  final bool on;
-  final VoidCallback? onTap;
+/// Exactly what Sara changed on a table, as a small table: what it is in
+/// FYONA, and which column fills which field — before (the system) and
+/// after (Sara). Only the lines that changed.
+class _SaraChanges extends StatelessWidget {
+  const _SaraChanges({super.key, required this.now, required this.before});
+  final TableAnalysis now;
+  final SaraUndo before;
+
   @override
-  Widget build(BuildContext context) => Material(
-        color: on ? AppColors.primary.withValues(alpha: .07) : AppColors.surface,
-        borderRadius: BorderRadius.circular(16),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(16),
-          onTap: on ? null : onTap,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 220),
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: on ? AppColors.primary : AppColors.border, width: on ? 1.6 : 1),
-            ),
-            child: Row(children: [
-              Container(
-                width: 36,
-                height: 36,
-                decoration: BoxDecoration(
-                    color: on ? AppColors.primary : AppColors.primary.withValues(alpha: .09), shape: BoxShape.circle),
-                child: Icon(Icons.storefront_rounded, size: 19, color: on ? Colors.white : AppColors.primary),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(name,
-                    maxLines: 2,
-                    style: TextStyle(
-                        fontFamily: _font, fontSize: 14, fontWeight: on ? FontWeight.w800 : FontWeight.w600, height: 1.3)),
-              ),
-              Icon(on ? Icons.radio_button_checked_rounded : Icons.radio_button_off_rounded,
-                  color: on ? AppColors.primary : AppColors.textSecondary),
-            ]),
+  Widget build(BuildContext context) {
+    final rows = <(String, String, String)>[];
+    if (now.role != before.role) {
+      rows.add((_t('si4ChangeRole'), _t('si2Role_${before.role.name}'), _t('si2Role_${now.role.name}')));
+    }
+    final fields = {...before.mapping.keys, ...now.mapping.keys}.toList()..sort();
+    for (final f in fields) {
+      final was = before.mapping[f], is_ = now.mapping[f];
+      if (was == is_) continue;
+      rows.add((_t('siField_$f'), was ?? '—', is_ ?? '—'));
+    }
+    if (rows.isEmpty) return const SizedBox.shrink();
+    TextStyle head = TextStyle(fontFamily: _font, fontSize: 11, fontWeight: FontWeight.w800, color: AppColors.textSecondary);
+    Widget cell(String t, {bool bold = false, Color? color}) => Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
+          child: Text(t,
+              style: TextStyle(fontFamily: _font, fontSize: 12, fontWeight: bold ? FontWeight.w800 : FontWeight.w600, color: color)),
+        );
+    return Container(
+      margin: const EdgeInsets.only(top: 6),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: AppColors.border),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Table(
+        columnWidths: const {0: FlexColumnWidth(1.1), 1: FlexColumnWidth(1), 2: FlexColumnWidth(1)},
+        defaultVerticalAlignment: TableCellVerticalAlignment.middle,
+        border: TableBorder(horizontalInside: BorderSide(color: AppColors.border)),
+        children: [
+          TableRow(
+            decoration: BoxDecoration(color: AppColors.primary.withValues(alpha: .05)),
+            children: [
+              Padding(padding: const EdgeInsets.all(6), child: Text(_t('si4ChangeWhat'), style: head)),
+              Padding(padding: const EdgeInsets.all(6), child: Text(_t('si4ChangeBefore'), style: head)),
+              Padding(padding: const EdgeInsets.all(6), child: Text(_t('si4ChangeAfter'), style: head)),
+            ],
           ),
-        ),
-      );
+          for (final (what, was, is_) in rows)
+            TableRow(children: [
+              cell(what, bold: true),
+              cell(was, color: AppColors.textSecondary),
+              cell(is_, bold: true, color: AppColors.primary),
+            ]),
+        ],
+      ),
+    );
+  }
 }
 
 class _RoleChip extends StatelessWidget {

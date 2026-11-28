@@ -7,9 +7,6 @@ class TwoToneIcons {
   // ── Navigation ──
   static const home = TwoToneIconData(
     outline: HugeIcons.strokeRoundedHome03,
-    detail: HugeIcons.strokeRoundedSparkles,
-    detailScale: 0.38,
-    detailOffsetY: -1,
   );
 
   static const wallet = TwoToneIconData(
@@ -183,10 +180,6 @@ class TwoToneIcons {
   // ── People ──
   static const user = TwoToneIconData(
     outline: HugeIcons.strokeRoundedUser02,
-    detail: HugeIcons.strokeRoundedSparkles,
-    detailScale: 0.3,
-    detailOffsetX: 4,
-    detailOffsetY: -4,
   );
 
   static const users = TwoToneIconData(
@@ -205,23 +198,18 @@ class TwoToneIcons {
   );
 
   // ── AI / Smart ──
+  // No "sparkles" anywhere in FYONA (owner, 28-11): plain, meaningful icons.
   static const ai = TwoToneIconData(
     outline: HugeIcons.strokeRoundedAiBrain01,
-    detail: HugeIcons.strokeRoundedSparkles,
-    detailScale: 0.4,
-    detailOffsetY: -2,
   );
 
   static const sparkle = TwoToneIconData(
-    outline: HugeIcons.strokeRoundedSparkles,
+    outline: HugeIcons.strokeRoundedIdea01,
   );
 
   /// App-feedback suggestions: chat bubble + sparkle accent.
   static const suggestions = TwoToneIconData(
     outline: HugeIcons.strokeRoundedBubbleChat,
-    detail: HugeIcons.strokeRoundedSparkles,
-    detailScale: 0.35,
-    detailOffsetY: -2,
   );
 
   // ── Goals / Savings ──
@@ -284,9 +272,6 @@ class TwoToneIcons {
 
   static const gift = TwoToneIconData(
     outline: HugeIcons.strokeRoundedGift,
-    detail: HugeIcons.strokeRoundedSparkles,
-    detailScale: 0.3,
-    detailOffsetY: -3,
   );
 
   // ── Debts ──
@@ -347,10 +332,6 @@ class TwoToneIcons {
   // ── Notification ──
   static const bell = TwoToneIconData(
     outline: HugeIcons.strokeRoundedNotification01,
-    detail: HugeIcons.strokeRoundedSparkles,
-    detailScale: 0.25,
-    detailOffsetX: 4,
-    detailOffsetY: -4,
   );
 
   // ── Info / Status ──

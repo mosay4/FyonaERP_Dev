@@ -18,6 +18,7 @@ import '../backup_coordinator.dart';
 import '../backup_providers.dart';
 import '../device_backup_folder.dart';
 import 'backup_list_sheet.dart';
+import 'backup_message.dart';
 import 'feature_intro.dart';
 import 'operation_motion.dart';
 
@@ -58,13 +59,11 @@ class _BusinessBackupHomeState extends ConsumerState<BusinessBackupHome> {
     });
   }
 
-  void _snack(String text, {bool error = false}) {
+  void _snack(String text, {bool error = false, BackupMessageKind? kind}) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-      backgroundColor: error ? AppColors.danger : null,
-      content: Text(text, style: const TextStyle(fontFamily: _font)),
-    ));
+    showBackupMessage(context, text, kind: kind ?? (error ? BackupMessageKind.error : BackupMessageKind.success));
   }
+
 
   String _failure(Object e) {
     if (e is NotEnoughSpace) return _t('bk2NoSpace', {'mb': '${e.missingMb}'});

@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'backup_message.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -95,7 +96,7 @@ class _ContinuousBackupPageState extends ConsumerState<ContinuousBackupPage> {
     try {
       await work();
     } catch (e) {
-      _snack(_failure(e));
+      _snack(_failure(e), kind: BackupMessageKind.error);
     } finally {
       if (mounted) {
         setState(() {
@@ -128,9 +129,9 @@ class _ContinuousBackupPageState extends ConsumerState<ContinuousBackupPage> {
     return _t('bk2ErrGeneric');
   }
 
-  void _snack(String text) {
+  void _snack(String text, {BackupMessageKind kind = BackupMessageKind.success}) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text, style: const TextStyle(fontFamily: _font))));
+    showBackupMessage(context, text, kind: kind);
   }
 
   Future<void> _enable() async {
@@ -305,7 +306,10 @@ class _ContinuousBackupPageState extends ConsumerState<ContinuousBackupPage> {
       try {
         final res = await BackupBridges.applyPersonal(ref.read(backupServiceProvider), copy.path, space.dbKeyHex,
             copy.extras, appVersion: AppConfig.appVersion, onProgress: (_, f) => _onProgress('applying', f));
-        _snack(res.success ? _t('bk2Restored') : res.message);
+        if (mounted) {
+          showBackupMessage(context, res.success ? _t('bk2Restored') : res.message,
+              kind: res.success ? BackupMessageKind.success : BackupMessageKind.error);
+        }
       } finally {
         final f = File(copy.path);
         if (f.existsSync()) f.deleteSync();
@@ -325,7 +329,10 @@ class _ContinuousBackupPageState extends ConsumerState<ContinuousBackupPage> {
         allowed: () => backupBusinessAllowed(ref.read, scope),
         onProgress: _onProgress,
       );
-      _snack(r.alreadyRestored ? _t('bk2AlreadyRestored') : _t('bk2Restored'));
+      if (mounted) {
+        showBackupMessage(context, r.alreadyRestored ? _t('bk2AlreadyRestored') : _t('bk2Restored'),
+            kind: r.alreadyRestored ? BackupMessageKind.info : BackupMessageKind.success);
+      }
     }
   }
 

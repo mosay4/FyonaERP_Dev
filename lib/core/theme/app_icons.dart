@@ -14,7 +14,7 @@ class AppIcons {
   static const bell = HugeIcons.strokeRoundedNotification01;
   static const user = HugeIcons.strokeRoundedUser02;
   static const settings = HugeIcons.strokeRoundedSettings01;
-  static const sparkle = HugeIcons.strokeRoundedSparkles;
+  static const sparkle = HugeIcons.strokeRoundedIdea01; // never sparkles (owner, 28-11)
   static const headphones = HugeIcons.strokeRoundedHeadphones;
 
   // === Financial ===

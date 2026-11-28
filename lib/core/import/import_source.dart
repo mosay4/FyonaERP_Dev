@@ -18,9 +18,16 @@ import 'package:xml/xml_events.dart';
 /// opened read-only and immutable.
 const importMaxFileBytes = 512 * 1024 * 1024;
 const importMaxEntryBytes = 256 * 1024 * 1024;
-const importMaxZipEntries = 2000;
+/// Entries listed in a ZIP / workbook. Only the central directory is read
+/// up front (a workbook with thousands of product pictures has thousands of
+/// entries); every entry is inflated against its own and the total cap.
+const importMaxZipEntries = 200000;
 const importMaxZipTotal = 1024 * 1024 * 1024;
 const importMaxRatio = 200;
+
+/// Sheet XML repeats itself (empty cells, same styles): it may pack far
+/// tighter than other data; the inflate caps still bound it.
+const importMaxXmlRatio = 2000;
 const importMaxColumns = 500;
 const importMaxCell = 32 * 1024;
 const importMaxRows = 2000000;
@@ -281,7 +288,10 @@ class _Zip extends Iterable<_ZipEntry> {
       p += 46 + nl + xl + cl;
       total += size;
       if (size > importMaxEntryBytes || total > importMaxZipTotal) throw const ImportRejected('bomb');
-      if (packed > 0 && size > 1024 * 1024 && size / packed > importMaxRatio) throw const ImportRejected('bomb');
+      final xml = name.endsWith('.xml') || name.endsWith('.rels');
+      if (packed > 0 && size > 1024 * 1024 && size / packed > (xml ? importMaxXmlRatio : importMaxRatio)) {
+        throw const ImportRejected('bomb');
+      }
       out.add(_ZipEntry(name, method, packed, size, off, flags));
     }
     return _Zip(b, out);
@@ -403,15 +413,68 @@ List<ImportTable> _xlsx(Uint8List bytes) {
       if (RegExp(r'^xl/worksheets/sheet\d+\.xml$').hasMatch(f.name)) names[f.name] = f.name.split('/').last;
     }
   }
+  // Pictures placed in cells (a drawing per sheet): (row, column) → the
+  // picture's file inside the workbook, given as the cell's value so the
+  // product gets its own picture (FYONA's own export does this).
+  Map<(int, int), String> picturesOf(String sheetPath) {
+    final out = <(int, int), String>{};
+    try {
+      String? attr(XmlStartElementEvent e, String n) => e.attributes.where((x) => x.localName == n).map((x) => x.value).firstOrNull;
+      Map<String, String> relsOf(String path) {
+        final dir = path.substring(0, path.lastIndexOf('/'));
+        final rel = find('$dir/_rels/${path.split('/').last}.rels');
+        if (rel == null) return const {};
+        return {
+          for (final e in parseEvents(utf8.decode(entryBytes(rel), allowMalformed: true)).whereType<XmlStartElementEvent>())
+            if (e.localName == 'Relationship' && attr(e, 'Id') != null && attr(e, 'Target') != null)
+              attr(e, 'Id')!: Uri.parse('$dir/').resolve(attr(e, 'Target')!).path.replaceFirst(RegExp('^/'), ''),
+        };
+      }
+
+      for (final drawing in relsOf(sheetPath).values.where((t) => t.startsWith('xl/drawings/'))) {
+        final d = find(drawing);
+        if (d == null) continue;
+        final media = relsOf(drawing);
+        int? row, col;
+        var inRow = false, inCol = false, inFrom = false;
+        for (final ev in parseEvents(utf8.decode(entryBytes(d), allowMalformed: true))) {
+          if (ev is XmlStartElementEvent) {
+            if (ev.localName == 'from') inFrom = true;
+            if (inFrom && ev.localName == 'row') inRow = true;
+            if (inFrom && ev.localName == 'col') inCol = true;
+            if (ev.localName == 'blip' && row != null && col != null) {
+              final id = ev.attributes.where((x) => x.localName == 'embed').map((x) => x.value).firstOrNull;
+              final target = id == null ? null : media[id];
+              if (target != null && target.startsWith('xl/media/')) out[(row, col)] = target.split('/').last;
+            }
+          } else if (ev is XmlEndElementEvent) {
+            if (ev.localName == 'from') inFrom = false;
+            if (ev.localName == 'row') inRow = false;
+            if (ev.localName == 'col') inCol = false;
+            if (ev.localName == 'oneCellAnchor' || ev.localName == 'twoCellAnchor') row = col = null;
+          } else if (ev is XmlTextEvent) {
+            if (inRow) row = int.tryParse(ev.value.trim());
+            if (inCol) col = int.tryParse(ev.value.trim());
+          }
+        }
+      }
+    } catch (_) {
+      // A broken drawing only loses the pictures, never the table.
+    }
+    return out;
+  }
+
   final out = <ImportTable>[];
   for (final e in names.entries) {
     final f = find(e.key);
     if (f == null) continue;
     final xml = utf8.decode(entryBytes(f), allowMalformed: true);
+    final pictures = picturesOf(e.key);
     Iterable<List<String?>> parsed() sync* {
       List<String?>? row;
       String? type;
       var col = -1;
+      var rowIndex = -1;
       final text = StringBuffer();
       var inV = false;
       for (final ev in parseEvents(xml)) {
@@ -419,6 +482,8 @@ List<ImportTable> _xlsx(Uint8List bytes) {
           switch (ev.localName) {
             case 'row':
               row = <String?>[];
+              final r = ev.attributes.where((x) => x.localName == 'r').map((x) => x.value).firstOrNull;
+              rowIndex = int.tryParse(r ?? '') != null ? int.parse(r!) - 1 : rowIndex + 1;
               if (ev.isSelfClosing) {
                 yield row;
                 row = null;
@@ -453,7 +518,16 @@ List<ImportTable> _xlsx(Uint8List bytes) {
                 row[col] = _cell(v);
               }
             case 'row':
-              if (row != null) yield row;
+              if (row != null) {
+                for (final p in pictures.entries) {
+                  if (p.key.$1 != rowIndex || p.key.$2 >= importMaxColumns) continue;
+                  while (row.length <= p.key.$2) {
+                    row.add(null);
+                  }
+                  if ((row[p.key.$2] ?? '').isEmpty) row[p.key.$2] = p.value;
+                }
+                yield row;
+              }
               row = null;
           }
         } else if ((ev is XmlTextEvent || ev is XmlCDATAEvent) && inV) {
@@ -819,11 +893,14 @@ Future<ImportImages> readImportImages(File file) async {
   final head = await file.openRead(0, 16).fold<List<int>>([], (a, b) => a..addAll(b));
   final name = file.path.toLowerCase();
   if (_isSqlite(head)) return ImportImages._(null, const {}, file);
-  if (!_isZip(head) || name.endsWith('.xlsx')) return ImportImages.none;
+  if (!_isZip(head)) return ImportImages.none;
+  final workbook = name.endsWith('.xlsx');
   final zip = _Zip.open(await file.readAsBytes());
   final out = <String, _ZipEntry>{};
   for (final e in zip) {
     if (!e.isFile) continue;
+    // A workbook's own pictures only (placed in their rows).
+    if (workbook && !e.name.startsWith('xl/media/')) continue;
     final base = e.name.replaceAll('\\', '/').split('/').last.toLowerCase();
     final ext = base.contains('.') ? base.split('.').last : '';
     if (_imageExt.contains(ext) && !base.startsWith('.')) out[base] = e;

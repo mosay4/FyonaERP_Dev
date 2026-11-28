@@ -352,7 +352,7 @@ class _TreeCreatePageState extends ConsumerState<TreeCreatePage> {
           const SizedBox(height: TreeTheme.space12),
           _selectableCard(
             width: double.infinity,
-            icon: Icons.auto_awesome,
+            icon: Icons.account_tree_rounded,
             title: _tr('useTemplate'),
             subtitle: _tr('useTemplateDesc'),
             selected: _useTemplate,

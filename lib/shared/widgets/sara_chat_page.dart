@@ -3294,7 +3294,7 @@ class _SaraChatPageState extends ConsumerState<SaraChatPage> with TickerProvider
               boxShadow: [BoxShadow(color: Colors.black.withAlpha(light ? 8 : 30), blurRadius: 8, offset: const Offset(0, 2))],
             ),
             child: Row(mainAxisSize: MainAxisSize.min, children: [
-              Icon(Icons.auto_awesome_rounded, size: 13, color: _saraAccent(context)),
+              Icon(Icons.chat_bubble_outline_rounded, size: 13, color: _saraAccent(context)),
               const SizedBox(width: 6),
               Flexible(child: Text(q, maxLines: 1, overflow: TextOverflow.ellipsis,
                   style: TextStyle(fontFamily: 'Cairo', fontSize: 12, fontWeight: FontWeight.w600, color: _saraText(context)))),
