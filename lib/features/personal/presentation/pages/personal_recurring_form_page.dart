@@ -509,6 +509,11 @@ class _PersonalRecurringFormPageState extends ConsumerState<PersonalRecurringFor
               final today = DateTime(now.year, now.month, now.day);
               var initial = _startDate ?? today;
               if (initial.isBefore(today)) initial = today;
+              // Some days cannot be chosen (end-of-month rules…): open on the
+              // first one that can (the picker refuses an unselectable one).
+              for (var i = 0; i < 400 && !isRecurringExecDaySelectable(_frequency, _startDate, initial); i++) {
+                initial = initial.add(const Duration(days: 1));
+              }
               final picked = await showDatePicker(
                   context: context,
                   initialDate: initial,
