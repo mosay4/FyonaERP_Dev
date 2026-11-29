@@ -500,6 +500,14 @@ List<ImportTable> _xlsx(Uint8List bytes) {
               col = r == null ? (row?.length ?? 0) : _colIndex(r);
               text.clear();
               if (col < 0 || col >= importMaxColumns) col = -1;
+              // An empty cell written as <c/> has no end event: it still
+              // takes its place (owner, 30-11: the next values slid one
+              // column to the left — the phone number read as the balance).
+              if (ev.isSelfClosing && row != null && col >= 0) {
+                while (row.length <= col) {
+                  row.add(null);
+                }
+              }
             case 'v':
             case 't':
               inV = !ev.isSelfClosing;

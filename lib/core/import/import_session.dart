@@ -142,9 +142,16 @@ class ImportSession {
     reviews.clear();
   }
 
-  /// Builds the review of every imported table (rows checked).
+  /// Tables chosen for import that hold no rows (shown as such, skipped).
+  final emptyTables = <String>{};
+
+  /// Builds the review of every imported table (rows checked). A table
+  /// without rows is skipped, never the whole file (owner, 30-11: FYONA's
+  /// own export with an empty «balances» sheet was refused as «no data»);
+  /// only a file whose every chosen table is empty is.
   Future<void> buildReviews({void Function(String table, int rows)? onRows}) async {
     final keys = _branchKeys;
+    emptyTables.clear();
     for (final a in importable) {
       if (reviews.containsKey(a)) continue;
       final target = a.role.target!;
@@ -154,7 +161,9 @@ class ImportSession {
       final party = target == ImportTarget.parties && analysis.any((x) => x.role.partyPart && x.link?.parent == a.table)
           ? await joinPartyParts(analysis, a.table, currencyCodes: context.currencyCodes, branchKeys: keys)
           : null;
-      reviews[a] = await ImportReview.load(a.table, target, a.mapping,
+      final ImportReview review;
+      try {
+        review = await ImportReview.load(a.table, target, a.mapping,
           defaultKind: a.role == TableRole.suppliers ? 'supplier' : 'customer',
           defaultCurrency: currency,
           enabledCurrencies: enabled,
@@ -167,10 +176,17 @@ class ImportSession {
           currencyCodes: context.currencyCodes,
           imported: imported[a.table.name] ?? const {},
           onRows: (n) => onRows?.call(a.table.name, n));
+      } on ImportRejected catch (e) {
+        if (e.code != 'empty') rethrow;
+        emptyTables.add(a.table.name);
+        continue;
+      }
+      reviews[a] = review;
       for (final o in _valueOps) {
         _applyValue(o, {a: reviews[a]!});
       }
     }
+    if (reviews.isEmpty && emptyTables.isNotEmpty) throw const ImportRejected('empty');
   }
 
   int get readyCount => reviews.values.fold(0, (a, r) => a + r.acceptedCount);

@@ -95,7 +95,7 @@ class AccountingExportWriter {
           for (var i = 0; i < cols.length; i++)
             '<col min="${i + 1}" max="${i + 1}" width="${i == img ? 10 : _colWidth(cols[i])}" customWidth="1"/>',
         ].join()}</cols>'
-        '<sheetData><row>');
+        '<sheetData><row r="1">');
     for (final c in cols) {
       sink.write('<c t="inlineStr" s="2"><is><t>${_xmlText(_header(c))}</t></is></c>');
     }
@@ -133,16 +133,20 @@ class AccountingExportWriter {
     }
     final img = cols.indexOf(imageColumn);
     final picture = img < 0 || img >= values.length ? '' : _text(values[img]);
-    final x = StringBuffer(picture.isEmpty ? '<row>' : '<row ht="$_imageRowHeight" customHeight="1">');
+    // Every cell carries its reference (A2, B2…): an empty cell never lets
+    // the next values slide left in any program that reads the file.
+    final n = part.rows + 2; // row 1 is the header
+    final x = StringBuffer(picture.isEmpty ? '<row r="$n">' : '<row r="$n" ht="$_imageRowHeight" customHeight="1">');
     for (var i = 0; i < cols.length; i++) {
       final v = _text(i < values.length ? values[i] : null);
+      final ref = '${_column(i)}$n';
       if (v.isEmpty || i == img) {
-        x.write('<c/>');
+        x.write('<c r="$ref"/>');
       } else if (numeric.contains(cols[i]) && _number.hasMatch(v)) {
-        x.write('<c s="${_money.contains(cols[i]) ? 1 : 0}"><v>$v</v></c>');
+        x.write('<c r="$ref" s="${_money.contains(cols[i]) ? 1 : 0}"><v>$v</v></c>');
       } else {
         // An inline string is text, never a formula, in every program.
-        x.write('<c t="inlineStr"><is><t xml:space="preserve">${_xmlText(v)}</t></is></c>');
+        x.write('<c r="$ref" t="inlineStr"><is><t xml:space="preserve">${_xmlText(v)}</t></is></c>');
       }
     }
     x.write('</row>');
@@ -153,6 +157,18 @@ class AccountingExportWriter {
     rows[sheet] = rows[sheet]! + 1;
     // Let the sinks drain now and then (bounded buffers).
     if (rows[sheet]! % 2000 == 0) await part.sink.flush();
+  }
+
+  /// Spreadsheet column letters: 0 → A, 25 → Z, 26 → AA.
+  static String _column(int i) {
+    var n = i + 1;
+    final b = StringBuffer();
+    while (n > 0) {
+      final r = (n - 1) % 26;
+      b.write(String.fromCharCode(65 + r));
+      n = (n - 1) ~/ 26;
+    }
+    return b.toString().split('').reversed.join();
   }
 
   static final _number = RegExp(r'^-?\d+(\.\d+)?$');

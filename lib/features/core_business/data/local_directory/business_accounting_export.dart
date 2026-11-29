@@ -360,6 +360,21 @@ extension BusinessAccountingExport on BusinessLedger {
         p['id'], parts[0], p['name'], p['phone'], p['email'], parts[2], _exportBig(balances[k]!), open[k],
       ]);
     }
+    // Customers and suppliers with nothing owed at the cut-off are listed
+    // too (owner, 30-11: a new customer with no debt was missing from the
+    // file, so re-importing FYONA's own export found «no data»). Balance 0,
+    // no currency, no open document: the totals and controls are unchanged.
+    final withBalance = {for (final k in keys) k.substring(0, k.lastIndexOf('|'))};
+    for (final kind in const ['customer', 'supplier']) {
+      final rows = await q(
+          'SELECT id, kind, name, phone, email FROM ${DirectoryDatabase._table} '
+          'WHERE branch_id = ? AND kind = ? AND created_us <= ? ORDER BY created_us, id',
+          [branch, kind, endUs]);
+      for (final p in rows) {
+        if (withBalance.contains('$kind|${p['id']}')) continue;
+        await put('opening_parties', [p['id'], kind, p['name'], p['phone'], p['email'], '', _exportBig(BigInt.zero), 0]);
+      }
+    }
 
     // ---- Stock at the cut-off: today's quantity − movements after it.
     after = '';
