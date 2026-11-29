@@ -195,6 +195,33 @@ abstract final class BackupBridges {
   }
 }
 
+/// Opens a rebuilt Business backup copy read-only for comparing (merge
+/// preview): [run] gets the copy and every branch it holds. The copy file
+/// is removed afterwards, whatever happens.
+Future<T> withBusinessCopy<T>({
+  required String copyPath,
+  required String dbKeyHex,
+  required DirectoryAccess access,
+  required Future<T> Function(DirectoryPilotStore copy, Set<String> branches) run,
+}) async {
+  final work = Directory('${File(copyPath).parent.path}/bk2-merge-${DateTime.now().microsecondsSinceEpoch}');
+  await work.create(recursive: true);
+  final copy = DirectoryPilotStore(root: () async => work, keys: _CopyKeys(access.workspace.storageId, dbKeyHex));
+  try {
+    await File(copyPath).rename(DirectoryDatabase.filePath(work, access.workspace));
+    await copy.remember(access, {
+      'status': 'active', 'business_setup_completed': true,
+      'sections': {'business': {'active': true, 'end_date': DateTime.now().add(const Duration(days: 1)).toIso8601String()}},
+    });
+    final branches = await copy.withSync(access, (db) => db.branchesWithData());
+    return await run(copy, branches);
+  } finally {
+    await copy.close();
+    if (await work.exists()) await work.delete(recursive: true);
+    if (await File(copyPath).exists()) await File(copyPath).delete();
+  }
+}
+
 final class _CopyKeys implements DirectoryKeyStore {
   _CopyKeys(String id, String key) : _m = {id: key};
   final Map<String, String> _m;

@@ -23,6 +23,7 @@ import '../../storage/free_space.dart';
 import '../../theme/app_colors.dart';
 import '../backup_bridges.dart';
 import '../backup_coordinator.dart';
+import '../backup_merge.dart';
 import '../backup_providers.dart';
 import '../device_backup_folder.dart';
 import 'backup_list_sheet.dart';
@@ -48,7 +49,18 @@ class _BusinessBackupHomeState extends ConsumerState<BusinessBackupHome> {
   bool _loading = true;
   bool _busy = false;
 
-  BackupCoordinator get _c => ref.read(backupCoordinatorProvider);
+  /// Why the running restore was refused (see [backupBusinessDenial]).
+  String? _denied;
+
+  /// The app's provider container: it outlives this screen. A backup or a
+  /// restore runs for seconds or minutes; when the screen is rebuilt or left
+  /// meanwhile (token refresh, branch list update, the app in the
+  /// background) the work goes on through it — never through this widget's
+  /// `ref`, which is gone with the widget ("ref after the widget was
+  /// disposed", owner 29-11).
+  late final ProviderContainer _box = ProviderScope.containerOf(context, listen: false);
+
+  BackupCoordinator get _c => _box.read(backupCoordinatorProvider);
 
   @override
   void initState() {
@@ -60,7 +72,8 @@ class _BusinessBackupHomeState extends ConsumerState<BusinessBackupHome> {
   ({int up, int down}) _media = (up: 0, down: 0);
 
   Future<void> _load() async {
-    final space = await resolveBackupSpace(ref.read, BackupKind.business);
+    if (!mounted) return;
+    final space = await _box.read(backupSpaceResolverProvider)(BackupKind.business);
     final status = space == null ? null : await _c.status(space.id);
     final media = space == null ? (up: 0, down: 0) : await _c.mediaPending(space);
     if (!mounted) return;
@@ -83,12 +96,21 @@ class _BusinessBackupHomeState extends ConsumerState<BusinessBackupHome> {
     if (e is BackupRestoreFailure) return _t('bk2Err_${e.code}');
     if (e is BusinessBackupRejected && e.problem == BusinessBackupProblem.notEmpty) return _t('bk2Err_not_empty');
     if (e is BusinessBackupRejected) return _t('bk2Err_rejected', {'why': e.problem.name});
-    if (e is DirectoryAccessDenied) return _t('bk2Err_denied');
+    // The exact reason the restore was stopped (not one message for all).
+    if (e is DirectoryAccessDenied) return _t('bk2Denied_${_denied ?? 'branch_changed'}');
     if (e is SocketException) return _t('bkhOffline');
     if (e is FileSystemException) return _t('bk2Err_disk', {'why': e.osError?.message ?? e.message});
     // Never silent: the problem is named exactly (to fix it precisely).
     final text = '$e';
     return _t('bk2ErrGenericWhy', {'why': text.length > 180 ? text.substring(0, 180) : text});
+  }
+
+  /// Why the copies list could not be fetched, in words.
+  String _cloudListFailure(Object e) {
+    final code = BackupCoordinator.httpStatusOf(e);
+    if (code == 429) return _t('bklBusy');
+    if (code == null) return _t('bklOffline'); // no answer at all
+    return _t('bklCantReach');
   }
 
   Future<bool> _verify(String reason) async =>
@@ -226,6 +248,10 @@ class _BusinessBackupHomeState extends ConsumerState<BusinessBackupHome> {
       for (final f in packs) BackupListItem(f.name, f.modified, f.size, device: f),
       for (final f in legacy) BackupListItem(f.name, f.modified, f.size, device: f, legacy: true),
     ]..sort((a, b) => a.when.compareTo(b.when));
+    // The folder button only when access may really be missing (Android,
+    // folder not granted, just reinstalled or nothing listed).
+    final askAccess = await DeviceBackupFolder.needsOldCopiesAccess(listedAny: items.isNotEmpty);
+    if (!mounted) return;
     final pick = await BackupListSheet.show(context,
         title: _t('bkhFromDevice'),
         icon: Icons.phone_android_rounded,
@@ -243,15 +269,24 @@ class _BusinessBackupHomeState extends ConsumerState<BusinessBackupHome> {
           ),
           // After reinstalling the app, Android shows the files of the old
           // install only once the FYONA ERP folder is granted (one time).
-          if (Platform.isAndroid)
-            TextButton.icon(
-              key: const Key('bkh-find-old'),
-              onPressed: () async {
-                Navigator.of(context).pop();
-                if (await BackupService.selectBackupFolder() != null) await _restoreFromDevice();
-              },
-              icon: const Icon(Icons.folder_open_rounded, size: 19),
-              label: Text(_t('bkhFindOld'), style: const TextStyle(fontFamily: _font, fontWeight: FontWeight.w700)),
+          if (askAccess)
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: TextButton.icon(
+                key: const Key('bkh-find-old'),
+                style: TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                onPressed: () async {
+                  Navigator.of(context).pop();
+                  if (await BackupService.selectBackupFolder() != null) await _restoreFromDevice();
+                },
+                icon: const Icon(Icons.folder_open_rounded, size: 17),
+                label: Text(_t('bkhFindOld'),
+                    style: const TextStyle(fontFamily: _font, fontSize: 12.5, fontWeight: FontWeight.w700)),
+              ),
             ),
         ]),
         onDelete: (picked) async => [
@@ -266,21 +301,35 @@ class _BusinessBackupHomeState extends ConsumerState<BusinessBackupHome> {
   Future<void> _restoreFromCloud() async {
     final space = _space;
     if (space == null) return;
-    List<BackupSetInfo> sets = const [];
-    String? error;
+    final c = _c;
+    List<BackupListItem> itemsOf(List<BackupSetInfo> sets) => [
+          for (final s in sets)
+            if (s.cloud) BackupListItem(s.id, s.updated ?? s.startedAt?.toLocal() ?? DateTime.now(), s.bytes, cloud: s)
+        ]..sort((a, b) => a.when.compareTo(b.when));
+    // The copies listed last time show at once; the sheet then asks FYONA
+    // SERVER (owner, 29-11: «fetching», «could not reach» and «no copies»
+    // are three different things, never one empty list).
+    List<BackupListItem> first = const [];
     try {
-      sets = (await _c.listSets(space)).where((s) => s.cloud).toList();
-    } catch (e) {
-      error = _failure(e);
-    }
+      first = itemsOf((await c.listSetsChecked(space, cachedOnly: true)).sets);
+    } catch (_) {}
     if (!mounted) return;
-    final items = [for (final s in sets) BackupListItem(s.id, s.updated ?? s.startedAt?.toLocal() ?? DateTime.now(), s.bytes, cloud: s)]
-      ..sort((a, b) => a.when.compareTo(b.when));
+    Future<BackupListResult> fetch() async {
+      final r = await c.listSetsChecked(space);
+      final at = r.cachedAt;
+      return (
+        items: itemsOf(r.sets),
+        error: r.cloudFailed ? _cloudListFailure(r.cloudError!) : null,
+        note: r.cloudFailed && at != null ? _t('bklLastKnown', {'when': backupWhen(at)}) : null,
+      );
+    }
+
     final pick = await BackupListSheet.show(context,
         title: _t('bkhFromCloud'),
         icon: Icons.cloud_rounded,
-        items: items,
-        empty: error ?? _t('bkhNoCloud'),
+        items: first,
+        empty: _t('bkhNoCloud'),
+        reload: fetch,
         header: _PlaceSwitch(
           key: const Key('bkh-pause-server'),
           title: _t('bkhKeepOnServer'),
@@ -310,7 +359,7 @@ class _BusinessBackupHomeState extends ConsumerState<BusinessBackupHome> {
 
   Future<void> _restore(MotionKind kind, BackupListItem item) async {
     final space = _space;
-    final scope = backupBusinessScope(ref.read);
+    final scope = backupBusinessScope(_box.read);
     if (space == null || scope == null) return;
     final ok = await showDialog<bool>(
       context: context,
@@ -326,8 +375,11 @@ class _BusinessBackupHomeState extends ConsumerState<BusinessBackupHome> {
     if (ok != true || !mounted) return;
     if (!await _verify(_t('bkhVerifyReason'))) return;
     if (!mounted) return;
+    final actor = _box.read(currentUserProvider)?.id;
+    _denied = null;
     setState(() => _busy = true);
     var skipped = const <String, String>{};
+    var offerMerge = false;
     try {
       await OperationMotion.run(context, kind: kind, doneText: _t('bk2Restored'), failureText: _failure, work: (m) async {
         void stage(String s, double d) {
@@ -351,7 +403,7 @@ class _BusinessBackupHomeState extends ConsumerState<BusinessBackupHome> {
         ];
         if (branches.isNotEmpty) {
           try {
-            await ref.read(branchApiProvider).restoreDeviceBranches(branches);
+            await _box.read(branchApiProvider).restoreDeviceBranches(branches);
           } catch (_) {
             // Offline: the records still come back; the branch list follows.
           }
@@ -360,14 +412,17 @@ class _BusinessBackupHomeState extends ConsumerState<BusinessBackupHome> {
           copyPath: copy.path,
           dbKeyHex: space.dbKeyHex,
           access: scope,
-          live: ref.read(directoryPilotStoreProvider),
-          allowed: () => backupBusinessAllowed(ref.read, scope),
+          live: _box.read(directoryPilotStoreProvider),
+          allowed: () {
+            _denied = backupBusinessDenial(_box.read, scope, actor: actor);
+            return _denied == null;
+          },
           onProgress: stage,
         );
         await _restoreSara(copy.extras?['sara_business']);
         skipped = Map.of(BackupBridges.lastRestoreSkipped);
-        ref.invalidate(branchesProvider);
-        ref.read(branchEpochProvider.notifier).state++;
+        _box.invalidate(branchesProvider);
+        _box.read(branchEpochProvider.notifier).state++;
         if (r.alreadyRestored) m.stage(_t('bk2AlreadyRestored'), 1);
       });
       // From FYONA SERVER: the data is in use already; the pictures come
@@ -380,7 +435,7 @@ class _BusinessBackupHomeState extends ConsumerState<BusinessBackupHome> {
         }
       }
       if (skipped.isNotEmpty && mounted) {
-        final names = {for (final b in await ref.read(branchApiProvider).list().catchError((_) => <Map<String, dynamic>>[])) '${b['id']}': '${b['name']}'};
+        final names = {for (final b in await _box.read(branchApiProvider).list().catchError((_) => <Map<String, dynamic>>[])) '${b['id']}': '${b['name']}'};
         if (!mounted) return;
         _snack(
             _t('bk2BranchesSkipped', {
@@ -388,6 +443,93 @@ class _BusinessBackupHomeState extends ConsumerState<BusinessBackupHome> {
             }),
             kind: BackupMessageKind.warning);
       }
+    } catch (e) {
+      // Shown by the motion. A branch that already has records is never
+      // overwritten; what the backup has and this account lacks can be
+      // looked at instead (and the missing customers/suppliers added).
+      if (e is BusinessBackupRejected && e.problem == BusinessBackupProblem.notEmpty) offerMerge = true;
+    } finally {
+      if (mounted) setState(() => _busy = false);
+      await _load();
+    }
+    if (offerMerge && mounted) await _offerMerge(item);
+  }
+
+  // ── add only what is missing (merge) ────────────────────────────────
+
+  Future<void> _offerMerge(BackupListItem item) async {
+    final space = _space;
+    final scope = backupBusinessScope(_box.read);
+    if (space == null || scope == null || item.legacy) return;
+    final look = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        icon: const Icon(Icons.compare_arrows_rounded, color: AppColors.primary, size: 32),
+        title: Text(_t('bkmOfferTitle'), textAlign: TextAlign.center, style: const TextStyle(fontFamily: _font, fontWeight: FontWeight.w800)),
+        content: Text(_t('bkmOfferBody'), style: const TextStyle(fontFamily: _font, fontSize: 13, height: 1.6)),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(_t('cancel'))),
+          FilledButton(key: const Key('bkm-preview'), onPressed: () => Navigator.pop(ctx, true), child: Text(_t('bkmPreview'))),
+        ],
+      ),
+    );
+    if (look != true || !mounted) return;
+    final c = _c;
+    final live = _box.read(directoryPilotStoreProvider);
+    final scopes = BackupMerge.scopesLike(scope);
+    MergePlan? plan;
+    setState(() => _busy = true);
+    try {
+      plan = await OperationMotion.run(context,
+          kind: item.cloud != null ? MotionKind.cloudRestore : MotionKind.deviceRestore,
+          doneText: _t('bkmReady'),
+          failureText: _failure, work: (m) async {
+        m.stage(_t('bkmComparing'), 0.05);
+        final copy = item.device != null
+            ? await c.restoreDeviceFile(space, item.device!, onProgress: (_, d) => m.progress(0.05 + d * 0.6))
+            : await c.rebuild(space, item.cloud!, onProgress: (_, d) => m.progress(0.05 + d * 0.6));
+        m.stage(_t('bkmComparing'), 0.7);
+        return withBusinessCopy(
+          copyPath: copy.path,
+          dbKeyHex: space.dbKeyHex,
+          access: scope,
+          run: (copyStore, branches) =>
+              BackupMerge.preview(copy: copyStore, live: live, scopeOf: scopes, branches: branches),
+        );
+      });
+    } catch (_) {
+      // shown by the motion
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+    if (plan == null || !mounted) return;
+    final add = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: AppColors.background,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+      builder: (_) => _MergeSheet(plan: plan!),
+    );
+    if (add != true || !mounted) return;
+    final actor = _box.read(currentUserProvider)?.id;
+    _denied = null;
+    setState(() => _busy = true);
+    try {
+      final n = await OperationMotion.run(context, kind: MotionKind.deviceRestore, doneText: _t('bkmAdded'), failureText: _failure,
+          work: (m) async {
+        m.stage(_t('bkmAdding'), 0.2);
+        return BackupMerge.applyParties(
+          plan: plan!,
+          live: live,
+          scopeOf: scopes,
+          allowed: () {
+            _denied = backupBusinessDenial(_box.read, scope, actor: actor);
+            return _denied == null;
+          },
+        );
+      });
+      _box.read(branchEpochProvider.notifier).state++;
+      _snack(_t('bkmAddedN', {'n': '$n'}));
     } catch (_) {
       // shown by the motion
     } finally {
@@ -399,7 +541,7 @@ class _BusinessBackupHomeState extends ConsumerState<BusinessBackupHome> {
   /// The Business Sara conversation from the backup: messages not here yet
   /// are added (never twice), in their order.
   Future<void> _restoreSara(Object? saved) async {
-    final user = ref.read(currentUserProvider)?.id;
+    final user = _box.read(currentUserProvider)?.id;
     if (user == null || saved is! List || saved.isEmpty) return;
     try {
       final key = '${user}_business';
@@ -417,10 +559,10 @@ class _BusinessBackupHomeState extends ConsumerState<BusinessBackupHome> {
   /// An older branch file (.fyonabiz): the business's own key first; a file
   /// made with a written recovery code asks for it once.
   Future<void> _restoreLegacyFile(DeviceBackupFile f, BusinessBackupProgress onProgress) async {
-    final local = ref.read(localBusinessBackupsProvider);
-    final scope = backupBusinessScope(ref.read);
+    final local = _box.read(localBusinessBackupsProvider);
+    final scope = backupBusinessScope(_box.read);
     if (local == null || scope == null) throw const BackupRestoreFailure('apply_failed');
-    final account = await ref.read(accountBackupKeysProvider).business(scope.workspace.organizationId);
+    final account = await _box.read(accountBackupKeysProvider).business(scope.workspace.organizationId);
     final tmp = File('${Directory.systemTemp.path}/fyona-legacy-${DateTime.now().microsecondsSinceEpoch}');
     try {
       await DeviceBackupFolder.copyTo(f, tmp);
@@ -576,11 +718,14 @@ class _BusinessBackupHomeState extends ConsumerState<BusinessBackupHome> {
           ),
         ]),
         const SizedBox(height: 12),
-        Container(
-          decoration: BoxDecoration(
-            color: AppColors.surface,
+        Material(
+          // The switch paints its ink on this Material (a coloured box
+          // around it hid the tap feedback).
+          color: AppColors.surface,
+          clipBehavior: Clip.antiAlias,
+          shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: AppColors.border),
+            side: BorderSide(color: AppColors.border),
           ),
           child: SwitchListTile.adaptive(
             key: const Key('bkh-auto'),
@@ -683,11 +828,12 @@ class _PlaceSwitch extends StatefulWidget {
 class _PlaceSwitchState extends State<_PlaceSwitch> {
   late bool _on = widget.value;
   @override
-  Widget build(BuildContext context) => Container(
-        decoration: BoxDecoration(
-          color: AppColors.surface,
+  Widget build(BuildContext context) => Material(
+        color: AppColors.surface,
+        clipBehavior: Clip.antiAlias,
+        shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: AppColors.border),
+          side: BorderSide(color: AppColors.border),
         ),
         child: SwitchListTile.adaptive(
           dense: true,
@@ -951,5 +1097,111 @@ class _LegacyCodeDialogState extends State<_LegacyCodeDialog> {
             child: Text(_t('bk2Continue')),
           ),
         ],
+      );
+}
+
+/// What the backup has against this account, kind by kind; only the
+/// missing customers and suppliers can be added (nothing else is written).
+class _MergeSheet extends StatelessWidget {
+  const _MergeSheet({required this.plan});
+  final MergePlan plan;
+
+  @override
+  Widget build(BuildContext context) {
+    final rows = [
+      for (final c in BackupMerge.categories)
+        if (plan.total(c.key).total > 0) (c, plan.total(c.key)),
+    ];
+    return SafeArea(
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * .85),
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          const SizedBox(height: 10),
+          Center(
+            child: Container(
+                width: 42, height: 4, decoration: BoxDecoration(color: AppColors.border, borderRadius: BorderRadius.circular(2))),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(18, 12, 18, 4),
+            child: Text(_t('bkmTitle'), style: const TextStyle(fontFamily: _font, fontSize: 16, fontWeight: FontWeight.w800)),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(18, 0, 18, 8),
+            child: Text(_t('bkmLegend'), style: TextStyle(fontFamily: _font, fontSize: 12, color: AppColors.textSecondary, height: 1.5)),
+          ),
+          Flexible(
+            child: ListView(shrinkWrap: true, padding: const EdgeInsets.fromLTRB(14, 0, 14, 8), children: [
+              if (rows.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.all(20),
+                  child: Text(_t('bkmNothing'), textAlign: TextAlign.center, style: const TextStyle(fontFamily: _font)),
+                ),
+              for (final (c, n) in rows)
+                Container(
+                  key: Key('bkm-row-${c.key}'),
+                  margin: const EdgeInsets.only(bottom: 8),
+                  padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+                  decoration: BoxDecoration(
+                    color: AppColors.surface,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: c.writable && n.missing > 0 ? AppColors.primary : AppColors.border),
+                  ),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(_t('bkmCat_${c.key}'), style: const TextStyle(fontFamily: _font, fontSize: 14, fontWeight: FontWeight.w800)),
+                    const SizedBox(height: 4),
+                    Wrap(spacing: 6, runSpacing: 4, children: [
+                      if (n.missing > 0)
+                        _MergeChip(
+                            c.writable ? _t('bkmWillAdd', {'n': '${n.missing}'}) : _t('bkmMissingKept', {'n': '${n.missing}'}),
+                            c.writable ? const Color(0xFF2E7D32) : const Color(0xFFB7791F)),
+                      if (n.present > 0) _MergeChip(_t('bkmPresent', {'n': '${n.present}'}), const Color(0xFF546E7A)),
+                      if (n.review > 0) _MergeChip(_t('bkmReview', {'n': '${n.review}'}), const Color(0xFFC62828)),
+                      if (n.deletedHere > 0) _MergeChip(_t('bkmDeletedHere', {'n': '${n.deletedHere}'}), const Color(0xFF546E7A)),
+                    ]),
+                  ]),
+                ),
+              if (plan.financialMissing > 0)
+                Container(
+                  key: const Key('bkm-financial-note'),
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFFF4E0),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: const Color(0xFFF0C36D)),
+                  ),
+                  child: Text(_t('bkmFinancialNote'), style: const TextStyle(fontFamily: _font, fontSize: 12.5, height: 1.6)),
+                ),
+            ]),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 14),
+            child: SizedBox(
+              height: 52,
+              child: FilledButton.icon(
+                key: const Key('bkm-add'),
+                onPressed: plan.addable > 0 ? () => Navigator.pop(context, true) : null,
+                icon: const Icon(Icons.person_add_alt_1_rounded),
+                label: Text(
+                  plan.addable > 0 ? _t('bkmAddParties', {'n': '${plan.addable}'}) : _t('bkmNothingToAdd'),
+                  style: const TextStyle(fontFamily: _font, fontWeight: FontWeight.w800),
+                ),
+              ),
+            ),
+          ),
+        ]),
+      ),
+    );
+  }
+}
+
+class _MergeChip extends StatelessWidget {
+  const _MergeChip(this.text, this.color);
+  final String text;
+  final Color color;
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+        decoration: BoxDecoration(color: color.withValues(alpha: .10), borderRadius: BorderRadius.circular(20)),
+        child: Text(text, style: TextStyle(fontFamily: _font, fontSize: 11.5, fontWeight: FontWeight.w700, color: color)),
       );
 }

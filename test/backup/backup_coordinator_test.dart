@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:dio/dio.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fyona_flutter/core/backup/backup_cloud.dart';
@@ -33,6 +34,11 @@ class FakeCloud implements BackupRemote, BatchBackupRemote {
 
   /// Picture uploads fail (the connection drops while pictures go up).
   bool dropMedia = false;
+
+  /// The next this-many copies lists answer 429 Too Many Requests.
+  int busyLists = 0;
+  int listCalls = 0;
+  final deleted = <String>[];
   FakeCloud._(this._server);
   final HttpServer _server;
   final objects = <String, Uint8List>{};
@@ -123,6 +129,12 @@ class FakeCloud implements BackupRemote, BatchBackupRemote {
   }
   @override
   Future<List<Map<String, dynamic>>> list() async {
+    listCalls++;
+    if (busyLists > 0) {
+      busyLists--;
+      final req = RequestOptions(path: '/business-storage/backups');
+      throw DioException(requestOptions: req, response: Response(requestOptions: req, statusCode: 429));
+    }
     _check();
     final ids = {for (final k in objects.keys) k.split('/')[1]};
     return [
@@ -136,7 +148,10 @@ class FakeCloud implements BackupRemote, BatchBackupRemote {
   }
 
   @override
-  Future<void> delete(String backupId) async => objects.removeWhere((k, _) => k.startsWith('b/$backupId/'));
+  Future<void> delete(String backupId) async {
+    deleted.add(backupId);
+    objects.removeWhere((k, _) => k.startsWith('b/$backupId/'));
+  }
   Future<void> close() => _server.close(force: true);
 }
 
@@ -408,10 +423,12 @@ void main() {
       await c.enable(old); // recovery code only (older app)
       await write(old.dbPath, "INSERT INTO t VALUES (2, 'x', 5)");
       await c.runNow(old);
+      await c.uploadMedia(old); // the background part of the run, settled
       final first = (await c.listSets(old)).single.id;
       final s = await spaceWith(accountA);
       await write(s.dbPath, "INSERT INTO t VALUES (3, 'y', 6)");
       await c.runNow(s);
+      await c.uploadMedia(s);
       final sets = await c.listSets(s);
       final fresh = sets.map((e) => e.id).where((id) => id != first).single;
       final kj = jsonDecode(File('${dir.path}/p/${s.id}/sets/$fresh/key.json').readAsStringSync()) as Map;
@@ -712,6 +729,75 @@ void main() {
       await db.close();
     });
 
+    test('copies list: a busy server (429) is asked again; it never reads as «no copies» (owner 29-11)', () async {
+      final s = await spaceWith(accountA);
+      final c = BackupCoordinator(remoteFor: (_) => cloud, root: () async => Directory('${dir.path}/busy'),
+          listRetryDelays: const [Duration.zero, Duration.zero]);
+      await c.ensureEnabled(s);
+      await write(s.dbPath, "INSERT INTO t VALUES (50, 'v', 1)");
+      await c.runNow(s);
+      // Busy twice, then it answers: the copy is listed, no error.
+      cloud.busyLists = 2;
+      cloud.listCalls = 0;
+      var r = await c.listSetsChecked(s);
+      expect(cloud.listCalls, 3);
+      expect(r.cloudFailed, isFalse);
+      final id = r.sets.firstWhere((x) => x.cloud).id;
+      // Busy every time (and offline): the failure is told, the copies the
+      // server listed last time are still shown (from this device).
+      cloud.busyLists = 99;
+      r = await c.listSetsChecked(s);
+      expect(r.cloudFailed, isTrue);
+      expect(r.cachedAt, isNotNull);
+      expect(r.sets.where((x) => x.cloud).map((x) => x.id), [id]);
+      cloud.busyLists = 0;
+      cloud.down = true;
+      r = await c.listSetsChecked(s);
+      expect(r.cloudFailed, isTrue);
+      expect(r.sets.where((x) => x.cloud).map((x) => x.id), [id]);
+      cloud.down = false;
+      // A refusal (not transient) is not asked again.
+      cloud.listCalls = 0;
+      final refusing = BackupCoordinator(
+          remoteFor: (_) => _Refusing(), root: () async => Directory('${dir.path}/busy'),
+          listRetryDelays: const [Duration.zero, Duration.zero]);
+      expect((await refusing.listSetsChecked(s)).cloudFailed, isTrue);
+      // The instant first paint reads only what is kept here.
+      cloud.listCalls = 0;
+      expect((await c.listSetsChecked(s, cachedOnly: true)).sets.where((x) => x.cloud).single.id, id);
+      expect(cloud.listCalls, 0);
+    });
+
+    test('FYONA SERVER copies are never deleted because the device dropped its own (owner 29-11)', () async {
+      final folder = Directory('${dir.path}/Download/FYONA ERP');
+      DeviceBackupFolder.folderOverride = () async => folder;
+      addTearDown(() => DeviceBackupFolder.folderOverride = null);
+      final s = await spaceWith(accountA);
+      final c = BackupCoordinator(remoteFor: (_) => cloud, root: () async => Directory('${dir.path}/keep'));
+      await c.ensureEnabled(s);
+      final ids = <String>[];
+      // Five new copies: the device keeps its newest sets only.
+      for (var i = 0; i < 5; i++) {
+        await write(s.dbPath, "INSERT INTO t VALUES (${60 + i}, 'v', $i)");
+        await c.runNow(s, force: true);
+        ids.add((await c.status(s.id)).backupId!);
+        await c.startNewSet(s.id);
+        await Future<void>.delayed(const Duration(milliseconds: 1100)); // distinct set ids
+      }
+      // The device keeps only its newest set(s); the older ones are gone here.
+      expect((await c.listSets(s)).where((x) => x.local).length, lessThan(ids.length));
+      await write(s.dbPath, "INSERT INTO t VALUES (70, 'v', 9)");
+      await c.runNow(s, force: true);
+      expect(cloud.deleted, isEmpty);
+      final listed = (await c.listSets(s)).where((x) => x.cloud).map((x) => x.id).toSet();
+      expect(listed, containsAll(ids));
+      // Deleting on the server is the user's own action, and it is honoured.
+      await c.deleteCloudSet(s, ids.first);
+      expect(cloud.deleted, [ids.first]);
+      final after = await c.listSetsChecked(s, cachedOnly: true);
+      expect(after.sets.where((x) => x.cloud).map((x) => x.id), isNot(contains(ids.first)));
+    });
+
     test('backup kept in the FYONA folder; listed, numbered and restored there', () async {
       final folder = Directory('${dir.path}/Download/FYONA ERP');
       DeviceBackupFolder.folderOverride = () async => folder;
@@ -749,4 +835,18 @@ void main() {
     expect(BackupEnvelope.isSealedText(plain), isFalse);
     await expectLater(BackupEnvelope.openText(sealed, SecretKey(List.filled(32, 8))), throwsA(anything));
   });
+}
+
+/// A server that refuses the list (403): not worth asking again.
+class _Refusing implements BackupRemote {
+  int calls = 0;
+  @override
+  Future<List<Map<String, dynamic>>> list() async {
+    calls++;
+    final req = RequestOptions(path: '/business-storage/backups');
+    throw DioException(requestOptions: req, response: Response(requestOptions: req, statusCode: 403));
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

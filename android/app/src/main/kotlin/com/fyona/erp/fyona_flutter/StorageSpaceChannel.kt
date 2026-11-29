@@ -58,6 +58,26 @@ object StorageSpaceChannel {
                         main.post { result.success(files) }
                     }.start()
                 }
+                "folderAccess" -> {
+                    // Whether old copies need the user's one-time grant: a still-valid
+                    // persisted read grant of the chosen folder, and when this
+                    // install began (a reinstall loses access to the files the
+                    // earlier install wrote; Android only gives them back through
+                    // the folder picker — no broad storage permission is asked).
+                    val tree = call.argument<String>("treeUri")
+                    val granted = !tree.isNullOrEmpty() && try {
+                        val uri = android.net.Uri.parse(tree)
+                        app.contentResolver.persistedUriPermissions.any { it.uri == uri && it.isReadPermission }
+                    } catch (_: Throwable) { false }
+                    val installed = try {
+                        app.packageManager.getPackageInfo(app.packageName, 0).firstInstallTime
+                    } catch (_: Throwable) { 0L }
+                    result.success(mapOf(
+                        "granted" to granted,
+                        "scoped" to (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q),
+                        "installed" to installed,
+                    ))
+                }
                 "copyUriToFile" -> {
                     val uri = call.argument<String>("uri") ?: ""
                     val path = call.argument<String>("path") ?: ""

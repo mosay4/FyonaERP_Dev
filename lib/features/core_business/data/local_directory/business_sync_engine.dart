@@ -346,6 +346,28 @@ extension BusinessSyncEngine on DirectoryDatabase {
         await txn.delete(_syncState, where: "key NOT IN ('replica_id', 'author_user', 'author_name')");
       });
 
+  /// Read-only, for comparing a backup copy with the live ledger (merge
+  /// preview): the rows of one shared table that belong to [branchId]
+  /// (tables without a branch column: rows whose parties are in it).
+  Future<List<Map<String, Object?>>> syncRowsOf(String table, String branchId) {
+    if (!_syncTables.containsKey(table)) throw ArgumentError.value(table, 'table');
+    return _read((db) async {
+      final exists = await db.rawQuery("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", [table]);
+      if (exists.isEmpty) return const <Map<String, Object?>>[];
+      final cols = {for (final c in await db.rawQuery('PRAGMA table_info("$table")')) c['name']};
+      if (!cols.contains('branch_id')) return const <Map<String, Object?>>[];
+      return db.rawQuery('SELECT * FROM "$table" WHERE branch_id = ?', [branchId]);
+    });
+  }
+
+  /// The key columns that identify a row of a shared table on every device.
+  static List<String>? syncKeyOf(String table) => _syncTables[table];
+
+  /// Ids of every operation this ledger has applied (its own and received).
+  Future<Set<String>> syncAppliedOps() => _read((db) async => {
+        for (final r in await db.rawQuery("SELECT op_id FROM $_syncLog WHERE status = 'applied'")) '${r['op_id']}',
+      });
+
   /// Every branch that has records in this database (a whole-account
   /// backup copy holds all of the account's branches).
   Future<Set<String>> branchesWithData() => _transactionRaw((txn) async {

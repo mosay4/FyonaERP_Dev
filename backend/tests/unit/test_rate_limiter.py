@@ -227,3 +227,27 @@ def test_client_ip_uses_asgi_peer_not_spoofed_xff():
         "headers": [(b"x-forwarded-for", b"1.2.3.4, 5.6.7.8")],
     }
     assert RateLimitMiddleware._client_ip(scope) == "9.9.9.9"
+
+
+async def test_backup_paths_have_their_own_bucket(force_memory):
+    """Owner 29-11: the copies list got 429 because the app's background
+    traffic filled the same bucket. Backup transfers have their own one —
+    still limited — and an unauthenticated call never gets it."""
+    app = RateLimitMiddleware(_ok_app, per_ip=100, per_user=2, backup_per_user=3, backup_per_ip=100)
+    headers = {"Authorization": f"Bearer {_token('user-7')}"}
+    async with AsyncClient(transport=ASGITransport(app=app)) as client:
+        for _ in range(2):
+            assert (await client.get("http://test/api/v1/users", headers=headers)).status_code == 200
+        assert (await client.get("http://test/api/v1/users", headers=headers)).status_code == 429
+        # The general bucket is full: the copies list still answers.
+        for _ in range(3):
+            r = await client.get("http://test/api/v1/business-storage/backups", headers=headers)
+            assert r.status_code == 200
+        # ... within its own limit.
+        r = await client.get("http://test/api/v1/business-storage/backups", headers=headers)
+        assert r.status_code == 429
+        # Without a token the backup path stays in the general IP bucket.
+        app2 = RateLimitMiddleware(_ok_app, per_ip=1, backup_per_ip=100)
+        async with AsyncClient(transport=ASGITransport(app=app2)) as c2:
+            assert (await c2.get("http://test/api/v1/business-storage/backups")).status_code == 200
+            assert (await c2.get("http://test/api/v1/business-storage/backups")).status_code == 429

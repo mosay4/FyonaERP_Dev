@@ -23,15 +23,16 @@ final localBusinessBackupsProvider = Provider<LocalBusinessBackups?>((ref) {
   final scope = ref.watch(businessLocalLedgerScopeProvider);
   if (scope == null) return null;
   final container = ref.container;
-  var current = true;
-  ref.onDispose(() => current = false);
+  // Whether this branch is still the selected one is read live each time
+  // (owner, 29-11): the provider is rebuilt on every token refresh, and a
+  // flag tied to this instance refused a restore already running for the
+  // very same branch.
   return LocalBusinessBackups(
     scope,
     ref.watch(directoryPilotStoreProvider),
     ref.watch(businessBackupRootProvider),
     () =>
-        current &&
-            !BranchScope.allMode &&
+        !BranchScope.allMode &&
             !BranchScope.readOnly &&
             BranchScope.branchId == scope.branchId &&
             BranchScope.organizationId == scope.workspace.organizationId

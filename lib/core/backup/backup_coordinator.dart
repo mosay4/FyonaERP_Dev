@@ -5,12 +5,14 @@ import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:cryptography/cryptography.dart';
+import 'package:dio/dio.dart' show DioException;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:synchronized/synchronized.dart';
 
 import '../media/media_store.dart';
+import '../network/api_exceptions.dart' show ApiException;
 import '../storage/free_space.dart';
 import 'backup_cloud.dart';
 import 'backup_crypto.dart';
@@ -66,6 +68,21 @@ class BackupStatus {
   String? get backupId => (raw['state'] as Map?)?['id'] as String?;
 }
 
+/// The copies list, and whether FYONA SERVER answered this time.
+class BackupSetList {
+  const BackupSetList(this.sets, {this.cloudError, this.cachedAt});
+  final List<BackupSetInfo> sets;
+
+  /// Why FYONA SERVER did not answer (null: it did, or there is no cloud).
+  final Object? cloudError;
+
+  /// When the shown server copies were last listed by the server (only
+  /// when this time it did not answer); null when none was ever kept.
+  final DateTime? cachedAt;
+
+  bool get cloudFailed => cloudError != null;
+}
+
 class BackupSetInfo {
   BackupSetInfo(
       {required this.id, required this.local, required this.cloud, this.bytes = 0, this.updated, this.mediaComplete = true});
@@ -118,6 +135,7 @@ class BackupCoordinator {
     this.interval = const Duration(minutes: 1),
     this.deviceEvery = const Duration(minutes: 1),
     this.spaceCheckEvery = const Duration(seconds: 2),
+    this.listRetryDelays = const [Duration(seconds: 2), Duration(seconds: 5)],
   })  : _vault = vault ??
             const FlutterSecureStorage(
                 aOptions: AndroidOptions(storageNamespace: 'fyona_backup_v2', resetOnError: false)),
@@ -133,6 +151,10 @@ class BackupCoordinator {
 
   /// How often free space is watched during a rebuild.
   final Duration spaceCheckEvery;
+
+  /// Waits before asking FYONA SERVER for the copies list again after a
+  /// busy (429), a server hiccup or a dropped connection.
+  final List<Duration> listRetryDelays;
   final _locks = <String, Lock>{};
   Timer? _timer;
 
@@ -293,14 +315,12 @@ class BackupCoordinator {
       await BackupMirror(cloud).push(Directory('${sets.path}/$backupId'), backupId, mine);
       m['cloud_ok'] = DateTime.now().millisecondsSinceEpoch;
       m.remove('cloud_error');
-      // Older cloud sets the device no longer keeps are removed too.
+      // FYONA SERVER keeps its copies until the user deletes them there
+      // (owner, 29-11): removing a copy from this device — or the device
+      // keeping only its newest ones — never deletes a server copy. Only
+      // this device's upload bookkeeping of sets it no longer has is let go.
       final keep = {for (final s in await LocalBackupDestination(sets).sets()) s};
-      for (final old in sent.keys.where((k) => !keep.contains(k) && k != backupId).toList()) {
-        try {
-          await remote.delete(old);
-          sent.remove(old);
-        } catch (_) {}
-      }
+      sent.removeWhere((k, _) => !keep.contains(k) && k != backupId);
     } catch (e) {
       m['cloud_error'] = _short(e);
     } finally {
@@ -345,35 +365,123 @@ class BackupCoordinator {
 
   void stop() => _timer?.cancel();
 
-  /// Sets on this device and in the cloud (complete ones only).
-  Future<List<BackupSetInfo>> listSets(BackupSpace space) async {
+  /// Sets on this device and in the cloud (complete ones only). When FYONA
+  /// SERVER cannot be reached, its part comes from the last list it gave.
+  Future<List<BackupSetInfo>> listSets(BackupSpace space) async => (await listSetsChecked(space)).sets;
+
+  /// The copies list with how the server part was obtained (owner, 29-11:
+  /// a failed request — 429, offline — was swallowed and the screen said
+  /// «no copies on FYONA SERVER» while they were all there).
+  ///
+  /// One light request (names, sizes, dates; no content). A busy server or
+  /// a dropped connection is asked again after [listRetryDelays]; an answer
+  /// is kept on this device, so a failure still shows the last known
+  /// copies, marked as such. [cachedOnly]: no request (instant first paint).
+  Future<BackupSetList> listSetsChecked(BackupSpace space, {bool cachedOnly = false}) async {
     final local = (await LocalBackupDestination(await _sets(space.id)).sets()).toSet();
+    final remote = remoteFor?.call(space.section);
+    List<Map<String, dynamic>>? rows;
+    Object? error;
+    DateTime? cachedAt;
+    if (remote != null && !cachedOnly) {
+      for (var attempt = 0;; attempt++) {
+        try {
+          rows = await remote.list();
+          error = null;
+          break;
+        } catch (e) {
+          error = e;
+          if (!_transient(e) || attempt >= listRetryDelays.length) break;
+          await Future<void>.delayed(listRetryDelays[attempt]);
+        }
+      }
+      if (rows != null) await _saveCloudList(space.id, rows);
+    }
+    if (remote != null && rows == null) {
+      final cached = await _cloudList(space.id);
+      rows = cached?.rows;
+      cachedAt = cached?.at;
+    }
     final cloud = <String, int>{};
     final updated = <String, DateTime>{};
     final media = <String, bool>{};
-    final remote = remoteFor?.call(space.section);
-    if (remote != null) {
-      try {
-        for (final b in await remote.list()) {
-          if (b['complete'] != true) continue;
-          cloud['${b['backup_id']}'] = (b['bytes'] as num?)?.toInt() ?? 0;
-          media['${b['backup_id']}'] = b['media_complete'] != false;
-          final u = DateTime.tryParse('${b['updated'] ?? ''}');
-          if (u != null) updated['${b['backup_id']}'] = u.toLocal();
-        }
-      } catch (_) {}
+    for (final b in rows ?? const <Map<String, dynamic>>[]) {
+      if (b['complete'] != true) continue;
+      cloud['${b['backup_id']}'] = (b['bytes'] as num?)?.toInt() ?? 0;
+      media['${b['backup_id']}'] = b['media_complete'] != false;
+      final u = DateTime.tryParse('${b['updated'] ?? ''}');
+      if (u != null) updated['${b['backup_id']}'] = u.toLocal();
     }
     final ids = {...local, ...cloud.keys}.toList()..sort((a, b) => b.compareTo(a));
-    return [
-      for (final id in ids)
-        BackupSetInfo(
-            id: id,
-            local: local.contains(id),
-            cloud: cloud.containsKey(id),
-            bytes: cloud[id] ?? 0,
-            updated: updated[id],
-            mediaComplete: media[id] ?? true),
-    ];
+    return BackupSetList(
+      [
+        for (final id in ids)
+          BackupSetInfo(
+              id: id,
+              local: local.contains(id),
+              cloud: cloud.containsKey(id),
+              bytes: cloud[id] ?? 0,
+              updated: updated[id],
+              mediaComplete: media[id] ?? true),
+      ],
+      cloudError: remote == null || cachedOnly ? null : error,
+      cachedAt: cachedAt,
+    );
+  }
+
+  /// A busy server (429), a server error or a connection problem: worth
+  /// asking again. A refusal (401/403/404) is not.
+  static bool _transient(Object e) {
+    final code = httpStatusOf(e);
+    if (code != null) return code == 429 || code == 408 || code >= 500;
+    if (e is DioException) return true; // no answer at all: connection
+    return e is SocketException || e is TimeoutException || e is HttpException;
+  }
+
+  /// The HTTP status of a failed server call, when it got one.
+  static int? httpStatusOf(Object e) {
+    if (e is ApiException) return e.statusCode;
+    if (e is DioException) {
+      final inner = e.error;
+      return e.response?.statusCode ?? (inner is ApiException ? inner.statusCode : null);
+    }
+    return null;
+  }
+
+  static String _cloudListKey(String id) => 'bk2-cloudlist-$id';
+
+  Future<void> _saveCloudList(String id, List<Map<String, dynamic>> rows) async {
+    try {
+      final sp = await SharedPreferences.getInstance();
+      await sp.setString(_cloudListKey(id), jsonEncode({
+        'at': DateTime.now().toUtc().toIso8601String(),
+        'rows': [
+          for (final b in rows)
+            {for (final k in const ['backup_id', 'complete', 'bytes', 'media_complete', 'updated']) k: b[k]},
+        ],
+      }));
+    } catch (_) {}
+  }
+
+  Future<({List<Map<String, dynamic>> rows, DateTime? at})?> _cloudList(String id) async {
+    try {
+      final sp = await SharedPreferences.getInstance();
+      final raw = sp.getString(_cloudListKey(id));
+      if (raw == null) return null;
+      final m = jsonDecode(raw) as Map;
+      return (
+        rows: [for (final r in (m['rows'] as List? ?? const [])) Map<String, dynamic>.from(r as Map)],
+        at: DateTime.tryParse('${m['at']}')?.toLocal(),
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _forgetCloudListed(String spaceId, String backupId) async {
+    final cached = await _cloudList(spaceId);
+    if (cached == null) return;
+    await _saveCloudList(spaceId, [for (final r in cached.rows) if ('${r['backup_id']}' != backupId) r]);
   }
 
   /// Rebuilds [set] into a NEW verified ledger file next to the live one.
@@ -829,6 +937,7 @@ class BackupCoordinator {
         final remote = remoteFor?.call(space.section);
         if (remote == null) throw const BackupRestoreFailure('cloud_unavailable');
         await remote.delete(id);
+        await _forgetCloudListed(space.id, id);
         final m = await _load(space.id);
         final sent = Map<String, dynamic>.from((m['sent'] as Map?) ?? const {})..remove(id);
         m['sent'] = sent;

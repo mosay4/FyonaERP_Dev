@@ -44,8 +44,20 @@ typedef BackupDelete = Future<List<BackupListItem>> Function(List<BackupListItem
 /// trash button switches to selection: pick any backups and delete them.
 class BackupListSheet extends StatefulWidget {
   const BackupListSheet(
-      {super.key, required this.title, required this.icon, required this.items, required this.empty, this.onDelete, this.header});
+      {super.key,
+      required this.title,
+      required this.icon,
+      required this.items,
+      required this.empty,
+      this.onDelete,
+      this.header,
+      this.reload});
   final String title;
+
+  /// Fetches the list while the sheet is open (the copies known so far are
+  /// shown at once). The sheet tells «fetching», «could not reach» (with a
+  /// retry, the last known copies kept) and «no copies» apart.
+  final BackupListLoad? reload;
 
   /// Shown above the list (e.g. pausing copies in this place).
   final Widget? header;
@@ -60,10 +72,9 @@ class BackupListSheet extends StatefulWidget {
       required List<BackupListItem> items,
       required String empty,
       BackupDelete? onDelete,
-      Widget? header}) {
-    for (var i = 0; i < items.length; i++) {
-      items[i].serial = i + 1;
-    }
+      Widget? header,
+      BackupListLoad? reload}) {
+    numberBackupItems(items);
     return showModalBottomSheet<BackupListItem>(
       context: context,
       isScrollControlled: true,
@@ -71,7 +82,13 @@ class BackupListSheet extends StatefulWidget {
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
       builder: (_) =>
           BackupListSheet(
-              title: title, icon: icon, items: items.reversed.toList(), empty: empty, onDelete: onDelete, header: header),
+              title: title,
+              icon: icon,
+              items: items.reversed.toList(),
+              empty: empty,
+              onDelete: onDelete,
+              header: header,
+              reload: reload),
     );
   }
 
@@ -79,8 +96,103 @@ class BackupListSheet extends StatefulWidget {
   State<BackupListSheet> createState() => _BackupListSheetState();
 }
 
+/// What a list fetch gave: the copies, oldest first (numbered here), and
+/// the problem when the server could not be reached ([note]: e.g. when the
+/// shown copies were last listed).
+typedef BackupListResult = ({List<BackupListItem> items, String? error, String? note});
+typedef BackupListLoad = Future<BackupListResult> Function();
+
+/// Copies are numbered 1, 2, 3… from the oldest.
+void numberBackupItems(List<BackupListItem> items) {
+  for (var i = 0; i < items.length; i++) {
+    items[i].serial = i + 1;
+  }
+}
+
 class _BackupListSheetState extends State<BackupListSheet> {
-  late final List<BackupListItem> _items = List.of(widget.items);
+  late List<BackupListItem> _items = List.of(widget.items);
+  bool _loading = false;
+  String? _error;
+  String? _note;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.reload != null) _fetch();
+  }
+
+  Future<void> _fetch() async {
+    final load = widget.reload;
+    if (load == null || _loading) return;
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    BackupListResult r;
+    try {
+      r = await load();
+    } catch (e) {
+      r = (items: const <BackupListItem>[], error: '$e', note: null);
+    }
+    if (!mounted) return;
+    setState(() {
+      _loading = false;
+      _error = r.error;
+      _note = r.note;
+      // A failed fetch with nothing kept leaves the copies shown so far.
+      if (r.error == null || r.items.isNotEmpty) {
+        final fresh = List.of(r.items);
+        numberBackupItems(fresh);
+        _items = fresh.reversed.toList();
+        _picked.clear();
+      }
+    });
+  }
+
+  Widget _status() {
+    if (_loading) {
+      return Padding(
+        key: const Key('bkl-loading'),
+        padding: EdgeInsets.fromLTRB(18, _items.isEmpty ? 26 : 2, 18, _items.isEmpty ? 26 : 6),
+        child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+          const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
+          const SizedBox(width: 10),
+          Flexible(
+            child: Text(_t('bklFetching'),
+                style: TextStyle(fontFamily: _font, fontSize: 12.5, color: AppColors.textSecondary)),
+          ),
+        ]),
+      );
+    }
+    final error = _error;
+    if (error == null) return const SizedBox.shrink();
+    return Container(
+      key: const Key('bkl-error'),
+      margin: const EdgeInsets.fromLTRB(14, 0, 14, 8),
+      padding: const EdgeInsets.fromLTRB(12, 8, 6, 8),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFFF4E0),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFFF0C36D)),
+      ),
+      child: Row(children: [
+        const Icon(Icons.cloud_off_rounded, size: 20, color: Color(0xFFB7791F)),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(error, style: const TextStyle(fontFamily: _font, fontSize: 12.5, fontWeight: FontWeight.w700)),
+            if (_note != null)
+              Text(_note!, style: TextStyle(fontFamily: _font, fontSize: 11.5, color: AppColors.textSecondary)),
+          ]),
+        ),
+        TextButton(
+          key: const Key('bkl-retry'),
+          onPressed: _fetch,
+          child: Text(_t('bklRetry'), style: const TextStyle(fontFamily: _font, fontWeight: FontWeight.w800)),
+        ),
+      ]),
+    );
+  }
   final Set<BackupListItem> _picked = {};
   bool _selecting = false;
   bool _deleting = false;
@@ -164,7 +276,10 @@ class _BackupListSheetState extends State<BackupListSheet> {
           ),
           if (widget.header != null && !_selecting)
             Padding(padding: const EdgeInsets.fromLTRB(14, 0, 14, 6), child: widget.header!),
-          if (items.isEmpty)
+          _status(),
+          if (items.isEmpty && (_loading || _error != null))
+            const SizedBox.shrink()
+          else if (items.isEmpty)
             Padding(
               padding: const EdgeInsets.all(28),
               child: Text(widget.empty, textAlign: TextAlign.center, style: TextStyle(fontFamily: _font, color: AppColors.textSecondary)),
@@ -179,7 +294,7 @@ class _BackupListSheetState extends State<BackupListSheet> {
                 separatorBuilder: (_, _) => const SizedBox(height: 8),
                 itemBuilder: (context, i) {
                   final it = items[i];
-                  final newest = i == 0 && it.serial == widget.items.first.serial;
+                  final newest = i == 0;
                   final picked = _picked.contains(it);
                   return Material(
                     color: picked ? AppColors.danger.withValues(alpha: .06) : AppColors.surface,

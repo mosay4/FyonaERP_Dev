@@ -41,12 +41,44 @@ DirectoryAccess? backupBusinessScope(BackupRead read) {
 
 /// Same conditions as the existing branch backups: the branch is still the
 /// selected, writable one when the restore commits.
-bool backupBusinessAllowed(BackupRead read, DirectoryAccess scope) =>
-    !BranchScope.allMode &&
-    !BranchScope.readOnly &&
-    BranchScope.branchId == scope.branchId &&
-    BranchScope.organizationId == scope.workspace.organizationId &&
-    sameDirectoryScope(read(businessLocalLedgerScopeProvider), scope);
+bool backupBusinessAllowed(BackupRead read, DirectoryAccess scope, {String? actor}) =>
+    backupBusinessDenial(read, scope, actor: actor) == null;
+
+/// Why a Business restore may not write now, or null when it may (owner,
+/// 29-11: the old single message «not all branches / not the owner» was
+/// shown for any of these, also when only the token was being renewed).
+///
+/// The scope was resolved (owner, device ledger, this branch) when the
+/// restore began. Every write checks again that the same account is
+/// signed in and the same writable branch of the same organization is
+/// selected. While the account's token is being renewed the branch scope
+/// is briefly not resolvable; that alone does not stop a restore — a
+/// different branch, organization or account always does, as does
+/// «All branches», read-only or an employee scope.
+String? backupBusinessDenial(BackupRead read, DirectoryAccess scope, {String? actor}) {
+  if (BranchScope.allMode) return 'all_branches';
+  if (BranchScope.readOnly) return 'read_only';
+  if (BranchScope.organizationId != scope.workspace.organizationId) return 'org_changed';
+  if (BranchScope.branchId != scope.branchId) return 'branch_changed';
+  if (scope.member) return 'not_owner';
+  if (actor != null) {
+    final user = read(currentUserProvider)?.id;
+    if (user == null) return 'signed_out';
+    if (user != actor) return 'account_changed';
+  }
+  final live = read(businessLocalLedgerScopeProvider);
+  if (live == null) return actor == null ? 'branch_changed' : null;
+  if (live.member) return 'not_owner';
+  if (!sameDirectoryScope(live, scope)) return 'branch_changed';
+  return null;
+}
+
+/// How the backup screens find their space (tests give their own ledger).
+/// It reads through the app's container, never through a screen.
+final backupSpaceResolverProvider = Provider<Future<BackupSpace?> Function(BackupKind kind)>((ref) {
+  final container = ref.container;
+  return (kind) => resolveBackupSpace(container.read, kind);
+});
 
 Future<BackupSpace?> resolveBackupSpace(BackupRead read, BackupKind kind) async {
   try {

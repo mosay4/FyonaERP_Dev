@@ -63,6 +63,28 @@ class DeviceBackupFolder {
     return out;
   }
 
+  /// Whether to offer the small «copies from an earlier install» button
+  /// (owner, 29-11: never always). On Android 10+ a reinstalled app cannot
+  /// read the files its earlier install wrote until the user picks the
+  /// FYONA ERP folder once; that grant is kept. So: not when the folder is
+  /// already granted, not on other systems or old Android (the folder is
+  /// read directly); otherwise when nothing is listed here yet or the app
+  /// was installed in the last 30 days (just after a reinstall).
+  static Future<bool> needsOldCopiesAccess({required bool listedAny, DateTime? now}) async {
+    if (!_native) return false;
+    try {
+      final tree = (await SharedPreferences.getInstance()).getString('backup_saved_tree_uri');
+      final m = await _channel.invokeMethod<Map<dynamic, dynamic>>('folderAccess', {'treeUri': tree});
+      if (m == null || m['granted'] == true || m['scoped'] != true) return false;
+      if (!listedAny) return true;
+      final installed = DateTime.fromMillisecondsSinceEpoch((m['installed'] as num?)?.toInt() ?? 0);
+      return (now ?? DateTime.now()).difference(installed) < const Duration(days: 30);
+    } catch (_) {
+      // An older app build without the check: keep offering it.
+      return true;
+    }
+  }
+
   /// Copies the backup into [into] (streamed; any size).
   static Future<void> copyTo(DeviceBackupFile file, File into) async {
     if (_native) {

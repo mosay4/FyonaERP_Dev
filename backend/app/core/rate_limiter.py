@@ -120,6 +120,9 @@ class RateLimitMiddleware:
         auth_per_user: int = 10,
         exempt_paths: Tuple[str, ...] = ("/health", "/version"),
         key_prefix: str = "rl",
+        backup_path_prefixes: Tuple[str, ...] = ("/api/v1/business-storage/", "/api/v1/storage/"),
+        backup_per_ip: int = 300,
+        backup_per_user: int = 300,
     ):
         self.app = app
         self.exempt_paths = exempt_paths
@@ -128,6 +131,14 @@ class RateLimitMiddleware:
         self.general_user = RateLimiter(per_user, window_seconds, f"{key_prefix}_user")
         self.auth_ip = RateLimiter(auth_per_ip, window_seconds, f"{key_prefix}_auth_ip")
         self.auth_user = RateLimiter(auth_per_user, window_seconds, f"{key_prefix}_auth_user")
+        # Backup transfers (owner, 29-11): a backup or a restore signs links
+        # in batches and lists the copies; with the app's own background
+        # traffic in the same 100/min bucket the copies list got 429 and
+        # showed «no copies». They get their own bucket — still limited,
+        # signed-in requests only (anything else stays in the general one).
+        self.backup_prefixes = backup_path_prefixes
+        self.backup_ip = RateLimiter(backup_per_ip, window_seconds, f"{key_prefix}_bk_ip")
+        self.backup_user = RateLimiter(backup_per_user, window_seconds, f"{key_prefix}_bk_user")
 
     @staticmethod
     def _client_ip(scope: Scope) -> str:
@@ -189,6 +200,8 @@ class RateLimitMiddleware:
 
         ip_limiter = self.auth_ip if auth_sensitive else self.general_ip
         user_limiter = self.auth_user if auth_sensitive else self.general_user
+        if user_id and path.startswith(self.backup_prefixes):
+            ip_limiter, user_limiter = self.backup_ip, self.backup_user
 
         try:
             # The deployed port-80 TCP forwarder presents loopback for all

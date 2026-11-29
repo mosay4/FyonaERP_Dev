@@ -332,7 +332,20 @@ class _BusinessBackupPageState extends ConsumerState<BusinessBackupPage> {
         appBar: AppBar(
           title: const Text('النسخ الاحتياطي', style: TextStyle(fontFamily: 'Cairo')),
         ),
-        body: BusinessBackupHome(key: ValueKey(selection)),
+        // Keyed by who and where only (owner, 29-11): a token refresh or a
+        // branch-list update rebuilds the providers, and a key holding them
+        // threw the running backup/restore away mid-way ("ref after the
+        // widget was disposed"). A real branch or account switch still
+        // gives a new screen.
+        body: BusinessBackupHome(
+          key: ValueKey((
+            org: selection.org,
+            branch: selection.branch,
+            actor: selection.actor,
+            server: selection.server,
+            all: selection.all,
+          )),
+        ),
       );
     }
     return Scaffold(
