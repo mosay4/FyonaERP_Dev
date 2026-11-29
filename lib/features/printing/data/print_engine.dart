@@ -3,6 +3,8 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:pdf/pdf.dart';
+import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 
 import '../domain/printer_models.dart';
@@ -35,6 +37,11 @@ class PrintRequest {
   final bool force;
   final String jobName;
 
+  /// Colour, or black & white. Sent as the printer's own colour mode when
+  /// it announces one; otherwise the pages are turned to gray shades first
+  /// (which does not guarantee the printer uses black ink only).
+  final bool color;
+
   const PrintRequest({
     required this.printer,
     required this.paper,
@@ -44,6 +51,7 @@ class PrintRequest {
     this.autoCut = true,
     this.force = false,
     this.jobName = 'FYONA',
+    this.color = true,
   });
 }
 
@@ -140,10 +148,12 @@ class PrintEngine {
       }
       try {
         emit(const PrintProgress(PrintStage.preparing));
-        final protocol = r.printer.kind == PrinterKind.ipp
-            ? await _ippProtocol(r.printer)
-            : PrintProtocolX.choose(r.printer, r.paper);
-        final result = await _dispatch(protocol, r, emit);
+        final bool result;
+        if (r.printer.kind == PrinterKind.ipp) {
+          result = await _ippJob(r, emit);
+        } else {
+          result = await _dispatch(PrintProtocolX.choose(r.printer, r.paper), r, emit);
+        }
         _recent[r.fingerprint] = DateTime.now();
         emit(PrintProgress(PrintStage.done, fraction: 1, confirmed: result));
       } on PrintFailure catch (f) {
@@ -151,8 +161,7 @@ class PrintEngine {
       } on PrinterLinkException catch (e) {
         emit(PrintProgress(PrintStage.failed, error: _linkKey(e)));
       } on IppException catch (e) {
-        emit(PrintProgress(PrintStage.failed,
-            error: e.status == 0x0403 ? 'printErrAuth' : 'printErrRefused'));
+        emit(PrintProgress(PrintStage.failed, error: ippErrorKey(e)));
       } on SocketException {
         emit(const PrintProgress(PrintStage.failed, error: 'printErrConnect'));
       } on TimeoutException {
@@ -174,18 +183,52 @@ class PrintEngine {
         _ => 'printErrConnect',
       };
 
-  Future<PrintProtocol> _ippProtocol(PrinterDevice p) async {
-    try {
-      final attrs = await _ippFor(p).printerAttributes();
-      final formats = {
-        for (final f in attrs.printer['document-format-supported'] ?? const [])
-          '$f'.toLowerCase(),
+  /// The reason an IPP answer gives, in the user's words (an l10n key).
+  static String ippErrorKey(IppException e) => switch (e.status) {
+        0x0402 || 0x0403 => 'printErrAuth',
+        IppException.noAnswer => 'printErrLost',
+        0x040A || 0x040B || 0x040E || 0x040F || 0x0410 || 0x0411 => 'printErrFormat',
+        0x0506 => 'printErrNotAccepting',
+        0x0505 || 0x0507 => 'printErrPrinterBusy',
+        _ => 'printErrRefused',
       };
-      return PrintProtocolX.choose(p, PrintPaper.a4, ippFormats: formats);
+
+  /// What the printer announced (formats, resolutions, colour, state).
+  Future<IppCapabilities> ippCapabilities(PrinterDevice p) async {
+    try {
+      return IppCapabilities.of(await _ippFor(p).printerAttributes());
     } on IppException catch (e) {
-      if (e.status == 0x0403) rethrow;
-      return PrintProtocol.ippPdf;
+      if (e.status == 0x0402 || e.status == 0x0403) rethrow;
+      return IppCapabilities.unknown();
     }
+  }
+
+  /// One IPP job: the printer's state first (paper, ink, cover — the real
+  /// reason, before anything is sent), then a document in a format and
+  /// raster it announced. Another announced format is tried only when the
+  /// printer refused the document outright (no job was made); a job that
+  /// may exist is never sent again.
+  Future<bool> _ippJob(PrintRequest r, void Function(PrintProgress) emit) async {
+    final caps = await ippCapabilities(r.printer);
+    final blocked = caps.blocking;
+    if (blocked != null) throw PrintFailure(blocked, caps.reasons.join(' '));
+    final plans = <bool>[
+      if (caps.pdf) false,
+      if (caps.pwg) true,
+    ];
+    if (plans.isEmpty) {
+      // Neither PDF nor PWG raster (e.g. only a vendor format): the
+      // system's print service (Mopria / AirPrint / the driver) takes it.
+      return _dispatch(PrintProtocol.systemDialog, r, emit);
+    }
+    for (var i = 0; i < plans.length; i++) {
+      try {
+        return await _ipp(r, emit, caps, pwg: plans[i]);
+      } on IppException catch (e) {
+        if (!e.refusedDocument || i == plans.length - 1) rethrow;
+      }
+    }
+    return false;
   }
 
   /// Returns whether the printer confirmed the job is finished.
@@ -196,13 +239,12 @@ class PrintEngine {
       case PrintProtocol.windowsRaw:
         return _escpos(r, emit);
       case PrintProtocol.ippPdf:
-        return _ipp(r, emit, pwg: false);
       case PrintProtocol.ippPwg:
-        return _ipp(r, emit, pwg: true);
+        return _ippJob(r, emit);
       case PrintProtocol.rawPdf:
-        return _raw(await r.pdf(), r, emit);
+        return _raw(await _document(r), r, emit);
       case PrintProtocol.osDirectPdf:
-        final pdf = await r.pdf();
+        final pdf = await _document(r);
         emit(const PrintProgress(PrintStage.sending, fraction: .3));
         final ok = await Printing.directPrintPdf(
           printer: Printer(url: r.printer.address, name: r.printer.name),
@@ -212,7 +254,7 @@ class PrintEngine {
         if (!ok) throw const PrintFailure('printErrRefused');
         return false; // handed to the OS spooler; it does not report back
       case PrintProtocol.systemDialog:
-        final pdf = await r.pdf();
+        final pdf = await _document(r);
         final ok = await Printing.layoutPdf(onLayout: (_) async => pdf, name: r.jobName);
         if (!ok) throw const PrintFailure('printErrCancelled');
         return false;
@@ -381,18 +423,62 @@ class PrintEngine {
     }
   }
 
-  // ── IPP ──
-  Future<bool> _ipp(PrintRequest r, void Function(PrintProgress) emit,
-      {required bool pwg}) async {
+  /// The PDF as printed: black & white turns every page to gray shades
+  /// when the printer has no colour switch of its own (this does not
+  /// promise the printer uses black ink only).
+  Future<Uint8List> _document(PrintRequest r, {bool printerMakesGray = false}) async {
     final pdf = await r.pdf();
-    Uint8List doc = pdf;
+    if (r.color || printerMakesGray) return pdf;
+    return grayPdf(pdf, _raster);
+  }
+
+  /// Every page of [pdf] as a gray picture page of the same size.
+  static Future<Uint8List> grayPdf(
+      Uint8List pdf, Future<List<RasterPage>> Function(Uint8List pdf, double dpi) raster,
+      {double dpi = 200}) async {
+    final doc = pw.Document();
+    for (final p in await raster(pdf, dpi)) {
+      final gray = PwgRaster.grayFromRgba(p.rgba, p.width, p.height);
+      final rgba = Uint8List(p.width * p.height * 4);
+      for (var i = 0, o = 0; i < gray.length; i++, o += 4) {
+        rgba[o] = rgba[o + 1] = rgba[o + 2] = gray[i];
+        rgba[o + 3] = 255;
+      }
+      final format = PdfPageFormat(p.width * 72 / dpi, p.height * 72 / dpi);
+      final image = pw.RawImage(bytes: rgba, width: p.width, height: p.height);
+      doc.addPage(pw.Page(
+          pageFormat: format,
+          margin: pw.EdgeInsets.zero,
+          build: (_) => pw.Image(image, fit: pw.BoxFit.fill)));
+    }
+    return doc.save();
+  }
+
+  // ── IPP ──
+  Future<bool> _ipp(PrintRequest r, void Function(PrintProgress) emit, IppCapabilities caps,
+      {required bool pwg}) async {
+    final mode = caps.colorMode(color: r.color);
+    Uint8List doc;
     if (pwg) {
-      final pages = await _raster(pdf, 300);
-      doc = PwgRaster.encode([
+      // A resolution and colour type the printer announced (it refuses
+      // any other: owner's Epson L3250 «الطابعة رفضت المهمة»).
+      final dpi = caps.pwgDpi;
+      final rgb = caps.pwgRgb(color: r.color);
+      final pages = await _raster(await r.pdf(), dpi.toDouble());
+      doc = PwgRaster.encodePixels([
         for (final p in pages)
-          (gray: PwgRaster.grayFromRgba(p.rgba, p.width, p.height),
-            width: p.width, height: p.height),
-      ]);
+          (
+            pixels: rgb
+                ? (r.color
+                    ? PwgRaster.rgbFromRgba(p.rgba, p.width, p.height)
+                    : PwgRaster.rgbFromGray(PwgRaster.grayFromRgba(p.rgba, p.width, p.height)))
+                : PwgRaster.grayFromRgba(p.rgba, p.width, p.height),
+            width: p.width,
+            height: p.height,
+          ),
+      ], dpi: dpi, rgb: rgb);
+    } else {
+      doc = await _document(r, printerMakesGray: mode != null);
     }
     emit(const PrintProgress(PrintStage.connecting));
     final ipp = _ippFor(r.printer);
@@ -400,7 +486,8 @@ class PrintEngine {
     final jobId = await ipp.printJob(doc,
         format: pwg ? 'image/pwg-raster' : 'application/pdf',
         jobName: r.jobName,
-        copies: r.copies.clamp(1, 999));
+        copies: r.copies.clamp(1, 999),
+        colorMode: mode);
     emit(const PrintProgress(PrintStage.sending, fraction: .45));
     if (jobId == 0) return false;
     // Follow the printer's own job state.
@@ -414,10 +501,11 @@ class PrintEngine {
         case IppJobState.canceled:
           throw const PrintFailure('printErrCancelled');
         case IppJobState.aborted:
-          throw const PrintFailure('printErrPrinter');
         case IppJobState.stopped:
         case IppJobState.held:
-          throw const PrintFailure('printErrPrinter');
+          // The printer's own reason (paper, ink, jam…) when it gives one.
+          final why = (await ippCapabilities(r.printer)).blocking;
+          throw PrintFailure(why ?? 'printErrPrinter');
         case IppJobState.processing:
           emit(PrintProgress(PrintStage.sending,
               fraction: (.55 + .1 * s.impressions).clamp(.55, .95)));

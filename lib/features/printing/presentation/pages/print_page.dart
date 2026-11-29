@@ -51,6 +51,7 @@ class _InvoicePrintPageState extends ConsumerState<InvoicePrintPage> {
   PrintPaper _paper = PrintPaper.thermal80;
   int _copies = 1;
   bool _autoCut = true;
+  bool _color = true;
   bool _loadingPrefs = true;
   bool _scanning = false;
 
@@ -84,6 +85,7 @@ class _InvoicePrintPageState extends ConsumerState<InvoicePrintPage> {
       _paper = prefs.paper;
       _copies = prefs.copies;
       _autoCut = prefs.autoCut;
+      _color = prefs.color;
       _selected = prefs.printer;
       _devices = [
         if (prefs.printer != null) prefs.printer!,
@@ -123,7 +125,7 @@ class _InvoicePrintPageState extends ConsumerState<InvoicePrintPage> {
 
   void _persist() {
     ref.read(printServiceProvider).savePrefs(PrintPrefs(
-        printer: _selected, paper: _paper, copies: _copies, autoCut: _autoCut));
+        printer: _selected, paper: _paper, copies: _copies, autoCut: _autoCut, color: _color));
   }
 
   String _templateId() => '${widget.isReturn ? 'return_' : ''}${_paper.templateId}';
@@ -165,7 +167,7 @@ class _InvoicePrintPageState extends ConsumerState<InvoicePrintPage> {
     final service = ref.read(printServiceProvider);
     final stream = test
         ? service.testPrint(
-            printer: printer, paper: _paper, templateId: _templateId(), design: _design())
+            printer: printer, paper: _paper, templateId: _templateId(), design: _design(), color: _color && !_paper.isThermal)
         : service.print(
             invoice: widget.invoice,
             design: _design(),
@@ -176,6 +178,7 @@ class _InvoicePrintPageState extends ConsumerState<InvoicePrintPage> {
             copies: _copies,
             autoCut: _autoCut,
             force: force,
+            color: _color && !_paper.isThermal,
           );
     final done = Completer<void>();
     String? duplicate;
@@ -396,6 +399,10 @@ class _InvoicePrintPageState extends ConsumerState<InvoicePrintPage> {
                 _printersSection(l10n),
                 const SizedBox(height: 12),
                 _paperSection(l10n),
+                if (!_paper.isThermal) ...[
+                  const SizedBox(height: 12),
+                  _colorSection(l10n),
+                ],
                 const SizedBox(height: 12),
                 _copiesSection(l10n),
                 const SizedBox(height: 12),
@@ -507,6 +514,73 @@ class _InvoicePrintPageState extends ConsumerState<InvoicePrintPage> {
             ),
           ),
           if (p != PrintPaper.a4) const SizedBox(width: 8),
+        ],
+      ]),
+    );
+  }
+
+  /// Colour or black & white, each shown as the invoice will look.
+  Widget _colorSection(AppLocalizations l10n) {
+    Widget option(bool color) {
+      final on = _color == color;
+      return Expanded(
+        child: GestureDetector(
+          key: Key(color ? 'print-color' : 'print-mono'),
+          onTap: _busy
+              ? null
+              : () {
+                  HapticFeedback.selectionClick();
+                  setState(() => _color = color);
+                  _persist();
+                },
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 220),
+            padding: const EdgeInsets.fromLTRB(10, 10, 10, 8),
+            decoration: BoxDecoration(
+              color: on ? AppColors.primary.withAlpha(14) : AppColors.surface,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: on ? AppColors.primary : AppColors.border, width: on ? 1.6 : 1),
+            ),
+            child: Column(children: [
+              color
+                  ? const _MiniInvoice()
+                  : const ColorFiltered(
+                      colorFilter: ColorFilter.matrix(<double>[
+                        0.2126, 0.7152, 0.0722, 0, 0,
+                        0.2126, 0.7152, 0.0722, 0, 0,
+                        0.2126, 0.7152, 0.0722, 0, 0,
+                        0, 0, 0, 1, 0,
+                      ]),
+                      child: _MiniInvoice(),
+                    ),
+              const SizedBox(height: 8),
+              Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                Icon(on ? Icons.check_circle_rounded : Icons.circle_outlined,
+                    size: 16, color: on ? AppColors.primary : AppColors.textSecondary),
+                const SizedBox(width: 6),
+                Flexible(
+                  child: Text(l10n.translate(color ? 'printColor' : 'printMono'),
+                      style: TextStyle(
+                          fontFamily: 'Cairo',
+                          fontSize: R.fontSize(context, 12),
+                          fontWeight: FontWeight.w800,
+                          color: on ? AppColors.primary : AppColors.textSecondary)),
+                ),
+              ]),
+            ]),
+          ),
+        ),
+      );
+    }
+
+    return _card(
+      title: l10n.translate('printColorTitle'),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Row(children: [option(true), const SizedBox(width: 10), option(false)]),
+        if (!_color) ...[
+          const SizedBox(height: 8),
+          Text(l10n.translate('printMonoNote'),
+              style: TextStyle(fontFamily: 'Cairo', fontSize: R.fontSize(context, 11), color: AppColors.textSecondary)),
         ],
       ]),
     );
@@ -814,6 +888,38 @@ class _InvoicePrintPageState extends ConsumerState<InvoicePrintPage> {
             ),
           ),
         ),
+      ]),
+    );
+  }
+}
+
+/// A small drawing of an invoice (brand header, lines, a total) — shown
+/// as is for colour and through a gray filter for black & white.
+class _MiniInvoice extends StatelessWidget {
+  const _MiniInvoice();
+  @override
+  Widget build(BuildContext context) {
+    Widget bar(double w, Color c, [double h = 5]) => Container(
+        width: w, height: h, margin: const EdgeInsets.only(bottom: 4),
+        decoration: BoxDecoration(color: c, borderRadius: BorderRadius.circular(3)));
+    return Container(
+      height: 76,
+      padding: const EdgeInsets.all(8),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: const Color(0xFFE2E2E8)),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Row(children: [
+          Container(width: 14, height: 14, decoration: BoxDecoration(color: AppColors.primary, borderRadius: BorderRadius.circular(4))),
+          const SizedBox(width: 6),
+          Expanded(child: bar(double.infinity, AppColors.primary, 6)),
+        ]),
+        const SizedBox(height: 6),
+        bar(double.infinity, const Color(0xFF1E5AA8).withAlpha(90)),
+        bar(double.infinity, const Color(0xFFDDDDE4)),
+        Align(alignment: AlignmentDirectional.centerEnd, child: bar(44, const Color(0xFF2E7D32), 7)),
       ]),
     );
   }

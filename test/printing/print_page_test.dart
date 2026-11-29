@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -155,5 +156,79 @@ void main() {
     await printNow(tester);
     expect(printer.count([0x1D, 0x56, 0x42, 0x00]), 1);
     await tester.runAsync(printer.close);
+  });
+
+  testWidgets('A4 on an Epson-like printer: «black & white» chosen on the screen prints a gray raster in its '
+      'monochrome mode, the choice is kept, and the printer said «printed»', (tester) async {
+    // Real HTTP to the fake printer (widget tests otherwise answer every
+    // HTTP request with 400).
+    final mocked = HttpOverrides.current;
+    HttpOverrides.global = null;
+    addTearDown(() => HttpOverrides.global = mocked);
+    tester.view.physicalSize = const Size(1000, 2400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    late FakeIppPrinter epson;
+    await tester.runAsync(() async {
+      await AppLocalizations.preload('ar');
+      epson = await FakeIppPrinter.start(
+          formats: ['application/octet-stream', 'image/pwg-raster', 'image/urf'],
+          resolutions: [360, 720],
+          rasterTypes: ['srgb_8', 'sgray_8'],
+          colorModes: ['color', 'monochrome'],
+          strict: true);
+    });
+    addTearDown(() => tester.runAsync(epson.close));
+    final device = PrinterDevice(
+        id: 'ipp:127.0.0.1:${epson.port}/ipp/print',
+        name: 'EPSON L3250',
+        kind: PrinterKind.ipp,
+        address: '127.0.0.1',
+        port: epson.port);
+    final store = PrinterStore(scope: () => 'org/b1');
+    await tester.runAsync(() => store.save(PrintPrefs(printer: device, paper: PrintPaper.a4)));
+    final service = PrintService(
+      store: store,
+      engine: PrintEngine(raster: _raster, confirmTimeout: const Duration(seconds: 2)),
+      discovery: _QuietDiscovery.new,
+    );
+    await tester.pumpWidget(ProviderScope(
+      overrides: [printServiceProvider.overrideWithValue(service)],
+      child: MaterialApp(
+        locale: const Locale('ar'),
+        supportedLocales: AppLocalizations.supportedLocales,
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        home: const InvoicePrintPage(
+          invoice: {
+            'id': 'inv-a4',
+            'invoice_number': 'S-0002',
+            'invoice_type': 'sale',
+            'customer_name': 'عميل',
+            'currency': 'SAR',
+            'total': 10,
+            'items': [
+              {'description': 'منتج', 'quantity': 1, 'unit_price': 10, 'total': 10},
+            ],
+          },
+          isPurchase: false,
+          localPresets: {},
+        ),
+      ),
+    ));
+    for (var i = 0; i < 20 && find.byKey(const Key('print-mono')).evaluate().isEmpty; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(find.byKey(const Key('print-color')), findsOneWidget, reason: 'both choices shown for A4');
+    await tester.ensureVisible(find.byKey(const Key('print-mono')));
+    await tester.tap(find.byKey(const Key('print-mono')));
+    await tester.pump(const Duration(milliseconds: 300));
+    await printNow(tester);
+    expect(tester.widget<PrinterScene>(find.byKey(const Key('printer_scene'))).state, SceneState.printed);
+    expect(epson.jobs, hasLength(1));
+    expect(epson.jobs.single.dpi, 360);
+    expect(epson.jobs.single.colorSpace, 18, reason: 'gray');
+    expect(epson.jobs.single.colorMode, 'monochrome');
+    expect((await tester.runAsync(store.load))!.color, isFalse, reason: 'the last choice is kept');
   });
 }

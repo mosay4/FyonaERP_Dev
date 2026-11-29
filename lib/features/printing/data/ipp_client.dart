@@ -21,6 +21,13 @@ class IppException implements Exception {
   final int status;
   final String message;
   const IppException(this.status, this.message);
+
+  /// Sent, but the printer did not answer: the job may have been made.
+  static const noAnswer = -1;
+
+  /// The printer refused the document as sent (no job was created), so a
+  /// different, announced format may be tried safely.
+  bool get refusedDocument => const {0x0400, 0x040A, 0x040B, 0x040E, 0x040F, 0x0410, 0x0411}.contains(status);
   @override
   String toString() => 'IppException(0x${status.toRadixString(16)}): $message';
 }
@@ -74,6 +81,7 @@ class IppClient {
   static const _language = 0x48;
   static const _mime = 0x49;
   static const _name = 0x42;
+  static const _resolution = 0x32;
 
   static void _attr(BytesBuilder b, int tag, String name, List<int> value) {
     final n = utf8.encode(name);
@@ -151,6 +159,11 @@ class IppClient {
       final Object value = switch (tag) {
         _integer || _enum => vl == 4 ? ByteData.sublistView(raw).getInt32(0) : 0,
         _boolean => vl == 1 && raw[0] != 0,
+        // resolution: cross-feed, feed (int32 each), units (3 = dots/inch).
+        _resolution when vl == 9 => (
+            x: ByteData.sublistView(raw).getInt32(0),
+            y: ByteData.sublistView(raw).getInt32(4),
+            perInch: raw[8] == 3),
         _ when tag >= 0x40 => utf8.decode(raw, allowMalformed: true),
         _ => raw,
       };
@@ -173,7 +186,14 @@ class IppClient {
         req.headers.set(HttpHeaders.authorizationHeader, 'Basic $token');
       }
       req.add(body);
-      final res = await req.close().timeout(timeout);
+      final HttpClientResponse res;
+      try {
+        res = await req.close().timeout(timeout);
+      } on TimeoutException {
+        // The request went out but no answer came: the job may exist, so
+        // it is never sent again by itself (no double print).
+        throw const IppException(IppException.noAnswer, 'no answer after sending');
+      }
       final bytes = await res
           .fold<BytesBuilder>(BytesBuilder(copy: false), (b, d) => b..add(d))
           .timeout(timeout);
@@ -187,24 +207,31 @@ class IppClient {
     }
   }
 
-  /// Formats, state and name of the printer.
+  /// What the printer can do and its state: the formats it takes, the
+  /// raster resolutions and colour types it announces (a printer refuses a
+  /// raster it did not announce), colour modes, readiness and its reasons.
   Future<IppResponse> printerAttributes() => send(encode(0x000B, (b) {
         _str(b, _keyword, 'requested-attributes', 'document-format-supported');
-        _str(b, _keyword, '', 'printer-state');
-        _str(b, _keyword, '', 'printer-state-reasons');
-        _str(b, _keyword, '', 'printer-make-and-model');
-        _str(b, _keyword, '', 'pwg-raster-document-resolution-supported');
+        for (final a in const [
+          'printer-state', 'printer-state-reasons', 'printer-is-accepting-jobs', 'printer-make-and-model',
+          'pwg-raster-document-resolution-supported', 'pwg-raster-document-type-supported',
+          'print-color-mode-supported', 'color-supported', 'urf-supported',
+        ]) {
+          _str(b, _keyword, '', a);
+        }
       }));
 
-  /// Sends a document; returns the job id.
+  /// Sends a document; returns the job id. [colorMode]: `color` or
+  /// `monochrome` (only when the printer announced it).
   Future<int> printJob(Uint8List document,
-      {required String format, String jobName = 'FYONA', int copies = 1}) async {
+      {required String format, String jobName = 'FYONA', int copies = 1, String? colorMode}) async {
     final res = await send(encode(0x0002, (b) {
       _str(b, _name, 'requesting-user-name', username?.isNotEmpty == true ? username! : 'FYONA');
       _str(b, _name, 'job-name', jobName);
       _str(b, _mime, 'document-format', format);
     }, job: (b) {
       if (copies > 1) _int(b, _integer, 'copies', copies);
+      if (colorMode != null) _str(b, _keyword, 'print-color-mode', colorMode);
     }, document: document));
     if (!res.ok) throw IppException(res.status, 'print-job refused');
     final id = res.job['job-id']?.firstOrNull;
@@ -229,17 +256,49 @@ class IppClient {
 /// standard run-length compression, for IPP Everywhere printers that do not
 /// take PDF.
 abstract final class PwgRaster {
+  /// 8-bit gray pages (`sgray_8`).
   static Uint8List encode(List<({Uint8List gray, int width, int height})> pages,
-      {int dpi = 300}) {
+      {int dpi = 300}) =>
+      encodePixels([for (final p in pages) (pixels: p.gray, width: p.width, height: p.height)], dpi: dpi);
+
+  /// [rgb]: 24-bit sRGB pixels (`srgb_8`), else 8-bit gray (`sgray_8`).
+  static Uint8List encodePixels(List<({Uint8List pixels, int width, int height})> pages,
+      {int dpi = 300, bool rgb = false}) {
     final b = BytesBuilder(copy: false)..add(ascii.encode('RaS2'));
+    final bpp = rgb ? 3 : 1;
     for (final p in pages) {
-      b.add(_header(p.width, p.height, dpi));
-      _compress(b, p.gray, p.width, p.height);
+      b.add(_header(p.width, p.height, dpi, rgb: rgb, pages: pages.length));
+      _compress(b, p.pixels, p.width, p.height, bpp);
     }
     return b.toBytes();
   }
 
-  static Uint8List _header(int w, int h, int dpi) {
+  /// 8-bit gray → 24-bit RGB with equal channels.
+  static Uint8List rgbFromGray(Uint8List gray) {
+    final out = Uint8List(gray.length * 3);
+    for (var i = 0, o = 0; i < gray.length; i++, o += 3) {
+      out[o] = out[o + 1] = out[o + 2] = gray[i];
+    }
+    return out;
+  }
+
+  /// RGBA8888 → 24-bit RGB (white where transparent).
+  static Uint8List rgbFromRgba(Uint8List rgba, int w, int h) {
+    final out = Uint8List(w * h * 3);
+    for (var i = 0, o = 0; o < out.length; i += 4, o += 3) {
+      final a = rgba[i + 3];
+      if (a < 100) {
+        out[o] = out[o + 1] = out[o + 2] = 255;
+      } else {
+        out[o] = rgba[i];
+        out[o + 1] = rgba[i + 1];
+        out[o + 2] = rgba[i + 2];
+      }
+    }
+    return out;
+  }
+
+  static Uint8List _header(int w, int h, int dpi, {bool rgb = false, int pages = 1}) {
     final hd = ByteData(1796);
     void str(int off, String s) {
       final bytes = ascii.encode(s);
@@ -258,12 +317,12 @@ abstract final class PwgRaster {
     hd.setUint32(372, w); // Width
     hd.setUint32(376, h); // Height
     hd.setUint32(384, 8); // BitsPerColor
-    hd.setUint32(388, 8); // BitsPerPixel
-    hd.setUint32(392, w); // BytesPerLine
+    hd.setUint32(388, rgb ? 24 : 8); // BitsPerPixel
+    hd.setUint32(392, rgb ? w * 3 : w); // BytesPerLine
     hd.setUint32(396, 0); // ColorOrder chunky
-    hd.setUint32(400, 18); // ColorSpace sgray
-    hd.setUint32(420, 1); // NumColors
-    hd.setUint32(452, 1); // TotalPageCount (unknown per page = 1)
+    hd.setUint32(400, rgb ? 19 : 18); // ColorSpace sRGB / sgray
+    hd.setUint32(420, rgb ? 3 : 1); // NumColors
+    hd.setUint32(452, pages); // TotalPageCount
     hd.setUint32(456, 1); // CrossFeedTransform
     hd.setUint32(460, 1); // FeedTransform
     str(1732, 'iso_a4_210x297mm'); // PageSizeName
@@ -271,13 +330,22 @@ abstract final class PwgRaster {
   }
 
   /// Line repeat + PackBits-like runs (PWG 5102.4 §4.3).
-  static void _compress(BytesBuilder out, Uint8List gray, int w, int h) {
+  /// Runs count whole pixels of [bpp] bytes (PWG 5102.4 §4.3).
+  static void _compress(BytesBuilder out, Uint8List px, int w, int h, [int bpp = 1]) {
+    final stride = w * bpp;
+    bool samePixel(Uint8List line, int a, int b) {
+      for (var k = 0; k < bpp; k++) {
+        if (line[a * bpp + k] != line[b * bpp + k]) return false;
+      }
+      return true;
+    }
+
     var y = 0;
     while (y < h) {
-      final line = Uint8List.sublistView(gray, y * w, (y + 1) * w);
+      final line = Uint8List.sublistView(px, y * stride, (y + 1) * stride);
       var repeat = 0;
       while (repeat < 255 && y + repeat + 1 < h) {
-        final next = Uint8List.sublistView(gray, (y + repeat + 1) * w, (y + repeat + 2) * w);
+        final next = Uint8List.sublistView(px, (y + repeat + 1) * stride, (y + repeat + 2) * stride);
         if (!_same(line, next)) break;
         repeat++;
       }
@@ -285,27 +353,27 @@ abstract final class PwgRaster {
       var x = 0;
       while (x < w) {
         var run = 1;
-        while (x + run < w && run < 128 && line[x + run] == line[x]) {
+        while (x + run < w && run < 128 && samePixel(line, x + run, x)) {
           run++;
         }
         if (run > 1) {
           out.addByte(run - 1);
-          out.addByte(line[x]);
+          out.add(Uint8List.sublistView(line, x * bpp, (x + 1) * bpp));
           x += run;
           continue;
         }
         var lit = 1;
         while (x + lit < w && lit < 128 &&
-            (x + lit + 1 >= w || line[x + lit] != line[x + lit + 1])) {
+            (x + lit + 1 >= w || !samePixel(line, x + lit, x + lit + 1))) {
           lit++;
         }
         if (lit == 1) {
           // A single pixel is a run of one.
           out.addByte(0);
-          out.addByte(line[x]);
+          out.add(Uint8List.sublistView(line, x * bpp, (x + 1) * bpp));
         } else {
           out.addByte(257 - lit);
-          out.add(Uint8List.sublistView(line, x, x + lit));
+          out.add(Uint8List.sublistView(line, x * bpp, (x + lit) * bpp));
         }
         x += lit;
       }
@@ -330,5 +398,85 @@ abstract final class PwgRaster {
       out[p] = a < 100 ? 255 : lum;
     }
     return out;
+  }
+}
+
+/// What an IPP printer announced about itself (Get-Printer-Attributes).
+class IppCapabilities {
+  IppCapabilities({
+    this.formats = const {},
+    this.resolutions = const [],
+    this.rasterTypes = const {},
+    this.colorModes = const {},
+    this.reasons = const {},
+    this.accepting = true,
+    this.known = true,
+  });
+
+  /// The printer did not answer the question (old firmware): PDF is tried.
+  IppCapabilities.unknown() : this(known: false);
+
+  factory IppCapabilities.of(IppResponse r) {
+    Set<String> words(String k) => {for (final v in r.printer[k] ?? const []) if (v is String) v.toLowerCase()};
+    return IppCapabilities(
+      formats: words('document-format-supported'),
+      resolutions: [
+        for (final v in r.printer['pwg-raster-document-resolution-supported'] ?? const [])
+          if (v is ({int x, int y, bool perInch}) && v.perInch && v.x == v.y) v.x,
+      ]..sort(),
+      rasterTypes: words('pwg-raster-document-type-supported'),
+      colorModes: words('print-color-mode-supported'),
+      reasons: words('printer-state-reasons'),
+      accepting: (r.printer['printer-is-accepting-jobs'] ?? const []).firstOrNull != false,
+    );
+  }
+
+  final Set<String> formats;
+  final List<int> resolutions;
+  final Set<String> rasterTypes;
+  final Set<String> colorModes;
+  final Set<String> reasons;
+  final bool accepting;
+  final bool known;
+
+  bool get pdf => !known || formats.isEmpty || formats.contains('application/pdf');
+  bool get pwg => formats.contains('image/pwg-raster');
+
+  /// The raster resolution to use: one the printer announced (300 when it
+  /// is there, else the nearest above it — Epson inkjets announce 360/720).
+  int get pwgDpi {
+    if (resolutions.isEmpty) return 300;
+    if (resolutions.contains(300)) return 300;
+    return resolutions.firstWhere((d) => d >= 300 && d <= 600, orElse: () => resolutions.first);
+  }
+
+  /// Whether the raster is sent as colour (sRGB) — only a type the printer
+  /// announced; black & white uses gray when it is offered.
+  bool pwgRgb({required bool color}) {
+    if (rasterTypes.isEmpty) return color;
+    if (color) return rasterTypes.contains('srgb_8') || !rasterTypes.contains('sgray_8');
+    return !rasterTypes.contains('sgray_8') && rasterTypes.contains('srgb_8');
+  }
+
+  /// The printer's own colour mode keyword, when it announces it.
+  String? colorMode({required bool color}) {
+    final want = color ? 'color' : 'monochrome';
+    return colorModes.contains(want) ? want : null;
+  }
+
+  /// Why the printer cannot print now (an l10n key), or null. Warnings
+  /// (ink low, paper low) never stop the job.
+  String? get blocking {
+    for (final raw in reasons) {
+      if (raw.endsWith('-warning') || raw.endsWith('-report')) continue;
+      final r = raw.endsWith('-error') ? raw.substring(0, raw.length - 6) : raw;
+      if (r.startsWith('media-empty') || r == 'media-needed') return 'printErrPaper';
+      if (r.startsWith('media-jam')) return 'printErrJam';
+      if (r == 'cover-open' || r == 'door-open' || r == 'interlock-open') return 'printErrCover';
+      if (r == 'marker-supply-empty' || r == 'toner-empty') return 'printErrInk';
+      if (r == 'offline' || r == 'shutdown') return 'printErrOffline';
+    }
+    if (!accepting) return 'printErrNotAccepting';
+    return null;
   }
 }

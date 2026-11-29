@@ -79,6 +79,7 @@ class PrinterStore {
               orElse: () => PrintPaper.thermal80),
           copies: (j['copies'] as num?)?.toInt().clamp(1, 999) ?? 1,
           autoCut: j['autoCut'] != false,
+          color: j['color'] != false,
         );
       } catch (_) {}
     }
@@ -94,6 +95,7 @@ class PrinterStore {
           'paper': prefs.paper.name,
           'copies': prefs.copies,
           'autoCut': prefs.autoCut,
+          'color': prefs.color,
         }));
     if (prefs.printer != null) await remember(prefs.printer!);
   }

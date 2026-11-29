@@ -78,6 +78,7 @@ class PrintService {
     int copies = 1,
     bool autoCut = true,
     bool force = false,
+    bool color = true,
   }) {
     final id = '${invoice['id'] ?? invoice['invoice_number'] ?? invoice.hashCode}';
     return engine.run(PrintRequest(
@@ -87,7 +88,8 @@ class PrintService {
       copies: copies,
       autoCut: autoCut,
       force: force,
-      fingerprint: '$id|$templateId|$copies|${printer.id}',
+      color: color,
+      fingerprint: '$id|$templateId|$copies|${printer.id}|${color ? 'c' : 'bw'}',
       jobName: 'FYONA ${invoice['invoice_number'] ?? ''}'.trim(),
     ));
   }
@@ -98,11 +100,13 @@ class PrintService {
     required PrintPaper paper,
     required String templateId,
     required InvoiceDesignPreset design,
+    bool color = true,
   }) {
     final sample = sampleInvoice();
     return engine.run(PrintRequest(
       printer: printer,
       paper: paper,
+      color: color,
       pdf: () => buildPdf(sample, design, templateId, false),
       fingerprint: 'test|${DateTime.now().microsecondsSinceEpoch}',
       jobName: 'FYONA test',

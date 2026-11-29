@@ -212,6 +212,99 @@ void main() {
       expect(String.fromCharCodes(server.documents.single.sublist(0, 4)), 'RaS2');
     });
 
+    // The owner's Epson L3250 (30-11): «الطابعة رفضت المهمة». Like real
+    // Epson inkjets it takes no PDF over IPP and announces 360/720 dpi
+    // only; a raster at any other resolution is refused.
+    Future<FakeIppPrinter> epson({List<String> reasons = const ['none'], Set<String> refuse = const {},
+            List<String> formats = const ['application/octet-stream', 'image/pwg-raster', 'image/urf', 'image/jpeg'],
+            bool silent = false}) =>
+        FakeIppPrinter.start(
+            formats: formats,
+            resolutions: [360, 720],
+            rasterTypes: ['srgb_8', 'sgray_8'],
+            colorModes: ['color', 'monochrome', 'auto'],
+            reasons: reasons,
+            refuse: refuse,
+            strict: true,
+            silentAfterJob: silent);
+
+    PrintRequest a4c(PrinterDevice p, {bool color = true}) => PrintRequest(
+          printer: p,
+          paper: PrintPaper.a4,
+          color: color,
+          pdf: () async => Uint8List.fromList('%PDF-1.4 fake'.codeUnits),
+          fingerprint: 'a4-${DateTime.now().microsecondsSinceEpoch}',
+        );
+
+    test('an Epson-like printer (no PDF, 360/720 dpi only) prints: a raster it announced, its colour mode', () async {
+      final server = await epson();
+      addTearDown(server.close);
+      final events = await _run(_engine(), a4c(ipp(server.port)));
+      expect(events.last.stage, PrintStage.done, reason: '${events.last.error}');
+      expect(server.jobs.single.accepted, isTrue);
+      expect(server.jobs.single.format, 'image/pwg-raster');
+      expect(server.jobs.single.dpi, 360, reason: 'a resolution the printer announced (it refuses 300)');
+      expect(server.jobs.single.colorSpace, 19, reason: 'colour: sRGB');
+      expect(server.jobs.single.colorMode, 'color');
+    });
+
+    test('black & white: gray raster and the printer\'s own monochrome mode', () async {
+      final server = await epson();
+      addTearDown(server.close);
+      final events = await _run(_engine(), a4c(ipp(server.port), color: false));
+      expect(events.last.stage, PrintStage.done);
+      expect(server.jobs.single.colorSpace, 18, reason: 'sgray');
+      expect(server.jobs.single.colorMode, 'monochrome');
+    });
+
+    test('out of paper / ink: the real reason, and nothing is sent', () async {
+      for (final (reason, key) in [
+        ('media-empty-error', 'printErrPaper'),
+        ('marker-supply-empty-error', 'printErrInk'),
+        ('media-jam-error', 'printErrJam'),
+        ('cover-open', 'printErrCover'),
+      ]) {
+        final server = await epson(reasons: [reason]);
+        final events = await _run(_engine(), a4c(ipp(server.port)));
+        expect(events.last.error, key, reason: reason);
+        expect(server.jobs, isEmpty, reason: '$reason: nothing sent');
+        await server.close();
+      }
+      // A warning (ink low) never stops the job.
+      final low = await epson(reasons: ['marker-supply-low-warning']);
+      addTearDown(low.close);
+      expect((await _run(_engine(), a4c(ipp(low.port)))).last.stage, PrintStage.done);
+    });
+
+    test('PDF announced but refused: the announced raster follows once; one job printed', () async {
+      final server = await epson(
+          formats: ['application/pdf', 'image/pwg-raster'], refuse: {'application/pdf'});
+      addTearDown(server.close);
+      final events = await _run(_engine(), a4c(ipp(server.port)));
+      expect(events.last.stage, PrintStage.done);
+      expect([for (final j in server.jobs) (j.format, j.accepted)],
+          [('application/pdf', false), ('image/pwg-raster', true)]);
+      expect(server.documents, hasLength(1), reason: 'printed once');
+    });
+
+    test('sent but no answer: «check the paper», never sent a second time', () async {
+      final server = await epson(silent: true);
+      addTearDown(server.close);
+      final e = PrintEngine(
+          raster: _fakeRaster,
+          ippFor: (d) => IppClient(d.address, port: d.port, path: d.path, timeout: const Duration(seconds: 2)));
+      final events = await _run(e, a4c(ipp(server.port)));
+      expect(events.last.error, 'printErrLost');
+      expect(server.jobs, hasLength(1), reason: 'the job may exist: not re-sent');
+    });
+
+    test('a format it refuses with no alternative: its own reason in words', () async {
+      final server = await epson(formats: ['image/pwg-raster'], refuse: {'image/pwg-raster'});
+      addTearDown(server.close);
+      final events = await _run(_engine(), a4c(ipp(server.port)));
+      expect(events.last.error, 'printErrFormat');
+    });
+
     test('credentials are sent; wrong ones give a clear message', () async {
       final server = await FakeIppPrinter.start(user: 'office', password: 'secret');
       addTearDown(server.close);

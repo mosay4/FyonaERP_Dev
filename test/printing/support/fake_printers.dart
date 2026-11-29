@@ -95,16 +95,50 @@ class FakeEscPosPrinter {
 class FakeIppPrinter {
   FakeIppPrinter._(this._server);
 
+  /// [resolutions] / [rasterTypes] / [colorModes]: what it announces;
+  /// with [strict] (as real printers do, e.g. an Epson inkjet) a raster at
+  /// another resolution or colour space, or a format it did not announce,
+  /// is refused with document-format-error and no job is made.
+  /// [refuse]: formats it announces but refuses anyway. [reasons]: its
+  /// printer-state-reasons. [silentAfterJob]: takes the job, never answers.
   static Future<FakeIppPrinter> start(
-      {List<String> formats = const ['application/pdf'], String? user, String? password}) async {
+      {List<String> formats = const ['application/pdf'],
+      String? user,
+      String? password,
+      List<int> resolutions = const [],
+      List<String> rasterTypes = const [],
+      List<String> colorModes = const [],
+      List<String> reasons = const ['none'],
+      Set<String> refuse = const {},
+      bool strict = false,
+      bool silentAfterJob = false}) async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     final p = FakeIppPrinter._(server)
       ..formats = formats
       ..user = user
-      ..password = password;
+      ..password = password
+      ..resolutions = resolutions
+      ..rasterTypes = rasterTypes
+      ..colorModes = colorModes
+      ..reasons = reasons
+      ..refuse = refuse
+      ..strict = strict
+      ..silentAfterJob = silentAfterJob;
     server.listen(p._handle);
     return p;
   }
+
+  List<int> resolutions = const [];
+  List<String> rasterTypes = const [];
+  List<String> colorModes = const [];
+  List<String> reasons = const ['none'];
+  Set<String> refuse = const {};
+  bool strict = false;
+  bool silentAfterJob = false;
+
+  /// Every Print-Job received (also refused ones): format, its colour
+  /// mode attribute, and the raster's dpi / colour space when PWG.
+  final List<({String format, String? colorMode, int? dpi, int? colorSpace, bool accepted})> jobs = [];
 
   final HttpServer _server;
   List<String> formats = const [];
@@ -130,6 +164,7 @@ class FakeIppPrinter {
     final data = body.toBytes();
     final op = (data[2] << 8) | data[3];
     final id = data.sublist(4, 8);
+    var status = 0;
     final out = BytesBuilder()
       ..add([0x02, 0x00, 0x00, 0x00, ...id])
       ..addByte(0x01);
@@ -141,15 +176,53 @@ class FakeIppPrinter {
         for (var i = 0; i < formats.length; i++) {
           _attr(out, 0x49, i == 0 ? 'document-format-supported' : '', formats[i]);
         }
+        for (var i = 0; i < resolutions.length; i++) {
+          final r = resolutions[i];
+          final n = i == 0 ? 'pwg-raster-document-resolution-supported' : '';
+          out
+            ..addByte(0x32)
+            ..add([n.length >> 8, n.length & 0xFF])
+            ..add(n.codeUnits)
+            ..add([0, 9, 0, 0, r >> 8, r & 0xFF, 0, 0, r >> 8, r & 0xFF, 3]);
+        }
+        for (var i = 0; i < rasterTypes.length; i++) {
+          _attr(out, 0x44, i == 0 ? 'pwg-raster-document-type-supported' : '', rasterTypes[i]);
+        }
+        for (var i = 0; i < colorModes.length; i++) {
+          _attr(out, 0x44, i == 0 ? 'print-color-mode-supported' : '', colorModes[i]);
+        }
+        for (var i = 0; i < reasons.length; i++) {
+          _attr(out, 0x44, i == 0 ? 'printer-state-reasons' : '', reasons[i]);
+        }
         _int(out, 0x23, 'printer-state', 3);
       case 0x0002: // Print-Job
-        final end = data.indexOf(0x03, 8);
-        documents.add(Uint8List.fromList(data.sublist(_docStart(data))));
-        documentFormats.add(_format(data));
-        assert(end > 0);
-        out.addByte(0x02);
-        _int(out, 0x21, 'job-id', 7);
-        _int(out, 0x23, 'job-state', 3);
+        final doc = Uint8List.fromList(data.sublist(_docStart(data)));
+        final format = _format(data);
+        final head = String.fromCharCodes(data.sublist(0, _docStart(data)));
+        final mode = RegExp(r'print-color-mode.{2}([a-z]+)', dotAll: true).firstMatch(head)?.group(1);
+        int? dpi, space;
+        if (format == 'image/pwg-raster' && doc.length > 4 + 404) {
+          final hd = ByteData.sublistView(doc, 4);
+          dpi = hd.getUint32(276);
+          space = hd.getUint32(400);
+        }
+        final types = {for (final t in rasterTypes) t == 'srgb_8' ? 19 : t == 'sgray_8' ? 18 : -1};
+        final ok = !refuse.contains(format) &&
+            (!strict ||
+                (formats.contains(format) &&
+                    (dpi == null || resolutions.contains(dpi)) &&
+                    (space == null || types.contains(space))));
+        jobs.add((format: format, colorMode: mode, dpi: dpi, colorSpace: space, accepted: ok));
+        if (!ok) {
+          status = 0x0411; // client-error-document-format-error: no job made
+        } else {
+          documents.add(doc);
+          documentFormats.add(format);
+          if (silentAfterJob) return; // never answers (the connection hangs)
+          out.addByte(0x02);
+          _int(out, 0x21, 'job-id', 7);
+          _int(out, 0x23, 'job-state', 3);
+        }
       case 0x0009: // Get-Job-Attributes
         polls++;
         out.addByte(0x02);
@@ -157,8 +230,11 @@ class FakeIppPrinter {
         _int(out, 0x21, 'job-impressions-completed', polls < 2 ? 0 : 1);
     }
     out.addByte(0x03);
+    final bytes = out.toBytes();
+    bytes[2] = status >> 8;
+    bytes[3] = status & 0xFF;
     req.response.headers.contentType = ContentType('application', 'ipp');
-    req.response.add(out.toBytes());
+    req.response.add(bytes);
     await req.response.close();
   }
 

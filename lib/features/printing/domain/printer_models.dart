@@ -198,11 +198,16 @@ class PrintPrefs {
   final PrintPaper paper;
   final int copies;
   final bool autoCut;
+
+  /// Colour or black & white (the last choice is kept). Receipt printers
+  /// print in black whatever this says.
+  final bool color;
   const PrintPrefs({
     this.printer,
     this.paper = PrintPaper.thermal80,
     this.copies = 1,
     this.autoCut = true,
+    this.color = true,
   });
   PrintPrefs copyWith({
     PrinterDevice? printer,
@@ -210,12 +215,14 @@ class PrintPrefs {
     PrintPaper? paper,
     int? copies,
     bool? autoCut,
+    bool? color,
   }) =>
       PrintPrefs(
         printer: clearPrinter ? null : (printer ?? this.printer),
         paper: paper ?? this.paper,
         copies: copies ?? this.copies,
         autoCut: autoCut ?? this.autoCut,
+        color: color ?? this.color,
       );
 }
 
