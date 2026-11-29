@@ -151,6 +151,8 @@ void main() {
     cloud = await FakeCloud.start();
   });
   tearDown(() async {
+    // Background picture work of the test ends before its folder goes.
+    await BackupCoordinator.settled();
     FreeSpace.probe = null;
     await cloud.close();
     await dir.delete(recursive: true);

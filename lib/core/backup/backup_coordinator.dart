@@ -425,12 +425,28 @@ class BackupCoordinator {
 
   final _mediaRuns = <String, Future<void>>{};
 
+  /// Every picture upload / download still running, in any coordinator.
+  static final _running = <Future<void>>{};
+
+  /// Waits until no background picture work is running (tests, app exit).
+  static Future<void> settled() async {
+    while (_running.isNotEmpty) {
+      await Future.wait(_running.toList());
+    }
+  }
+
   /// One run at a time per space and direction; a second call joins it.
   Future<void> _single(String key, Future<void> Function() run) =>
       // (a block: returning the removed future would make it wait on itself)
-      _mediaRuns[key] ??= run().whenComplete(() {
-        _mediaRuns.remove(key);
-      });
+      _mediaRuns[key] ??= () {
+        late final Future<void> f;
+        f = run().whenComplete(() {
+          _mediaRuns.remove(key);
+          _running.remove(f);
+        });
+        _running.add(f);
+        return f;
+      }();
 
   Future<Map<String, dynamic>> _mediaState(String id) async {
     final sp = await SharedPreferences.getInstance();
