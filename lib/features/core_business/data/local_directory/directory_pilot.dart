@@ -366,7 +366,7 @@ final class DirectoryPilotStore {
     void check() {
       final selected = current();
       // «جميع الفروع» is read-only on the device too, whatever screen asks.
-      if ((BranchScope.readOnly && !access.onlyReads) ||
+      if ((BranchScope.readOnly && !access.onlyReads && !access.wholeAccountRestore) ||
           !expected.financialCutover ||
           selected == null ||
           !selected.financialCutover ||

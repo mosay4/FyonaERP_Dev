@@ -298,8 +298,10 @@ void main() {
     await closeMotion(tester);
     expect(await tester.runAsync(customers), ['عميل 1', 'عميل 2', 'عميل 3']);
 
-    // 3) The branch really changes during a restore: it is stopped with the
-    //    exact reason, and nothing is written (no doubled customers).
+    // 3) Another branch is opened during a restore (by the user or by the
+    //    app itself): the restore is for the whole account and goes on —
+    //    every branch comes back, nothing doubled.
+    await tester.runAsync(() => store.withSync(scope(), (db) => db.syncWipe()));
     await tester.tap(find.byKey(const Key('bkh-device')));
     await _until(tester, () => find.byKey(const Key('bkh-item-1')).evaluate().isNotEmpty);
     await tester.pump(const Duration(seconds: 1)); // the sheet has slid in
@@ -314,11 +316,12 @@ void main() {
     await _until(tester, () => held);
     BranchScope.branchId = _id();
     c.go!.complete();
-    await _until(tester, () => find.byKey(const Key('motion-close')).evaluate().isNotEmpty);
-    expect(shown(_t('bk2Denied_branch_changed')), isTrue);
+    await _until(tester, () =>
+        shown(_t('bk2Restored')) || shown(_t('bk2Denied_branch_changed')) || shown(_t('bk2Denied_other')));
+    expect(shown(_t('bk2Denied_branch_changed')), isFalse);
+    expect(shown(_t('bk2Restored')), isTrue);
     BranchScope.branchId = branchId;
-    await tester.tap(find.byKey(const Key('motion-close')));
-    await _until(tester, () => find.byKey(const Key('motion-close')).evaluate().isEmpty);
+    await closeMotion(tester);
     expect(await tester.runAsync(customers), ['عميل 1', 'عميل 2', 'عميل 3']);
 
     // 4) A branch that already has records (a new customer after the

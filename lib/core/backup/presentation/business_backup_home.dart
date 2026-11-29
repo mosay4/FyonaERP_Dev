@@ -97,7 +97,9 @@ class _BusinessBackupHomeState extends ConsumerState<BusinessBackupHome> {
     if (e is BusinessBackupRejected && e.problem == BusinessBackupProblem.notEmpty) return _t('bk2Err_not_empty');
     if (e is BusinessBackupRejected) return _t('bk2Err_rejected', {'why': e.problem.name});
     // The exact reason the restore was stopped (not one message for all).
-    if (e is DirectoryAccessDenied) return _t('bk2Denied_${_denied ?? 'branch_changed'}');
+    // A refusal names its own reason; one that did not come from the
+    // restore's own check is never called «the branch changed».
+    if (e is DirectoryAccessDenied) return _t(_denied == null ? 'bk2Denied_other' : 'bk2Denied_$_denied');
     if (e is SocketException) return _t('bkhOffline');
     if (e is FileSystemException) return _t('bk2Err_disk', {'why': e.osError?.message ?? e.message});
     // Never silent: the problem is named exactly (to fix it precisely).
@@ -413,8 +415,9 @@ class _BusinessBackupHomeState extends ConsumerState<BusinessBackupHome> {
           dbKeyHex: space.dbKeyHex,
           access: scope,
           live: _box.read(directoryPilotStoreProvider),
+          // The whole account: not bound to the branch open on the screen.
           allowed: () {
-            _denied = backupBusinessDenial(_box.read, scope, actor: actor);
+            _denied = backupAccountDenial(_box.read, scope, actor: actor);
             return _denied == null;
           },
           onProgress: stage,
@@ -523,7 +526,7 @@ class _BusinessBackupHomeState extends ConsumerState<BusinessBackupHome> {
           live: live,
           scopeOf: scopes,
           allowed: () {
-            _denied = backupBusinessDenial(_box.read, scope, actor: actor);
+            _denied = backupAccountDenial(_box.read, scope, actor: actor);
             return _denied == null;
           },
         );

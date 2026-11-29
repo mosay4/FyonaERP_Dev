@@ -73,6 +73,27 @@ String? backupBusinessDenial(BackupRead read, DirectoryAccess scope, {String? ac
   return null;
 }
 
+/// Why a restore of a whole Business backup (every branch) may not write
+/// now, or null when it may (owner, 30-11: the restore is for the whole
+/// account, so it never depends on the branch open on the screen — moving
+/// between branches, or the app selecting one by itself, does not stop
+/// it). Still checked on every write: the same account is signed in, the
+/// same organization is the one open, and it is its owner (never an
+/// employee). [scope] was resolved when the restore began.
+String? backupAccountDenial(BackupRead read, DirectoryAccess scope, {required String? actor}) {
+  if (scope.member) return 'not_owner';
+  final user = read(currentUserProvider)?.id;
+  if (user == null) return 'signed_out';
+  if (actor != null && user != actor) return 'account_changed';
+  final org = BranchScope.organizationId;
+  if (org != null && org != scope.workspace.organizationId) return 'org_changed';
+  final live = read(businessLocalLedgerScopeProvider);
+  if (live != null && live.workspace.organizationId == scope.workspace.organizationId && live.member) {
+    return 'not_owner';
+  }
+  return null;
+}
+
 /// How the backup screens find their space (tests give their own ledger).
 /// It reads through the app's container, never through a screen.
 final backupSpaceResolverProvider = Provider<Future<BackupSpace?> Function(BackupKind kind)>((ref) {

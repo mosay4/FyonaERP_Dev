@@ -158,7 +158,7 @@ abstract final class BackupBridges {
             'sections': {'business': {'active': true, 'end_date': DateTime.now().add(const Duration(days: 1)).toIso8601String()}},
           });
         }
-        final grant = BusinessLedgerAccess(scope, {BusinessLedgerAction.manageBackup});
+        final grant = BusinessLedgerAccess(scope, {BusinessLedgerAction.manageBackup}, wholeAccount: true);
         final archive = File('${work.path}/branch-$i.fybackup');
         final code = BusinessBackupCode.generate();
         // Same archive format and rules as a branch backup, but no 64 MB

@@ -105,6 +105,7 @@ void main() {
 
   tearDown(() async {
     await BackupCoordinator.settled();
+    await BranchScope.clear(); // a test may leave another branch or «All branches» open
     DeviceBackupFolder.folderOverride = null;
     FreeSpace.probe = null;
     await store.close();
@@ -255,7 +256,44 @@ void main() {
     await settle(tester, () => false, max: 80);
   });
 
-  testWidgets('a real branch switch during a restore stops it with its own message (not «All branches»), nothing written',
+  testWidgets('the whole account comes back whatever branch is open: a branch switch (or «All branches») mid-way does not stop it',
+      (tester) async {
+    final c = await open(tester);
+    await tester.runAsync(() async {
+      await coordinator.ensureEnabled(space);
+      await coordinator.runNow(space, force: true);
+      await coordinator.saveToDevice(space);
+      await store.withSync(a, (db) => db.syncWipe());
+      await store.withSync(b, (db) => db.syncWipe());
+    });
+    await tester.tap(find.byKey(const Key('bkh-device')));
+    await settle(tester, () => find.byKey(const Key('bkh-item-1')).evaluate().isNotEmpty);
+    await tester.pump(const Duration(milliseconds: 600)); // the sheet slides in
+    await tester.tap(find.byKey(const Key('bkh-item-1')));
+    await settle(tester, () => find.byKey(const Key('bkh-restore-confirm')).evaluate().isNotEmpty);
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.tap(find.byKey(const Key('bkh-restore-confirm')));
+    await tester.pump();
+    // The other branch is opened meanwhile (by the user or by the app), then
+    // «All branches»: the restore is for the whole account and goes on.
+    await tester.runAsync(() => BranchScope.save(
+        token: 'test', branchId: b.branchId, branchName: 'ب', allMode: false, organizationId: workspace.organizationId));
+    c.read(branchEpochProvider.notifier).state++;
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.runAsync(() => BranchScope.save(
+        token: 'test', branchId: null, branchName: null, allMode: true, organizationId: workspace.organizationId));
+    c.read(branchEpochProvider.notifier).state++;
+    await settle(tester, () => shows(_t('bk2Restored')) || shows(_t('bk2Denied_branch_changed')) || shows('Bad state'));
+    expect(find.text(_t('bk2Restored')), findsOneWidget);
+    expect(find.text(_t('bk2Denied_branch_changed')), findsNothing);
+    for (final (s, name) in [(a, 'أ'), (b, 'ب')]) {
+      final back = await tester.runAsync(() => store.search(s, DirectoryPartyKind.customer, ''));
+      expect(back!.map((p) => p.name), ['عميل $name'], reason: 'branch $name');
+    }
+    await settle(tester, () => false, max: 80);
+  });
+
+  testWidgets('another business account opened during a restore stops it with its own reason, nothing written',
       (tester) async {
     final c = await open(tester);
     await tester.runAsync(() async {
@@ -266,20 +304,19 @@ void main() {
     });
     await tester.tap(find.byKey(const Key('bkh-device')));
     await settle(tester, () => find.byKey(const Key('bkh-item-1')).evaluate().isNotEmpty);
-    await tester.pump(const Duration(milliseconds: 600)); // the sheet slides in
+    await tester.pump(const Duration(milliseconds: 600));
     await tester.tap(find.byKey(const Key('bkh-item-1')));
     await settle(tester, () => find.byKey(const Key('bkh-restore-confirm')).evaluate().isNotEmpty);
     await tester.pump(const Duration(milliseconds: 400));
     await tester.tap(find.byKey(const Key('bkh-restore-confirm')));
     await tester.pump();
-    // The user opened the other branch meanwhile (a real switch).
+    // An employer's workspace (another organization) is opened meanwhile.
     await tester.runAsync(() => BranchScope.save(
-        token: 'test', branchId: b.branchId, branchName: 'ب', allMode: false, organizationId: workspace.organizationId));
+        token: 'test', branchId: b.branchId, branchName: 'ب', allMode: false, organizationId: '00000000-0000-4000-8000-00000000abcd'));
     c.read(branchEpochProvider.notifier).state++;
-    final why = _t('bk2Denied_branch_changed');
+    final why = _t('bk2Denied_org_changed');
     await settle(tester, () => shows(why) || shows(_t('bk2Restored')));
     expect(find.text(why), findsOneWidget);
-    expect(find.textContaining('All branches'), findsNothing);
     expect(await tester.runAsync(() => store.search(a, DirectoryPartyKind.customer, '')), isEmpty);
     await tester.tap(find.text(_t('motionClose')).last);
     await settle(tester, () => false, max: 40);

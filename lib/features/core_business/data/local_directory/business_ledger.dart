@@ -57,8 +57,24 @@ final class BusinessLedgerAccess {
   BusinessLedgerAccess(this.directory, Set<BusinessLedgerAction> actions, {
     this.cashSessionId,
     this.employee,
+    bool wholeAccount = false,
   })
-    : _actions = Set.unmodifiable(actions);
+    : _actions = Set.unmodifiable(actions),
+      _wholeAccount = wholeAccount;
+
+  final bool _wholeAccount;
+
+  /// The owner's restore of a whole Business backup (owner, 30-11): it
+  /// brings back every branch of the account, so it is not bound to the
+  /// branch open on the screen (nor to «جميع الفروع» being open). Valid only
+  /// for an owner's scope and for backup management alone; the restore
+  /// still checks the same account, organization and owner on each write.
+  bool get wholeAccountRestore =>
+      _wholeAccount &&
+      !directory.member &&
+      employee == null &&
+      _actions.length == 1 &&
+      _actions.contains(BusinessLedgerAction.manageBackup);
 
   final DirectoryAccess directory;
   final Set<BusinessLedgerAction> _actions;

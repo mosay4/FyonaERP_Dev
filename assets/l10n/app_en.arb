@@ -7031,6 +7031,7 @@
   "bk2Denied_not_owner": "Only the account owner can restore; this is an employee account here.",
   "bk2Denied_signed_out": "You were signed out during the restore, so it was stopped with nothing changed. Sign in and try again.",
   "bk2Denied_account_changed": "The signed-in account changed during the restore, so it was stopped with nothing changed.",
+  "bk2Denied_other": "The app did not allow writing Business data right now, so nothing was changed. Open the Business section and try again.",
   "bk2Err_disk": "A problem with the device storage: {why}",
   "bk2ErrGenericWhy": "The operation failed ({why}). Try again; if it repeats, send us the problem name.",
   "si4RefusedN": "{n} not saved",
