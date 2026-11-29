@@ -108,7 +108,20 @@ void main() {
     dir = await Directory.systemTemp.createTemp('fyona-media-');
     store = MediaStore(Directory('${dir.path}/media'));
   });
-  tearDown(() => dir.delete(recursive: true));
+  // Windows keeps a file busy for a moment after it is closed (and the
+  // virus scanner may hold it): the temporary folder is retried, then left
+  // to the system's temp cleanup — it never fails the test it follows.
+  tearDown(() async {
+    for (var i = 0; i < 20; i++) {
+      try {
+        if (await dir.exists()) await dir.delete(recursive: true);
+        return;
+      } on FileSystemException {
+        if (!Platform.isWindows) rethrow;
+        await Future<void>.delayed(const Duration(milliseconds: 250));
+      }
+    }
+  });
 
   group('store', () {
     test('a file is stored once, by fingerprint, and the record keeps only a short ref', () async {
@@ -160,7 +173,7 @@ void main() {
       expect(refs.length, 1500);
       expect(used, 1500 * 20 * 1024); // duplicates cost nothing
       expect(rssGrowth, lessThan(200 * 1024 * 1024));
-    });
+    }, timeout: const Timeout(Duration(minutes: 3))); // a measurement: slow CI machines too
   });
 
   group('cloud sync (real HTTP to a local R2 stand-in)', () {
