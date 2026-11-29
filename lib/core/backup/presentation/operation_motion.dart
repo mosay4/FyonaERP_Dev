@@ -52,6 +52,11 @@ class _MotionState {
 /// returned (i.e. after the restore/import was verified). A failure shows
 /// a calm "not completed" state with the reason and rethrows.
 abstract final class OperationMotion {
+  /// How many backups/restores are running now. The backup page keeps the
+  /// screen that started one in place until it ends (a momentary gap in the
+  /// branch scope while a token is renewed must not take it away).
+  static final running = ValueNotifier<int>(0);
+
   static Future<T> run<T>(
     BuildContext context, {
     required MotionKind kind,
@@ -78,6 +83,7 @@ abstract final class OperationMotion {
       ),
     )));
     unawaited(_Sfx.start());
+    running.value++;
     try {
       final r = await work(c);
       state.value = state.value.copy(result: 1, done: 1);
@@ -95,6 +101,7 @@ abstract final class OperationMotion {
       await closed.future;
       rethrow;
     } finally {
+      running.value--;
       if (nav.mounted && nav.canPop()) nav.pop();
       state.dispose();
     }

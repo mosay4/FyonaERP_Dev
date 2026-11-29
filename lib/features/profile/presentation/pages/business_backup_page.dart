@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:share_plus/share_plus.dart';
+import '../../../../core/backup/presentation/operation_motion.dart';
 import '../../../../core/network/api_client.dart' show serverBaseUrlProvider;
 import '../../../../core/network/dio_provider.dart';
 import '../../../../core/backup/presentation/business_backup_home.dart';
@@ -55,8 +56,22 @@ class _BusinessBackupPageState extends ConsumerState<BusinessBackupPage> {
   @override
   void initState() {
     super.initState();
+    OperationMotion.running.addListener(_onOperations);
     _refreshAfterFrame();
   }
+
+  @override
+  void dispose() {
+    OperationMotion.running.removeListener(_onOperations);
+    super.dispose();
+  }
+
+  void _onOperations() {
+    if (mounted) setState(() {});
+  }
+
+  /// The device-ledger screen last shown (who and where).
+  Object? _localKey;
 
   void _refreshAfterFrame() =>
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -322,7 +337,20 @@ class _BusinessBackupPageState extends ConsumerState<BusinessBackupPage> {
       (_, __) => _refreshAfterFrame(),
     );
     final selection = _selection();
-    final local = selection.local != null;
+    final key = (
+      org: selection.org,
+      branch: selection.branch,
+      actor: selection.actor,
+      server: selection.server,
+      all: selection.all,
+    );
+    // While a backup or restore runs, a momentary gap in the branch scope
+    // (token renewal, the app coming back) keeps the same screen: only a
+    // real switch of account, organization or branch replaces it. Every
+    // write still checks the owner and the branch (backupBusinessDenial).
+    final local = selection.local != null ||
+        (OperationMotion.running.value > 0 && _localKey == key);
+    if (selection.local != null) _localKey = key;
     final same = _shown == selection;
     // A device-ledger branch: the redesigned backup (device + FYONA cloud,
     // restore lists, no codes). Connected branches keep the server API.
@@ -337,15 +365,7 @@ class _BusinessBackupPageState extends ConsumerState<BusinessBackupPage> {
         // threw the running backup/restore away mid-way ("ref after the
         // widget was disposed"). A real branch or account switch still
         // gives a new screen.
-        body: BusinessBackupHome(
-          key: ValueKey((
-            org: selection.org,
-            branch: selection.branch,
-            actor: selection.actor,
-            server: selection.server,
-            all: selection.all,
-          )),
-        ),
+        body: BusinessBackupHome(key: ValueKey(key)),
       );
     }
     return Scaffold(

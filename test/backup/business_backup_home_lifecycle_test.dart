@@ -129,6 +129,7 @@ void main() {
   late FixtureDirectoryKeys keys;
   // Bumped to rebuild the account (as a token refresh does).
   final account = StateProvider<int>((_) => 0);
+  var gap = false;
 
   setUp(() {
     SharedPreferences.setMockInitialValues({});
@@ -181,7 +182,7 @@ void main() {
         businessLocalLedgerScopeProvider.overrideWith((ref) {
           ref.watch(account);
           ref.watch(branchEpochProvider);
-          return scope();
+          return gap ? null : scope();
         }),
         currentUserProvider.overrideWith((ref) {
           ref.watch(account);
@@ -219,6 +220,21 @@ void main() {
     }
   }
 
+  /// The branch scope is momentarily not resolvable (as while a token is
+  /// being renewed on the phone).
+  Future<void> scopeGap(WidgetTester tester, ProviderContainer box) async {
+    gap = true;
+    box.read(account.notifier).state++;
+    for (var i = 0; i < 4; i++) {
+      await tester.pump(const Duration(milliseconds: 30));
+    }
+    gap = false;
+    box.read(account.notifier).state++;
+    for (var i = 0; i < 4; i++) {
+      await tester.pump(const Duration(milliseconds: 30));
+    }
+  }
+
   Future<List<String>> customers() async =>
       [for (final p in await store.search(scope(), DirectoryPartyKind.customer, '')) p.name]..sort();
 
@@ -246,7 +262,9 @@ void main() {
     unawaited(atHold.then((_) => held = true));
     await _until(tester, () => held);
     await rebuildEverything(tester, box);
-    // The very same screen: never thrown away by a token or branch update.
+    await scopeGap(tester, box);
+    // The very same screen: never thrown away by a token or branch update,
+    // nor by a moment without a resolvable branch scope.
     expect(identical(tester.state(find.byType(BusinessBackupHome, skipOffstage: false)), home), isTrue);
     c.go!.complete();
     await _until(tester, () => find.byKey(const Key('motion-close')).evaluate().isNotEmpty);
