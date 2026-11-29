@@ -222,6 +222,39 @@ void main() {
     await settle(tester, () => false, max: 80);
   });
 
+  testWidgets('restore from FYONA SERVER after a reset: listed, restored through the screen while it is rebuilt mid-way',
+      (tester) async {
+    final c = await open(tester);
+    await tester.runAsync(() async {
+      await coordinator.ensureEnabled(space);
+      expect((await coordinator.runNow(space, force: true)).lastError, isNull);
+      await coordinator.uploadMedia(space);
+      await store.withSync(a, (db) => db.syncWipe());
+    });
+    expect(await tester.runAsync(() => store.search(a, DirectoryPartyKind.customer, '')), isEmpty);
+    await tester.tap(find.byKey(const Key('bkh-cloud')));
+    await settle(tester, () => find.byKey(const Key('bkh-item-1')).evaluate().isNotEmpty);
+    expect(find.text(_t('bkhNoCloud')), findsNothing, reason: 'the copy made before the reset is listed');
+    await tester.pump(const Duration(milliseconds: 600)); // the sheet slides in
+    await tester.tap(find.byKey(const Key('bkh-item-1')));
+    await settle(tester, () => find.byKey(const Key('bkh-restore-confirm')).evaluate().isNotEmpty);
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.tap(find.byKey(const Key('bkh-restore-confirm')));
+    await tester.pump();
+    shake(c, drop: false);
+    await tester.pump(const Duration(milliseconds: 100));
+    shake(c);
+    await settle(tester, () => shows(_t('bk2Restored')) || shows('Bad state') || shows('Cannot'));
+    expect(find.textContaining('Bad state'), findsNothing);
+    expect(find.text(_t('bk2Restored')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    for (final (s, name) in [(a, 'أ'), (b, 'ب')]) {
+      final back = await tester.runAsync(() => store.search(s, DirectoryPartyKind.customer, ''));
+      expect(back!.map((p) => p.name), ['عميل $name'], reason: 'branch $name');
+    }
+    await settle(tester, () => false, max: 80);
+  });
+
   testWidgets('a real branch switch during a restore stops it with its own message (not «All branches»), nothing written',
       (tester) async {
     final c = await open(tester);
