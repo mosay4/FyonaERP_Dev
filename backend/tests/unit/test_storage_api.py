@@ -238,3 +238,40 @@ def test_backup_parts_in_one_request(monkeypatch):
     assert bad.status_code == 422
     too_many = c.post("/api/v1/business-storage/upload-urls", json={"items": items + items})
     assert too_many.status_code == 422
+
+
+def test_parts_copied_inside_storage_and_media_status(monkeypatch):
+    """A new backup takes the pictures an earlier one already stored by a
+    copy inside the storage (no upload); a backup says when every picture
+    is there (media.done)."""
+    import asyncio
+    org = uuid4()
+    c = _app(uuid4(), org, monkeypatch=monkeypatch)
+    copies = []
+
+    async def fake_copy(cfg, src, dst):
+        if dst.endswith("m-bad"):
+            raise RuntimeError("no source")
+        copies.append((src, dst))
+
+    monkeypatch.setattr(r2, "copy", fake_copy)
+    r = c.post("/api/v1/business-storage/copy-parts", json={
+        "from_backup": "bk-20261128-000000-aaaaaa", "to_backup": "bk-20261129-000000-bbbbbb",
+        "parts": ["m-one", "m-two", "m-bad"]})
+    assert r.status_code == 200, r.text
+    assert r.json()["data"]["copied"] == ["m-one", "m-two"]
+    assert all("/b/bk-20261128-000000-aaaaaa/" in s and "/b/bk-20261129-000000-bbbbbb/" in d for s, d in copies)
+    bad = c.post("/api/v1/business-storage/copy-parts", json={
+        "from_backup": "../x", "to_backup": "bk-20261129-000000-bbbbbb", "parts": ["m-one"]})
+    assert bad.status_code == 422 or bad.json()["data"]["copied"] == []
+
+    async def fake_list(cfg, prefix, limit=1_000_000):
+        return [(f"{prefix}bk-1/manifest.enc", 10, "2026-11-29T00:00:00Z"),
+                (f"{prefix}bk-1/m-x", 5, "2026-11-29T00:00:00Z"),
+                (f"{prefix}bk-2/manifest.enc", 10, "2026-11-29T00:00:00Z"),
+                (f"{prefix}bk-2/media.done", 1, "2026-11-29T00:01:00Z")]
+
+    monkeypatch.setattr(r2, "list_objects", fake_list)
+    out = {b["backup_id"]: b for b in asyncio.run(storage._list_backups("o"))["data"]["backups"]}
+    assert out["bk-1"]["complete"] and not out["bk-1"]["media_complete"]
+    assert out["bk-2"]["complete"] and out["bk-2"]["media_complete"]

@@ -120,11 +120,12 @@ def presign(cfg: R2Config, method: str, key: str, *, expires: int = 600,
 
 
 def _auth_headers(cfg: R2Config, method: str, key: str, query: Mapping[str, str],
-                  payload_sha: str) -> dict:
+                  payload_sha: str, extra_signed: Optional[Mapping[str, str]] = None) -> dict:
     t = _dt.datetime.now(_dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     date = t[:8]
     scope = f"{date}/{_REGION}/{_SERVICE}/aws4_request"
-    hdrs = {"host": cfg.host, "x-amz-content-sha256": payload_sha, "x-amz-date": t}
+    hdrs = {"host": cfg.host, "x-amz-content-sha256": payload_sha, "x-amz-date": t,
+            **{k.lower(): v for k, v in (extra_signed or {}).items()}}
     signed = ";".join(sorted(hdrs))
     path = f"/{cfg.bucket}/{quote(key, safe='/-_.~')}" if key else f"/{cfg.bucket}"
     canonical = "\n".join([method, path, _canonical_query(query),
@@ -132,6 +133,7 @@ def _auth_headers(cfg: R2Config, method: str, key: str, query: Mapping[str, str]
     to_sign = "\n".join(["AWS4-HMAC-SHA256", t, scope, hashlib.sha256(canonical.encode()).hexdigest()])
     sig = hmac.new(_signing_key(cfg.secret_key, date), to_sign.encode(), hashlib.sha256).hexdigest()
     return {
+        **{k.lower(): v for k, v in (extra_signed or {}).items()},
         "x-amz-content-sha256": payload_sha,
         "x-amz-date": t,
         "Authorization": f"AWS4-HMAC-SHA256 Credential={cfg.access_key}/{scope}, "
@@ -186,6 +188,22 @@ async def delete(cfg: R2Config, key: str) -> None:
     r = await _request(cfg, "DELETE", key)
     if r.status_code not in (200, 204, 404):
         r.raise_for_status()
+
+
+async def copy(cfg: R2Config, src: str, dst: str) -> None:
+    """Server-side copy inside the bucket (the bytes never travel through
+    the server or the phone): a backup's pictures already stored for an
+    earlier backup of the same account are not uploaded again."""
+    check_key(src)
+    check_key(dst)
+    source = f"/{cfg.bucket}/{quote(src, safe='/-_.~')}"
+    headers = _auth_headers(cfg, "PUT", dst, {}, _EMPTY_SHA, extra_signed={"x-amz-copy-source": source})
+    url = f"https://{cfg.host}/{cfg.bucket}/{quote(dst, safe='/-_.~')}"
+    async with httpx.AsyncClient(timeout=60.0) as client:
+        r = await client.put(url, headers=headers)
+    r.raise_for_status()
+    if "<Error>" in r.text:
+        raise httpx.HTTPError("copy failed")
 
 
 async def delete_many(cfg: R2Config, keys: list[str]) -> int:

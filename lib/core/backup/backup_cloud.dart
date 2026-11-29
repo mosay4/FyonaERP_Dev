@@ -25,6 +25,10 @@ abstract class BatchBackupRemote {
   /// Upload links of [parts] (name → size), in the same order.
   Future<List<String>> uploadUrls(String backupId, List<(String, int)> parts);
   Future<List<String>> downloadUrls(String backupId, List<String> parts);
+
+  /// Parts [from] already holds, copied inside the storage into [to] (no
+  /// upload). Returns the ones copied.
+  Future<List<String>> copyParts(String from, String to, List<String> parts);
 }
 
 class ApiBackupRemote implements BackupRemote, BatchBackupRemote {
@@ -71,6 +75,14 @@ class ApiBackupRemote implements BackupRemote, BatchBackupRemote {
       'items': [for (final p in parts) {'area': 'b', 'backup_id': backupId, 'part': p}],
     });
     return [for (final x in (_data(r)['items'] as List)) '${(x as Map)['url']}'];
+  }
+
+  @override
+  Future<List<String>> copyParts(String from, String to, List<String> parts) async {
+    if (section != MediaSection.business) return const [];
+    final r = await _api.post<Map<String, dynamic>>('$_base/copy-parts',
+        data: {'from_backup': from, 'to_backup': to, 'parts': parts});
+    return [for (final p in (_data(r)['copied'] as List? ?? const [])) '$p'];
   }
 
   @override
@@ -172,23 +184,62 @@ class BackupMirror {
   BackupMirror(this.cloud);
   final CloudBackupDestination cloud;
 
-  /// [sent] = `{part: "size:mtime"}` for this set (persisted by the caller).
-  /// Parts go [parallel] at a time, their links asked for 200 at once (a
-  /// backup with thousands of pictures was thousands of one-by-one
-  /// requests); `manifest.enc` is always sent last, alone.
-  Future<int> push(Directory setDir, String backupId, Map<String, String> sent, {int parallel = 8}) async {
+  /// The marker uploaded once every picture of the set is on FYONA SERVER.
+  static const mediaDone = 'media.done';
+
+  static bool isMedia(String part) => part.startsWith('m-');
+
+  /// The set's DATA first (records, extras, key, then `manifest.enc` last):
+  /// once this returns, the copy on FYONA SERVER can be restored. Pictures
+  /// are sent by [pushMedia], in the background.
+  Future<int> push(Directory setDir, String backupId, Map<String, String> sent, {int parallel = 8}) =>
+      _push(setDir, backupId, sent, media: false, parallel: parallel);
+
+  /// The set's pictures (`m-…`), each once: a part already sent is skipped,
+  /// a part an earlier set of the account holds ([copyFrom]: set → parts it
+  /// has) is copied inside the storage, the rest is uploaded 8 at a time.
+  /// Progress is in [sent] (resumes after a cut). Returns how many are still
+  /// missing (0: `media.done` is there).
+  Future<int> pushMedia(Directory setDir, String backupId, Map<String, String> sent,
+      {Map<String, Set<String>> copyFrom = const {}, int parallel = 8, void Function(int done, int total)? onProgress}) async {
+    await _push(setDir, backupId, sent,
+        media: true, parallel: parallel, copyFrom: copyFrom, onProgress: onProgress);
+    final missing = [
+      await for (final e in setDir.list())
+        if (e is File && isMedia(_name(e)) && !e.path.endsWith('.tmp') && sent[_name(e)] == null) e,
+    ];
+    if (missing.isEmpty && sent[mediaDone] == null) {
+      final marker = File('${setDir.parent.path}/.${backupId}-$mediaDone');
+      await marker.writeAsString('ok');
+      try {
+        await cloud.putFile(backupId, mediaDone, marker);
+      } finally {
+        if (await marker.exists()) await marker.delete();
+      }
+      sent[mediaDone] = 'ok';
+    }
+    return missing.length;
+  }
+
+  Future<int> _push(Directory setDir, String backupId, Map<String, String> sent,
+      {required bool media,
+      int parallel = 8,
+      Map<String, Set<String>> copyFrom = const {},
+      void Function(int done, int total)? onProgress}) async {
     if (!await setDir.exists()) return 0;
     final files = [
       await for (final e in setDir.list())
-        if (e is File && !e.path.endsWith('.tmp')) e,
+        if (e is File && !e.path.endsWith('.tmp') && isMedia(_name(e)) == media) e,
     ];
     final todo = <(File, String)>[];
     File? manifest;
     String? manifestTag;
     for (final f in files) {
       final st = await f.stat();
-      final tag = '${st.size}:${st.modified.microsecondsSinceEpoch}';
-      if (sent[_name(f)] == tag) continue;
+      // A picture never changes (its name is its fingerprint): once sent,
+      // it is not looked at again.
+      final tag = media ? 'm' : '${st.size}:${st.modified.microsecondsSinceEpoch}';
+      if (sent[_name(f)] == tag || (media && sent[_name(f)] != null)) continue;
       if (_name(f) == 'manifest.enc') {
         manifest = f;
         manifestTag = tag;
@@ -199,6 +250,25 @@ class BackupMirror {
     var n = 0;
     final Object remote = cloud.remote;
     final batch = remote is BatchBackupRemote ? remote : null;
+    // Copied inside the storage from an earlier set that has them.
+    if (batch != null && copyFrom.isNotEmpty && todo.isNotEmpty) {
+      for (final e in copyFrom.entries) {
+        final wanted = [for (final (f, _) in todo) if (e.value.contains(_name(f))) _name(f)];
+        for (var i = 0; i < wanted.length; i += 200) {
+          final group = wanted.sublist(i, i + 200 > wanted.length ? wanted.length : i + 200);
+          final copied = (await batch.copyParts(e.key, backupId, group)).toSet();
+          for (final (f, tag) in todo) {
+            if (copied.contains(_name(f))) {
+              sent[_name(f)] = tag;
+              n++;
+            }
+          }
+        }
+        todo.removeWhere((t) => sent[_name(t.$1)] != null);
+      }
+    }
+    final total = todo.length;
+    var done = 0;
     for (var i = 0; i < todo.length; i += 200) {
       final group = todo.sublist(i, i + 200 > todo.length ? todo.length : i + 200);
       final urls = batch == null
@@ -216,6 +286,7 @@ class BackupMirror {
           }
           sent[_name(f)] = tag;
           n++;
+          onProgress?.call(++done, total);
         }
       }
 

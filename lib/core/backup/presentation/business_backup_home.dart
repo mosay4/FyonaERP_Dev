@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -55,13 +56,18 @@ class _BusinessBackupHomeState extends ConsumerState<BusinessBackupHome> {
     _load();
   }
 
+  /// Pictures still going up to / coming down from FYONA SERVER.
+  ({int up, int down}) _media = (up: 0, down: 0);
+
   Future<void> _load() async {
     final space = await resolveBackupSpace(ref.read, BackupKind.business);
     final status = space == null ? null : await _c.status(space.id);
+    final media = space == null ? (up: 0, down: 0) : await _c.mediaPending(space);
     if (!mounted) return;
     setState(() {
       _space = space;
       _status = status;
+      _media = media;
       _loading = false;
     });
   }
@@ -364,6 +370,15 @@ class _BusinessBackupHomeState extends ConsumerState<BusinessBackupHome> {
         ref.read(branchEpochProvider.notifier).state++;
         if (r.alreadyRestored) m.stage(_t('bk2AlreadyRestored'), 1);
       });
+      // From FYONA SERVER: the data is in use already; the pictures come
+      // down in the background and show in the products as they arrive.
+      if (item.cloud != null) {
+        final pending = await _c.mediaPending(space);
+        if (pending.down > 0) {
+          _snack(_t('bkhMediaComing', {'n': '${pending.down}'}), kind: BackupMessageKind.info);
+          unawaited(_c.downloadMedia(space).then((_) => _load()));
+        }
+      }
       if (skipped.isNotEmpty && mounted) {
         final names = {for (final b in await ref.read(branchApiProvider).list().catchError((_) => <Map<String, dynamic>>[])) '${b['id']}': '${b['name']}'};
         if (!mounted) return;
@@ -487,6 +502,25 @@ class _BusinessBackupHomeState extends ConsumerState<BusinessBackupHome> {
           lastCloud: s?.cloud == true ? _when(s?.cloudOkAt) : null,
           problem: s?.lastError != null || (s?.cloud == true && s?.cloudError != null),
         ),
+        if (_media.up > 0 || _media.down > 0)
+          Padding(
+            padding: const EdgeInsets.only(top: 10),
+            child: Container(
+              key: const Key('bkh-media-status'),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+              decoration: BoxDecoration(
+                  color: const Color(0xFF1E5AA8).withValues(alpha: .08), borderRadius: BorderRadius.circular(14)),
+              child: Row(children: [
+                const Icon(Icons.photo_library_rounded, size: 19, color: Color(0xFF1E5AA8)),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                      _media.down > 0 ? _t('bkhMediaDown', {'n': '${_media.down}'}) : _t('bkhMediaUp', {'n': '${_media.up}'}),
+                      style: const TextStyle(fontFamily: _font, fontSize: 12.5, fontWeight: FontWeight.w700, color: Color(0xFF1E5AA8), height: 1.45)),
+                ),
+              ]),
+            ),
+          ),
         const SizedBox(height: 14),
         SizedBox(
           height: 56,

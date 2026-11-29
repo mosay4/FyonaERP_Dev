@@ -18,6 +18,7 @@ import 'backup_engine.dart';
 import 'backup_pack.dart';
 import 'device_backup_folder.dart';
 import 'backup_service.dart';
+import 'backup_stream.dart';
 import 'backup_worker.dart';
 
 /// One database the user backs up (their Personal ledger, or a Business
@@ -66,7 +67,13 @@ class BackupStatus {
 }
 
 class BackupSetInfo {
-  BackupSetInfo({required this.id, required this.local, required this.cloud, this.bytes = 0, this.updated});
+  BackupSetInfo(
+      {required this.id, required this.local, required this.cloud, this.bytes = 0, this.updated, this.mediaComplete = true});
+
+  /// On FYONA SERVER: every picture of the set is there too (the data is
+  /// restorable as soon as the set is listed; pictures may still be on
+  /// their way up).
+  final bool mediaComplete;
   final String id;
   final bool local;
   final bool cloud;
@@ -268,7 +275,11 @@ class BackupCoordinator {
         // nothing changed now but an earlier upload failed (offline): the
         // server copy always catches up with the device.
         final current = r.backupId ?? (r.state['id'] as String?);
-        if (m['cloud'] == true && current != null && r.error == null) await _push(space, m, sets, current);
+        if (m['cloud'] == true && current != null && r.error == null) {
+          await _push(space, m, sets, current);
+          // Pictures after the data, in the background (never awaited here).
+          unawaited(uploadMedia(space));
+        }
         return BackupStatus(m);
       });
 
@@ -321,6 +332,9 @@ class BackupCoordinator {
           }
           final st = await runNow(s);
           if (st.enabled) await refreshDeviceFile(s);
+          // Pictures still to go up / come down resume by themselves.
+          unawaited(uploadMedia(s));
+          unawaited(downloadMedia(s));
         }
       } catch (_) {}
     }
@@ -336,12 +350,14 @@ class BackupCoordinator {
     final local = (await LocalBackupDestination(await _sets(space.id)).sets()).toSet();
     final cloud = <String, int>{};
     final updated = <String, DateTime>{};
+    final media = <String, bool>{};
     final remote = remoteFor?.call(space.section);
     if (remote != null) {
       try {
         for (final b in await remote.list()) {
           if (b['complete'] != true) continue;
           cloud['${b['backup_id']}'] = (b['bytes'] as num?)?.toInt() ?? 0;
+          media['${b['backup_id']}'] = b['media_complete'] != false;
           final u = DateTime.tryParse('${b['updated'] ?? ''}');
           if (u != null) updated['${b['backup_id']}'] = u.toLocal();
         }
@@ -351,7 +367,12 @@ class BackupCoordinator {
     return [
       for (final id in ids)
         BackupSetInfo(
-            id: id, local: local.contains(id), cloud: cloud.containsKey(id), bytes: cloud[id] ?? 0, updated: updated[id]),
+            id: id,
+            local: local.contains(id),
+            cloud: cloud.containsKey(id),
+            bytes: cloud[id] ?? 0,
+            updated: updated[id],
+            mediaComplete: media[id] ?? true),
     ];
   }
 
@@ -361,7 +382,7 @@ class BackupCoordinator {
   /// the caller applies the verified copy through the app's own restore.
   /// [onProgress]: (stage, 0..1) — `download`, `media`, `records`.
   Future<({String path, Map<String, dynamic>? extras})> rebuild(BackupSpace space, BackupSetInfo set,
-      {String? secret, BackupProgress? onProgress}) async {
+      {String? secret, BackupProgress? onProgress, bool mediaLater = true}) async {
     final root = await _sets(space.id);
     var from = root;
     if (!set.local) {
@@ -377,7 +398,18 @@ class BackupCoordinator {
       // Now that the key opens the manifest, fetch exactly the listed parts.
       final man = await BackupRestorer(engine: _engine).manifest(
           LocalBackupDestination(from), set.id, BackupKeys.keyFrom(key));
-      final parts = backupPartsOf(man);
+      // The data first (usable at once); the pictures come down in the
+      // background afterwards (downloadMedia), each one once.
+      final all = backupPartsOf(man);
+      final parts = mediaLater ? [for (final p in all) if (!BackupMirror.isMedia(p)) p] : all;
+      if (mediaLater) {
+        final mp = (man['mparts'] as Map? ?? const {});
+        final want = <String, int>{
+          for (final sha in (man['media'] as List? ?? const []).cast<String>())
+            if (MediaStore.ready?.fileOf(MediaStore.refFor(sha)) == null) sha: (mp[sha] as num?)?.toInt() ?? 1,
+        };
+        await _setMediaDown(space.id, want.isEmpty ? null : {'set': set.id, 'want': want});
+      }
       if (set.bytes > 0) await FreeSpace.require(root.parent.path, set.bytes + freeSpaceMargin);
       final remote = remoteFor!.call(space.section);
       final mirror = BackupMirror(CloudBackupDestination(remote, temp: Directory('${root.parent.path}/tmp')));
@@ -386,7 +418,182 @@ class BackupCoordinator {
       // is resumable on its own).
       await mirror.pull(set.id, into, parts, onProgress: (d, n) => onProgress?.call('download', n == 0 ? 1 : d / n));
     }
-    return _rebuildFrom(space, from, set.id, key, onProgress);
+    return _rebuildFrom(space, from, set.id, key, onProgress, mediaLater: !set.local && mediaLater);
+  }
+
+  // ── pictures in the background ────────────────────────────────────────
+
+  final _mediaRuns = <String, Future<void>>{};
+
+  /// One run at a time per space and direction; a second call joins it.
+  Future<void> _single(String key, Future<void> Function() run) =>
+      // (a block: returning the removed future would make it wait on itself)
+      _mediaRuns[key] ??= run().whenComplete(() {
+        _mediaRuns.remove(key);
+      });
+
+  Future<Map<String, dynamic>> _mediaState(String id) async {
+    final sp = await SharedPreferences.getInstance();
+    final raw = sp.getString('bk2-media-$id');
+    return raw == null ? <String, dynamic>{} : Map<String, dynamic>.from(jsonDecode(raw) as Map);
+  }
+
+  Future<void> _saveMediaState(String id, Map<String, dynamic> st) async {
+    final sp = await SharedPreferences.getInstance();
+    await sp.setString('bk2-media-$id', jsonEncode(st));
+  }
+
+  Future<void> _setMediaDown(String id, Map<String, dynamic>? job) async {
+    final sp = await SharedPreferences.getInstance();
+    if (job == null) {
+      await sp.remove('bk2-media-down-$id');
+    } else {
+      await sp.setString('bk2-media-down-$id', jsonEncode(job));
+    }
+  }
+
+  /// Pictures still to go up (current set) / to come down (after a restore).
+  Future<({int up, int down})> mediaPending(BackupSpace space) async {
+    final st = await _mediaState(space.id);
+    final sp = await SharedPreferences.getInstance();
+    final down = sp.getString('bk2-media-down-${space.id}');
+    return (
+      up: (st['pending'] as num?)?.toInt() ?? 0,
+      down: down == null ? 0 : ((jsonDecode(down) as Map)['want'] as Map).length,
+    );
+  }
+
+  /// Sends the current set's pictures to FYONA SERVER after its data: each
+  /// once (a picture an earlier set of this account already has there is
+  /// copied inside the storage, nothing uploaded), 8 at a time, progress
+  /// kept on the phone (a cut, the app closed: it goes on later). Never
+  /// blocks the app or the data backup.
+  Future<void> uploadMedia(BackupSpace space) => _single('up-${space.id}', () async {
+        try {
+          await _uploadMedia(space);
+        } catch (_) {
+          // Background work never fails anything: the next tick goes on.
+        }
+      });
+
+  Future<void> _uploadMedia(BackupSpace space) async {
+    // Background work: whatever happens (folder gone, offline, key not
+    // there yet) it never throws into the app; the next tick tries again.
+    try {
+      final m = await _load(space.id);
+      final id = (m['state'] as Map?)?['id'] as String?;
+      final remote = remoteFor?.call(space.section);
+      if (m['cloud'] != true || id == null || remote == null) return;
+      // Only once the data of the set is on FYONA SERVER.
+      final sentData = (m['sent'] as Map?)?[id] as Map?;
+      if (sentData == null || sentData['manifest.enc'] == null) return;
+      final sets = await _sets(space.id);
+      final setDir = Directory('${sets.path}/$id');
+      final key = await _key(space.id);
+      if (key == null || !await setDir.exists()) return;
+      final keyTag = MediaStore.shaHex(key).substring(0, 16);
+      final st = await _mediaState(space.id);
+      final mine = Map<String, String>.from(((st[id] as Map?)?['p'] as Map?) ?? const {});
+      if (mine[BackupMirror.mediaDone] != null) return;
+      // Earlier sets of this account, same key: their pictures are reusable.
+      final copyFrom = <String, Set<String>>{
+        for (final e in st.entries)
+          if (e.key != id && e.value is Map && (e.value as Map)['k'] == keyTag)
+            e.key: {for (final p in (((e.value as Map)['p'] as Map?) ?? const {}).keys) '$p'},
+      };
+      final mirror = BackupMirror(CloudBackupDestination(remote, temp: Directory('${sets.parent.path}/tmp')));
+      Future<void> save(int pending) async {
+        final now = await _mediaState(space.id);
+        now[id] = {'k': keyTag, 'p': mine};
+        now['pending'] = pending;
+        // Sets no longer on this device are forgotten (their pictures stay
+        // with them on FYONA SERVER until that set itself is deleted).
+        final keep = {...(await LocalBackupDestination(sets).sets()), 'pending'};
+        now.removeWhere((k, _) => !keep.contains(k));
+        await _saveMediaState(space.id, now);
+      }
+
+      var last = 0;
+      try {
+        final left = await mirror.pushMedia(setDir, id, mine, copyFrom: copyFrom, onProgress: (done, total) {
+          if (done - last >= 100) {
+            last = done;
+            unawaited(save(total - done));
+          }
+        });
+        await save(left);
+      } catch (_) {
+        // Offline / server busy: what went up is kept; the rest goes later.
+        final missing = [
+          await for (final e in setDir.list())
+            if (e is File && BackupMirror.isMedia(e.uri.pathSegments.last) && mine[e.uri.pathSegments.last] == null) e,
+        ].length;
+        await save(missing);
+      }
+    } catch (_) {}
+  }
+
+  /// After a restore from FYONA SERVER: the pictures come down in the
+  /// background, 8 at a time, each verified (fingerprint) and put in its
+  /// place — products show them as they arrive. Resumes after a cut.
+  Future<void> downloadMedia(BackupSpace space) => _single('down-${space.id}', () async {
+        try {
+          await _downloadMedia(space);
+        } catch (_) {
+          // Background work never fails anything: the next tick goes on.
+        }
+      });
+
+  Future<void> _downloadMedia(BackupSpace space) async {
+    try {
+      final sp = await SharedPreferences.getInstance();
+      final raw = sp.getString('bk2-media-down-${space.id}');
+      final store = MediaStore.ready;
+      final remote = remoteFor?.call(space.section);
+      if (raw == null || store == null || remote == null) return;
+      final job = Map<String, dynamic>.from(jsonDecode(raw) as Map);
+      final id = '${job['set']}';
+      final want = Map<String, dynamic>.from(job['want'] as Map)
+        ..removeWhere((sha, _) => store.fileOf(MediaStore.refFor(sha)) != null);
+      if (want.isEmpty) {
+        await _setMediaDown(space.id, null);
+        return;
+      }
+      final root = await _sets(space.id);
+      final work = Directory('${root.parent.path}/media-down/$id');
+      await work.create(recursive: true);
+      final mirror = BackupMirror(CloudBackupDestination(remote, temp: Directory('${root.parent.path}/tmp')));
+      await mirror.pull(id, work, const ['manifest.enc', 'key.json']);
+      final key = BackupKeys.keyFrom(await _keyFor(space, work.parent, id, null));
+      final shas = want.keys.toList();
+      for (var i = 0; i < shas.length; i += 200) {
+        final group = shas.sublist(i, i + 200 > shas.length ? shas.length : i + 200);
+        final names = [for (final sha in group) ...backupChunks('m-$sha', (want[sha] as num).toInt())];
+        await mirror.pull(id, work, names);
+        for (final sha in group) {
+          final files = [for (final n in backupChunks('m-$sha', (want[sha] as num).toInt())) File('${work.path}/$n')];
+          if (!files.every((f) => f.existsSync())) continue;
+          final out = File('${work.path}/$sha.plain');
+          final sink = out.openWrite();
+          try {
+            await sink.addStream(BackupStream.bytes(files, key, sha: sha));
+            await sink.close();
+            await store.adopt(sha, out, mime: 'application/octet-stream');
+            want.remove(sha);
+          } catch (_) {
+            await sink.close();
+          } finally {
+            for (final f in [...files, out]) {
+              if (f.existsSync()) f.deleteSync();
+            }
+          }
+        }
+        await _setMediaDown(space.id, want.isEmpty ? null : {'set': id, 'want': want});
+      }
+      if (want.isEmpty && await work.exists()) await work.delete(recursive: true);
+    } catch (_) {
+      // Offline: tried again on the next tick.
+    }
   }
 
   /// The set's key: this device's own when it opens the manifest, else
@@ -430,7 +637,8 @@ class BackupCoordinator {
   }
 
   Future<({String path, Map<String, dynamic>? extras})> _rebuildFrom(
-      BackupSpace space, Directory from, String id, Uint8List key, BackupProgress? onProgress) async {
+      BackupSpace space, Directory from, String id, Uint8List key, BackupProgress? onProgress,
+      {bool mediaLater = false}) async {
     // Leftovers of an interrupted earlier restore are never reused.
     await _sweepRestores(space);
     final setDir = Directory('${from.path}/$id');
@@ -476,13 +684,18 @@ class BackupCoordinator {
       watch.cancel();
       if (await stop.exists()) await stop.delete();
     }
-    if (out.problems.isNotEmpty) {
+    // Pictures coming later (downloadMedia) are not a problem of the data.
+    final problems = [
+      for (final p in out.problems)
+        if (!(mediaLater && p.startsWith('media ') && p.endsWith('not in the backup'))) p,
+    ];
+    if (problems.isNotEmpty) {
       final f = File(target);
       if (f.existsSync()) f.deleteSync();
-      final first = out.problems.first;
+      final first = problems.first;
       throw BackupRestoreFailure(
           first == 'no_space' ? 'no_space' : first.startsWith('tampered') ? 'tampered' : 'not_verified',
-          out.problems.join('; '));
+          problems.join('; '));
     }
     return (path: target, extras: out.extras);
   }

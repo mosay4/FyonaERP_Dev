@@ -867,6 +867,15 @@ class ImportImages {
 
   static bool isBlob(String name) => name.startsWith('fyblob:');
 
+  Future<Database>? _blobDb;
+
+  /// Closes the file's connection (after the import).
+  Future<void> close() async {
+    final db = _blobDb;
+    _blobDb = null;
+    if (db != null) await (await db).close();
+  }
+
   /// Whether [name] can be found here (a ZIP file name or a SQLite blob).
   bool has(String name) =>
       isBlob(name) ? _sqlite != null : _entries.containsKey(name.split('/').last.split('\\').last.toLowerCase());
@@ -878,17 +887,17 @@ class ImportImages {
     if (f == null) return null;
     try {
       final ref = jsonDecode(utf8.decode(base64Url.decode(name.substring(7)))) as List;
-      final uri = Uri.file(f.absolute.path).replace(query: 'mode=ro&immutable=1').toString();
-      final db = await databaseFactoryFfi.openDatabase(uri, options: OpenDatabaseOptions(readOnly: true, singleInstance: false));
-      try {
-        final t = '${ref[0]}'.replaceAll('"', '""'), c = '${ref[2]}'.replaceAll('"', '""');
-        final rows = await db.rawQuery('SELECT "$c" AS b FROM "$t" WHERE rowid = ?', [ref[1]]);
-        final b = rows.isEmpty ? null : rows.first['b'];
-        if (b is! List<int> || b.length > importMaxImageBytes) return null;
-        return _sniff(Uint8List.fromList(b));
-      } finally {
-        await db.close();
-      }
+      // One read-only connection for all the pictures of the file (opening
+      // the file for each of thousands of pictures was most of the time).
+      final db = await (_blobDb ??= () async {
+        final uri = Uri.file(f.absolute.path).replace(query: 'mode=ro&immutable=1').toString();
+        return databaseFactoryFfi.openDatabase(uri, options: OpenDatabaseOptions(readOnly: true, singleInstance: false));
+      }());
+      final t = '${ref[0]}'.replaceAll('"', '""'), c = '${ref[2]}'.replaceAll('"', '""');
+      final rows = await db.rawQuery('SELECT "$c" AS b FROM "$t" WHERE rowid = ?', [ref[1]]);
+      final b = rows.isEmpty ? null : rows.first['b'];
+      if (b is! List<int> || b.length > importMaxImageBytes) return null;
+      return _sniff(Uint8List.fromList(b));
     } catch (_) {
       return null;
     }

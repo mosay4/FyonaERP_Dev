@@ -1,3 +1,4 @@
+import 'dart:math';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -23,6 +24,15 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 class FakeCloud implements BackupRemote, BatchBackupRemote {
   /// Link requests (one per part one by one, one per 200 in a batch).
   int linkRequests = 0;
+
+  /// Parts copied inside the storage (never uploaded).
+  int copies = 0;
+
+  /// After this many more uploads the connection drops (null: never).
+  int? dropAfter;
+
+  /// Picture uploads fail (the connection drops while pictures go up).
+  bool dropMedia = false;
   FakeCloud._(this._server);
   final HttpServer _server;
   final objects = <String, Uint8List>{};
@@ -34,6 +44,20 @@ class FakeCloud implements BackupRemote, BatchBackupRemote {
     s.listen((req) async {
       final key = req.uri.path.substring(1);
       if (req.method == 'PUT') {
+        if (c.dropMedia && key.contains('/m-')) {
+          await req.drain<void>();
+          req.response.statusCode = 503;
+          await req.response.close();
+          return;
+        }
+        final left = c.dropAfter;
+        if (left != null) c.dropAfter = left - 1;
+        if (left != null && left <= 0) {
+          await req.drain<void>();
+          req.response.statusCode = 503;
+          await req.response.close();
+          return;
+        }
         final b = BytesBuilder();
         await for (final x in req) {
           b.add(x);
@@ -78,6 +102,20 @@ class FakeCloud implements BackupRemote, BatchBackupRemote {
   }
 
   @override
+  Future<List<String>> copyParts(String from, String to, List<String> parts) async {
+    _check();
+    final done = <String>[];
+    for (final p in parts) {
+      final o = objects['b/$from/$p'];
+      if (o == null) continue;
+      objects['b/$to/$p'] = o;
+      copies++;
+      done.add(p);
+    }
+    return done;
+  }
+
+  @override
   Future<List<String>> downloadUrls(String backupId, List<String> parts) async {
     _check();
     linkRequests++;
@@ -87,7 +125,14 @@ class FakeCloud implements BackupRemote, BatchBackupRemote {
   Future<List<Map<String, dynamic>>> list() async {
     _check();
     final ids = {for (final k in objects.keys) k.split('/')[1]};
-    return [for (final id in ids) {'backup_id': id, 'complete': objects.containsKey('b/$id/manifest.enc')}];
+    return [
+      for (final id in ids)
+        {
+          'backup_id': id,
+          'complete': objects.containsKey('b/$id/manifest.enc'),
+          'media_complete': objects.containsKey('b/$id/media.done'),
+        },
+    ];
   }
 
   @override
@@ -494,6 +539,132 @@ void main() {
       expect(fromFile.length, greaterThanOrEqualTo(50));
     });
 
+    test('pictures: data first, pictures in the background (resumed after a cut), reused by a new set, '
+        'restored after the data', () async {
+      final media = MediaStore(Directory('${dir.path}/media'));
+      MediaStore.rootProvider = () async => media.root;
+      MediaStore.reset();
+      await MediaStore.instance();
+      addTearDown(MediaStore.reset);
+      final s = await spaceWith(accountA);
+      final c = BackupCoordinator(remoteFor: (_) => cloud, root: () async => Directory('${dir.path}/pics'));
+      await c.ensureEnabled(s);
+      // 60 products with their own pictures.
+      final refs = <String>[];
+      for (var i = 0; i < 60; i++) {
+        final ref = await media.put(Uint8List.fromList([0x89, 0x50, 0x4E, 0x47, ...List.filled(200, i)]), mime: 'image/png');
+        refs.add(ref);
+        await write(s.dbPath, "INSERT INTO t VALUES (${500 + i}, '$ref', $i)");
+      }
+      cloud.dropMedia = true; // the data goes up; the connection drops for the pictures
+      final st = await c.runNow(s, force: true);
+      expect(st.cloudError, isNull);
+      await c.uploadMedia(s); // joins the background run
+      // The data is restorable at once; the pictures are still to come.
+      var set = (await c.listSets(s)).firstWhere((x) => x.cloud);
+      expect(set.mediaComplete, isFalse);
+      expect((await c.mediaPending(s)).up, 60, reason: 'cut: nothing lost, all waits');
+      cloud.dropMedia = false;
+      await c.uploadMedia(s);
+      set = (await c.listSets(s)).firstWhere((x) => x.cloud);
+      expect(set.mediaComplete, isTrue);
+      expect((await c.mediaPending(s)).up, 0);
+      final mediaOnServer = cloud.objects.keys.where((k) => k.contains('/${set.id}/m-')).length;
+      expect(mediaOnServer, 60);
+      // A new set (new copy): its pictures are copied inside the storage,
+      // none uploaded again.
+      await c.startNewSet(s.id);
+      await write(s.dbPath, "INSERT INTO t VALUES (999, 'x', 1)");
+      cloud.copies = 0;
+      final before = cloud.objects.length;
+      await c.runNow(s, force: true);
+      await c.uploadMedia(s);
+      final fresh = (await c.listSets(s)).where((x) => x.cloud && x.id != set.id).single;
+      expect(fresh.mediaComplete, isTrue);
+      expect(cloud.copies, 60, reason: 'copied, not uploaded');
+      expect(cloud.objects.length, greaterThan(before));
+      // A new phone: the data first (no picture yet), then the pictures.
+      FlutterSecureStorage.setMockInitialValues({});
+      SharedPreferences.setMockInitialValues({});
+      final media2 = MediaStore(Directory('${dir.path}/media2'));
+      MediaStore.rootProvider = () async => media2.root;
+      MediaStore.reset();
+      await MediaStore.instance();
+      final c2 = BackupCoordinator(remoteFor: (_) => cloud, root: () async => Directory('${dir.path}/pics2'));
+      final s2 = await spaceWith(accountA);
+      final copy = await c2.rebuild(s2, (await c2.listSets(s2)).firstWhere((x) => x.id == fresh.id));
+      final db = await openLedgerFile(copy.path, '');
+      expect((await db.rawQuery('SELECT COUNT(*) AS n FROM t WHERE id >= 500 AND id < 560')).single['n'], 60);
+      await db.close();
+      expect(media2.fileOf(refs.first), isNull, reason: 'the data did not wait for the pictures');
+      expect((await c2.mediaPending(s2)).down, 60);
+      await c2.downloadMedia(s2);
+      expect((await c2.mediaPending(s2)).down, 0);
+      for (final r in refs) {
+        expect(media2.fileOf(r)!.readAsBytesSync(), media.fileOf(r)!.readAsBytesSync());
+      }
+    });
+
+    // FYONA_MEDIA_BENCH=5000: the same flow with thousands of pictures,
+    // timed stage by stage (opt-in: a long run).
+    final mediaBench = int.tryParse(Platform.environment['FYONA_MEDIA_BENCH'] ?? '');
+    test('bench: ${mediaBench ?? 0} pictures — data up, pictures up, data back, pictures back', () async {
+      final n = mediaBench!;
+      final media = MediaStore(Directory('${dir.path}/bmedia'));
+      MediaStore.rootProvider = () async => media.root;
+      MediaStore.reset();
+      await MediaStore.instance();
+      addTearDown(MediaStore.reset);
+      final s = await spaceWith(accountA);
+      final c = BackupCoordinator(remoteFor: (_) => cloud, root: () async => Directory('${dir.path}/bench'));
+      await c.ensureEnabled(s);
+      final db = await openLedgerFile(s.dbPath, '');
+      final rnd = Random(7);
+      await db.transaction((tx) async {
+        for (var i = 0; i < n; i++) {
+          final bytes = Uint8List.fromList([0xFF, 0xD8, 0xFF, ...List.generate(12000, (_) => rnd.nextInt(256)), 0xFF, 0xD9]);
+          final ref = await media.put(bytes, mime: 'image/jpeg');
+          await tx.execute("INSERT INTO t VALUES (?, ?, ?)", [10000 + i, ref, i]);
+        }
+      });
+      await db.close();
+      final sw = Stopwatch()..start();
+      cloud.dropMedia = true; // time the data alone
+      await c.runNow(s, force: true);
+      await c.uploadMedia(s);
+      final dataUp = sw.elapsedMilliseconds;
+      cloud.dropMedia = false;
+      cloud.linkRequests = 0;
+      sw.reset();
+      await c.uploadMedia(s);
+      final mediaUp = sw.elapsedMilliseconds;
+      final upLinks = cloud.linkRequests;
+      final set = (await c.listSets(s)).firstWhere((x) => x.cloud);
+      expect(set.mediaComplete, isTrue);
+      FlutterSecureStorage.setMockInitialValues({});
+      SharedPreferences.setMockInitialValues({});
+      final media2 = MediaStore(Directory('${dir.path}/bmedia2'));
+      MediaStore.rootProvider = () async => media2.root;
+      MediaStore.reset();
+      await MediaStore.instance();
+      final c2 = BackupCoordinator(remoteFor: (_) => cloud, root: () async => Directory('${dir.path}/bench2'));
+      final s2 = await spaceWith(accountA);
+      sw.reset();
+      final copy = await c2.rebuild(s2, (await c2.listSets(s2)).firstWhere((x) => x.id == set.id));
+      final dataBack = sw.elapsedMilliseconds;
+      final back = await openLedgerFile(copy.path, '');
+      expect((await back.rawQuery('SELECT COUNT(*) AS n FROM t WHERE id >= 10000')).single['n'], n);
+      await back.close();
+      cloud.linkRequests = 0;
+      sw.reset();
+      await c2.downloadMedia(s2);
+      final mediaBack = sw.elapsedMilliseconds;
+      expect((await c2.mediaPending(s2)).down, 0);
+      // ignore: avoid_print
+      print('MEDIA_BENCH pictures=$n dataUp=${dataUp}ms picturesUp=${mediaUp}ms (link requests $upLinks) '
+          'dataBack=${dataBack}ms picturesBack=${mediaBack}ms (link requests ${cloud.linkRequests})');
+    }, skip: mediaBench == null ? 'set FYONA_MEDIA_BENCH' : null, timeout: const Timeout(Duration(minutes: 30)));
+
     test('hundreds of parts go up and come back in a few link requests, 8 at a time', () async {
       final setDir = Directory('${dir.path}/many/bk-20261128-000000-aaaaaa')..createSync(recursive: true);
       for (var i = 0; i < 450; i++) {
@@ -503,11 +674,14 @@ void main() {
       final mirror = BackupMirror(CloudBackupDestination(cloud, temp: Directory('${dir.path}/tmp')));
       cloud.linkRequests = 0;
       final sent = <String, String>{};
-      expect(await mirror.push(setDir, 'bk-20261128-000000-aaaaaa', sent), 451);
-      expect(cloud.linkRequests, lessThanOrEqualTo(4), reason: '3 batches + the manifest');
-      expect(cloud.objects.keys.where((k) => k.startsWith('b/bk-20261128-000000-aaaaaa/')).length, 451);
+      // The data (here only the manifest) first, then the pictures.
+      expect(await mirror.push(setDir, 'bk-20261128-000000-aaaaaa', sent), 1);
+      expect(await mirror.pushMedia(setDir, 'bk-20261128-000000-aaaaaa', sent), 0);
+      expect(cloud.linkRequests, lessThanOrEqualTo(5), reason: '3 batches + the manifest + the marker');
+      expect(cloud.objects.keys.where((k) => k.startsWith('b/bk-20261128-000000-aaaaaa/')).length, 452);
       // Nothing new: nothing sent again.
       expect(await mirror.push(setDir, 'bk-20261128-000000-aaaaaa', sent), 0);
+      expect(await mirror.pushMedia(setDir, 'bk-20261128-000000-aaaaaa', sent), 0);
       cloud.linkRequests = 0;
       final back = Directory('${dir.path}/back');
       await mirror.pull('bk-20261128-000000-aaaaaa', back, [for (var i = 0; i < 450; i++) 'm-$i']);

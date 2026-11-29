@@ -7043,5 +7043,8 @@
   "axLayout_qoyod": "Qoyod",
   "axLayout_wafeq": "Wafeq",
   "profileResetWorking": "Making your business account new again",
-  "profileResetWorkingHint": "The data is being cleared from your phone and your employees' devices. Keep the app open."
+  "profileResetWorkingHint": "The data is being cleared from your phone and your employees' devices. Keep the app open.",
+  "bkhMediaComing": "Your data is back and ready to use. The pictures ({n}) are coming down in the background and show in the products as they arrive.",
+  "bkhMediaDown": "Pictures coming down from FYONA SERVER in the background: {n} left",
+  "bkhMediaUp": "Your data is on FYONA SERVER. Pictures going up in the background: {n} left"
 }

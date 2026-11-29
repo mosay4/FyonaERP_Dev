@@ -135,14 +135,16 @@ async def _list_backups(tenant: str) -> dict:
         if len(parts) < 5:
             continue
         b = backups.setdefault(parts[3], {"backup_id": parts[3], "parts": 0, "bytes": 0, "complete": False,
-                                          "updated": ""})
+                                          "media_complete": False, "updated": ""})
         b["parts"] += 1
         b["bytes"] += size
         # When the set last changed (continuous backup keeps adding to it).
         if when > b["updated"]:
             b["updated"] = when
         if parts[4] == "manifest.enc":
-            b["complete"] = True
+            b["complete"] = True  # the data: restorable
+        if parts[4] == "media.done":
+            b["media_complete"] = True  # and every picture it lists
     return {"success": True, "data": {"backups": sorted(backups.values(), key=lambda b: b["backup_id"])}}
 
 
@@ -280,6 +282,41 @@ async def business_download_many(body: BatchDownloadIn, org_id: str = Depends(ge
                                  user_id: UUID = Depends(get_current_user_uuid),
                                  db: AsyncSession = Depends(get_db)):
     return await _batch(await _business_tenant(db, user_id, org_id, "b"), body.items, _download)
+
+
+class CopyPartsIn(BaseModel):
+    """Parts an earlier backup of the same account already holds, copied
+    inside the storage into a new backup (never uploaded again)."""
+    from_backup: str
+    to_backup: str
+    parts: list[str] = Field(min_length=1, max_length=200)
+
+
+async def _copy_parts(tenant: str, body: CopyPartsIn) -> dict:
+    cfg = _cfg()
+    done = []
+    import asyncio
+    sem = asyncio.Semaphore(16)
+
+    async def one(part: str):
+        src = _key(tenant, _Target(area="b", backup_id=body.from_backup, part=part))
+        dst = _key(tenant, _Target(area="b", backup_id=body.to_backup, part=part))
+        async with sem:
+            try:
+                await r2.copy(cfg, src, dst)
+                done.append(part)
+            except Exception:
+                pass  # the phone uploads it instead
+
+    await asyncio.gather(*(one(p) for p in body.parts))
+    return {"success": True, "data": {"copied": sorted(done)}}
+
+
+@router.post("/business-storage/copy-parts")
+async def business_copy_parts(body: CopyPartsIn, org_id: str = Depends(get_current_org_id),
+                              user_id: UUID = Depends(get_current_user_uuid),
+                              db: AsyncSession = Depends(get_db)):
+    return await _copy_parts(await _business_tenant(db, user_id, org_id, "b"), body)
 
 
 @router.get("/business-storage/backups")
