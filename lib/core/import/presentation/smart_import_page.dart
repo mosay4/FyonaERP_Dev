@@ -72,6 +72,17 @@ final smartImportSaraProvider = Provider<SmartImportSara>((ref) {
   );
 });
 
+/// Where this branch's imports are remembered (encrypted with the
+/// business's own key; tests give their own).
+final smartImportRegistryProvider = Provider<Future<ImportRegistry> Function(DirectoryAccess scope)>(
+  (ref) => (scope) async {
+    final key = await const SecureDirectoryKeys().read(scope.workspace.storageId);
+    if (key == null) throw StateError('no key');
+    final root = await businessDirectoryRoot();
+    return ImportRegistry.open('${root.path}/imports/${scope.workspace.storageId}.sqlite', key);
+  },
+);
+
 /// The owner's FYONA branches the import can go to (tests replace it).
 final smartImportBranchesProvider = FutureProvider.autoDispose<List<Map<String, dynamic>>>((ref) async {
   final rows = await ref.read(branchApiProvider).list();
@@ -228,11 +239,7 @@ class _SmartImportPageState extends ConsumerState<SmartImportPage> {
   Future<ImportRegistry> _reg() async {
     final r = _registry;
     if (r != null) return r;
-    final scope = _scope!;
-    final key = await const SecureDirectoryKeys().read(scope.workspace.storageId);
-    if (key == null) throw StateError('no key');
-    final root = await businessDirectoryRoot();
-    return _registry = await ImportRegistry.open('${root.path}/imports/${scope.workspace.storageId}.sqlite', key);
+    return _registry = await ref.read(smartImportRegistryProvider)(_scope!);
   }
 
   BusinessImporter _importer(ImportRegistry reg) {

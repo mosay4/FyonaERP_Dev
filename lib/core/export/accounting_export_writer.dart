@@ -174,7 +174,7 @@ class AccountingExportWriter {
   static final _number = RegExp(r'^-?\d+(\.\d+)?$');
   static const _money = {
     'balance_cutoff', 'balance_now', 'value_cutoff', 'total', 'paid_cutoff', 'remaining_cutoff',
-    'remaining_now', 'unit_price', 'discount', 'original', 'applied', 'delta', 'balance_after', 'avg_cost',
+    'remaining_now', 'unit_price', 'discount', 'original', 'applied', 'delta', 'balance_after', 'avg_cost', 'sale_price',
   };
 
   /// Closes the tables and writes the workbook at [out]. [files]: the
@@ -396,6 +396,7 @@ class AccountingExportWriter {
     'open_documents': 'مستندات مفتوحة', 'product_id': 'معرف المنتج', 'sku': 'رمز المنتج', 'barcode': 'الباركود',
     'unit': 'الوحدة', 'quantity_cutoff': 'الكمية في تاريخ القطع', 'quantity_now': 'الكمية الحالية',
     'avg_cost': 'متوسط التكلفة', 'value_cutoff': 'القيمة في تاريخ القطع', 'image_file': 'الصورة',
+    'sale_price': 'سعر البيع', 'category': 'التصنيف',
     'document_id': 'معرف المستند', 'source': 'المصدر', 'type': 'النوع', 'number': 'الرقم', 'date': 'التاريخ',
     'party_kind': 'نوع الطرف', 'party_name': 'اسم الطرف', 'total': 'الإجمالي', 'paid_cutoff': 'المدفوع حتى تاريخ القطع',
     'remaining_cutoff': 'المتبقي في تاريخ القطع', 'remaining_now': 'المتبقي الحالي', 'status_cutoff': 'الحالة في تاريخ القطع',
@@ -411,7 +412,7 @@ class AccountingExportWriter {
     'party_id': 'Party ID', 'kind': 'Kind', 'name': 'Name', 'phone': 'Phone', 'email': 'Email',
     'open_documents': 'Open documents', 'product_id': 'Product ID', 'sku': 'SKU', 'barcode': 'Barcode', 'unit': 'Unit',
     'quantity_cutoff': 'Quantity at cut-off', 'quantity_now': 'Current quantity', 'avg_cost': 'Average cost',
-    'value_cutoff': 'Value at cut-off', 'image_file': 'Picture', 'document_id': 'Document ID', 'source': 'Source',
+    'value_cutoff': 'Value at cut-off', 'image_file': 'Picture', 'sale_price': 'Selling price', 'category': 'Category', 'document_id': 'Document ID', 'source': 'Source',
     'type': 'Type', 'number': 'Number', 'date': 'Date', 'party_kind': 'Party kind', 'party_name': 'Party name',
     'total': 'Total', 'paid_cutoff': 'Paid by cut-off', 'remaining_cutoff': 'Remaining at cut-off',
     'remaining_now': 'Remaining now', 'status_cutoff': 'Status at cut-off', 'warning': 'Warning', 'line_id': 'Line ID',

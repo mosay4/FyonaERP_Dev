@@ -13,7 +13,7 @@ const businessExportSheets = <String, List<String>>{
   ],
   'opening_stock': [
     'product_id', 'name', 'sku', 'barcode', 'unit', 'quantity_cutoff', 'quantity_now',
-    'avg_cost', 'value_cutoff', 'image_file',
+    'avg_cost', 'value_cutoff', 'sale_price', 'category', 'image_file',
   ],
   'documents': [
     'document_id', 'source', 'type', 'number', 'date', 'party_kind', 'party_id', 'party_name',
@@ -37,7 +37,7 @@ const businessExportSheets = <String, List<String>>{
 const businessExportNumeric = {
   'balance_cutoff', 'balance_now', 'open_documents', 'quantity_cutoff', 'quantity_now', 'avg_cost',
   'value_cutoff', 'total', 'paid_cutoff', 'remaining_cutoff', 'remaining_now', 'quantity',
-  'unit_price', 'discount', 'tax_rate', 'original', 'applied', 'delta', 'balance_after',
+  'unit_price', 'discount', 'tax_rate', 'original', 'applied', 'delta', 'balance_after', 'sale_price',
 };
 
 typedef BusinessExportEmit = Future<void> Function(String sheet, List<Object?> row);
@@ -377,11 +377,19 @@ extension BusinessAccountingExport on BusinessLedger {
     }
 
     // ---- Stock at the cut-off: today's quantity − movements after it.
+    // With each product its selling price and category (owner, 30-11: the
+    // file came back through the smart import without prices).
+    final hasCategories = (await q("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name IN (?, ?)",
+            [_commerceCategoryLinks, _commerceCategories]))
+        .length == 2;
     after = '';
     while (true) {
       final rows = await q(
-          'SELECT p.id, p.name, p.sku, p.barcode, p.unit, p.image, p.cost_currency, s.quantity_milli, s.avg_cost_4 '
+          'SELECT p.id, p.name, p.sku, p.barcode, p.unit, p.image, p.cost_currency, p.price_minor, '
+          '${hasCategories ? 'c.name' : 'NULL'} AS category, s.quantity_milli, s.avg_cost_4 '
           'FROM $_commerceProducts p LEFT JOIN $_commerceStock s ON s.branch_id = p.branch_id AND s.product_id = p.id '
+          '${hasCategories ? 'LEFT JOIN $_commerceCategoryLinks cl ON cl.branch_id = p.branch_id AND cl.id = p.id '
+              'LEFT JOIN $_commerceCategories c ON c.branch_id = cl.branch_id AND c.id = cl.category_id ' : ''}'
           'WHERE p.branch_id = ? AND p.is_service = 0 AND p.created_us <= ? AND p.deleted_us IS NULL AND p.id > ? '
           'ORDER BY p.id LIMIT $pageSize',
           [branch, endUs, after]);
@@ -412,7 +420,7 @@ extension BusinessAccountingExport on BusinessLedger {
         out._control('stock_value', '${r['cost_currency'] ?? ''}', value);
         await put('opening_stock', [
           r['id'], r['name'], r['sku'], r['barcode'], r['unit'], _exportScaled(atMicro, 6), _exportScaled(nowMicro, 6),
-          _exportScaled(avg, 4), _exportBig(value), file,
+          _exportScaled(avg, 4), _exportBig(value), _exportMinor(r['price_minor'] as int?), r['category'], file,
         ]);
       }
     }

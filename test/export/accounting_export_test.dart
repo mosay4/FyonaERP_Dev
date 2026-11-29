@@ -229,7 +229,9 @@ void main() {
     // ---- Today: identical to what the app itself reports.
     final today = await export(now);
     Map<String, String> balancesOf(_Export e) => {
-          for (final r in e.rows('opening_parties')) '${r['party_id']}|${r['currency']}': r['balance_cutoff']!,
+          // Parties with nothing owed are listed with no currency (balance 0).
+          for (final r in e.rows('opening_parties'))
+            if (r['currency']!.isNotEmpty) '${r['party_id']}|${r['currency']}': r['balance_cutoff']!,
         };
     final appBalances = <String, String>{};
     for (final kind in ['customer', 'supplier']) {

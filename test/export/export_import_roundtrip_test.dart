@@ -9,6 +9,12 @@ import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:fyona_flutter/core/import/presentation/smart_import_page.dart';
+import 'package:fyona_flutter/core/localization/app_localizations.dart';
+import 'package:fyona_flutter/features/inventory/presentation/providers/inventory_providers.dart';
 import 'package:fyona_flutter/core/config/directory_pilot_build.dart';
 import 'package:fyona_flutter/core/export/accounting_export_service.dart';
 import 'package:fyona_flutter/core/export/accounting_export_writer.dart';
@@ -141,13 +147,107 @@ void main() {
       // ---- The same file again: nothing is added twice.
       s.reviews.clear();
       await s.buildReviews();
-      await save();
+      // What the first import saved is refused as «already imported».
+      await expectLater(save(), throwsA(isA<ImportRefused>().having((e) => e.code, 'code', 'already_imported')));
       expect((await store.search(b, DirectoryPartyKind.customer, '')).length, 1);
       expect((await store.search(b, DirectoryPartyKind.supplier, '')).length, 1);
       expect((await invB.listProducts()).length, 2);
       await registry.close();
     });
   }
+
+  testWidgets('the smart import window itself: FYONA\'s export opens, reviews without «no data», and is saved into '
+      'the open branch', (tester) async {
+    FlutterSecureStorage.setMockInitialValues({});
+    tester.view.physicalSize = const Size(1000, 2600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final a = branch(_id()), b = branch(_id());
+    final client = ApiClient(dio: Dio());
+    final invB = LocalInventoryApi(client, LocalCommerceBridge(store, () => b, (_) => true));
+    late File file;
+    late ImportRegistry registry;
+    await tester.runAsync(() async {
+      for (final s in [a, b]) {
+        await store.remember(s, _entitlement());
+      }
+      final invA = LocalInventoryApi(client, LocalCommerceBridge(store, () => a, (_) => true));
+      await invA.createProduct({'name': 'تونه', 'unit': 'حبة', 'price': 12.5, 'cost': 9.0, 'stock': 30});
+      await invA.createProduct({'name': 'زبادي', 'unit': 'حبة', 'price': 3.0, 'cost': 2.0, 'stock': 0});
+      await store.add(a, DirectoryPartyKind.customer, name: 'محمد', phone: '0501111111');
+      await store.add(a, DirectoryPartyKind.supplier, name: 'احمد');
+      file = (await exportBusinessAccounting(store: store, access: a, cutoff: DateTime.now(), arabic: true,
+              work: Directory('${root.path}/work'), into: File('${root.path}/FYONA-export.xlsx'), media: media,
+              appVersion: 'test'))
+          .file;
+      registry = await ImportRegistry.open('${root.path}/imports.sqlite', '');
+      await AppLocalizations.preload('ar');
+      await tester.pumpWidget(ProviderScope(
+        overrides: [
+          businessLocalLedgerScopeProvider.overrideWithValue(b),
+          directoryPilotStoreProvider.overrideWithValue(store),
+          inventoryApiProvider.overrideWithValue(invB),
+          smartImportRegistryProvider.overrideWithValue((_) async => registry),
+          smartImportConfirmProvider.overrideWithValue((_, _, _) async => true),
+          smartImportBranchesProvider.overrideWith((ref) async => [
+                {'id': b.branchId, 'name': 'فرع ب'},
+              ]),
+          smartImportSaraProvider.overrideWithValue(SmartImportSara(schema: (_) async => const [], agent: (_, _) async => null)),
+        ],
+        child: MaterialApp(
+          locale: const Locale('ar'),
+          supportedLocales: AppLocalizations.supportedLocales,
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          home: SmartImportPage(initialFile: file),
+        ),
+      ));
+    });
+    bool shows(String t) => find.textContaining(t, skipOffstage: false).evaluate().isNotEmpty;
+    Future<void> until(bool Function() done, {int max = 300}) async {
+      for (var i = 0; i < max && !done(); i++) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 40)));
+        await tester.pump(const Duration(milliseconds: 40));
+      }
+    }
+
+    // The file is read and its tables recognised.
+    await until(() {
+      final w = find.byKey(const Key('si-review')).evaluate();
+      return w.isNotEmpty && ((w.first.widget is ButtonStyleButton) ? (w.first.widget as ButtonStyleButton).onPressed != null : true);
+    });
+    expect(find.byKey(const Key('si-review')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('si-review')));
+    await until(() => find.byKey(const Key('si-next')).evaluate().isNotEmpty || shows(AppLocalizations.t('siErr_empty')));
+    expect(shows(AppLocalizations.t('siErr_empty')), isFalse, reason: 'FYONA\'s own file is never «no data»');
+    // The review lists the customer, the supplier and the products.
+    expect(shows('محمد'), isTrue);
+    expect(shows('احمد'), isTrue);
+    await tester.tap(find.byKey(const Key('si-next')));
+    await until(() => find.byKey(const Key('si-apply')).evaluate().isNotEmpty);
+    expect(find.byKey(const Key('si-apply')), findsOneWidget);
+    // Save (the fingerprint / code check answered yes).
+    await tester.ensureVisible(find.byKey(const Key('si-apply')));
+    await tester.tap(find.byKey(const Key('si-apply')));
+    var saved = false;
+    await until(() => saved, max: 400);
+    await tester.runAsync(() async {
+      for (var i = 0; i < 100 && !saved; i++) {
+        saved = (await invB.listProducts()).length == 2 &&
+            (await store.search(b, DirectoryPartyKind.supplier, '')).isNotEmpty;
+        if (!saved) await Future<void>.delayed(const Duration(milliseconds: 100));
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+    });
+    final result = (await tester.runAsync(() async => (
+          customers: [for (final p in await store.search(b, DirectoryPartyKind.customer, '')) p.name],
+          suppliers: [for (final p in await store.search(b, DirectoryPartyKind.supplier, '')) p.name],
+          products: {for (final p in await invB.listProducts()) '${p['name']}': (p['price'] as num).toDouble()},
+        )))!;
+    expect(result.customers, ['محمد']);
+    expect(result.suppliers, ['احمد']);
+    expect(result.products, {'تونه': 12.5, 'زبادي': 3.0});
+    await tester.runAsync(registry.close);
+  });
 
   test('a file whose every chosen table is empty is still «no data»', () async {
     final a = branch(_id());
