@@ -106,6 +106,10 @@ abstract final class BackupBridges {
   }
 
   /// Rebuilt Business copy → per-branch archive → existing branch restore.
+  /// Branches of the last whole-account restore that did not come back
+  /// (branch id → exact reason); empty when every branch did.
+  static final lastRestoreSkipped = <String, String>{};
+
   static Future<BusinessBackupRestore> applyBusiness({
     required String copyPath,
     required String dbKeyHex,
@@ -134,6 +138,7 @@ abstract final class BackupBridges {
     // the one the user is in first. Each branch goes through the app's own
     // branch restore (verified, all or nothing, only into an empty branch);
     // a branch that already holds the same backup is simply left as it is.
+    lastRestoreSkipped.clear();
     final inCopy = await copy.withSync(access, (db) => db.branchesWithData());
     final order = [access.branchId, ...inCopy.where((b) => b != access.branchId)];
     BusinessBackupRestore? mine;
@@ -170,7 +175,14 @@ abstract final class BackupBridges {
         } on BusinessBackupRejected catch (e) {
           // Another branch that already has its records here: kept as it is
           // (never doubled). The branch the user is in must restore.
-          if (i == 0 || e.problem != BusinessBackupProblem.notEmpty) rethrow;
+          if (i == 0) rethrow;
+          if (e.problem != BusinessBackupProblem.notEmpty) lastRestoreSkipped[order[i]] = 'rejected:${e.problem.name}';
+        } catch (e) {
+          // Another branch that could not come back does not undo the rest:
+          // it is named (with the exact reason) to the user.
+          if (i == 0) rethrow;
+          final text = '$e';
+          lastRestoreSkipped[order[i]] = text.length > 160 ? text.substring(0, 160) : text;
         } finally {
           if (await archive.exists()) await archive.delete();
         }

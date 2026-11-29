@@ -44,6 +44,8 @@ Future<BusinessResetResult> resetBusinessAccount(BackupRead read) async {
     replica = await store.withSync(scope, (db) => db.syncReplicaId());
   }
   final server = await read(branchApiProvider).resetAllBusiness(replicaId: replica);
+  // The branches as the server has them now (the deleted ones gone here too).
+  await BranchApi.forgetLocalBranches();
   if (owner) {
     await store.withSync(scope, (db) => db.syncWipe());
     try {

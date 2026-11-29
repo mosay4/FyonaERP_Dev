@@ -29,6 +29,9 @@ Future<AccountingExportFile> exportBusinessAccounting({
   /// Several branches in one file (each row says its branch); null: [access]
   /// alone. Each is (its access, its name).
   List<(DirectoryAccess, String)>? branches,
+  /// Movements (documents, lines, payments, returns, account movements)
+  /// from this day on; null: every date. Balances stay at [cutoff].
+  DateTime? from,
 }) async {
   if (access.member || !access.financialCutover) throw const DirectoryAccessDenied();
   final targets = branches ?? [(access, '')];
@@ -49,8 +52,25 @@ Future<AccountingExportFile> exportBusinessAccounting({
   final writer = AccountingExportWriter(
       work: work, sheets: sheets, numeric: businessExportNumeric, arabic: arabic, format: format, layout: layout);
   var branchName = '';
+  final since = from == null ? null : '${from.year.toString().padLeft(4, '0')}-${from.month.toString().padLeft(2, '0')}-${from.day.toString().padLeft(2, '0')}';
+  final dropped = <String>{}; // documents before [from]: their lines and payments too
   Future<void> emit(String sheet, List<Object?> row) async {
-    if (sheets.containsKey(sheet)) await writer.add(sheet, multi ? [branchName, ...row] : row);
+    if (!sheets.containsKey(sheet)) return;
+    if (since != null) {
+      final cols = businessExportSheets[sheet]!;
+      final dateCol = cols.indexOf('date') >= 0 ? cols.indexOf('date') : cols.indexOf('date_time');
+      final docCol = cols.indexOf('document_id');
+      if (dateCol >= 0 && dateCol < row.length) {
+        final d = '${row[dateCol] ?? ''}';
+        if (d.isNotEmpty && d.compareTo(since) < 0) {
+          if (sheet == 'documents' && docCol >= 0) dropped.add('${row[docCol]}');
+          return;
+        }
+      } else if (docCol >= 0 && docCol < row.length && dropped.contains('${row[docCol]}')) {
+        return;
+      }
+    }
+    await writer.add(sheet, multi ? [branchName, ...row] : row);
   }
 
   String name(String ref, String productId) {
@@ -103,6 +123,7 @@ Future<AccountingExportFile> exportBusinessAccounting({
       'language': arabic ? 'ar' : 'en',
       'parts': sheets.keys.toList(),
       'layout': layout.name,
+      if (since != null) 'from': since,
       ...result.toJson(),
       if (multi) 'branches': perBranch,
       'definitions': {

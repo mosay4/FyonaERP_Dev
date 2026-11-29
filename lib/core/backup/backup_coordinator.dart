@@ -140,9 +140,28 @@ class BackupCoordinator {
     return s == null ? <String, dynamic>{} : Map<String, dynamic>.from(jsonDecode(s) as Map);
   }
 
-  Future<void> _save(String id, Map<String, dynamic> m) async {
+  /// The user's own switches: set at once (never waiting for a backup
+  /// that is running), and never overwritten by one that finishes.
+  static const _flags = {'enabled', 'cloud', 'device', 'user_off', 'media'};
+
+  Future<void> _save(String id, Map<String, dynamic> m, {bool flags = false}) async {
     final sp = await SharedPreferences.getInstance();
+    if (!flags) {
+      final raw = sp.getString(_prefKey(id));
+      final now = raw == null ? const <String, dynamic>{} : Map<String, dynamic>.from(jsonDecode(raw) as Map);
+      for (final k in _flags) {
+        if (now.containsKey(k)) {
+          m[k] = now[k];
+        }
+      }
+    }
     await sp.setString(_prefKey(id), jsonEncode(m));
+  }
+
+  Future<void> _setFlags(String id, Map<String, Object?> values) async {
+    final m = await _load(id);
+    m.addAll(values);
+    await _save(id, m, flags: true);
   }
 
   Future<BackupStatus> status(String id) async => BackupStatus(await _load(id));
@@ -191,16 +210,14 @@ class BackupCoordinator {
         m['media'] = media;
         // A new code means the next run starts a fresh set carrying it.
         (m['state'] as Map?)?.remove('id');
-        await _save(space.id, m);
+        await _save(space.id, m, flags: true);
         return code;
       });
 
-  Future<void> configure(String id, {bool? enabled, bool? cloud, bool? media}) => _lock(id).synchronized(() async {
-        final m = await _load(id);
-        if (enabled != null) m['enabled'] = enabled;
-        if (cloud != null) m['cloud'] = cloud;
-        if (media != null) m['media'] = media;
-        await _save(id, m);
+  Future<void> configure(String id, {bool? enabled, bool? cloud, bool? media}) => _setFlags(id, {
+        if (enabled != null) 'enabled': enabled,
+        if (cloud != null) 'cloud': cloud,
+        if (media != null) 'media': media,
       });
 
   /// One backup run now (no-op when disabled or nothing changed).
@@ -365,17 +382,9 @@ class BackupCoordinator {
       final remote = remoteFor!.call(space.section);
       final mirror = BackupMirror(CloudBackupDestination(remote, temp: Directory('${root.parent.path}/tmp')));
       final into = Directory('${from.path}/${set.id}');
-      // Three parts at a time (each is resumable on its own).
-      var next = 0, done = 0;
-      Future<void> worker() async {
-        while (next < parts.length) {
-          final part = parts[next++];
-          await mirror.pull(set.id, into, [part]);
-          onProgress?.call('download', ++done / parts.length);
-        }
-      }
-
-      await Future.wait([worker(), worker(), worker()]);
+      // Eight parts at a time, their links asked for 200 at once (each part
+      // is resumable on its own).
+      await mirror.pull(set.id, into, parts, onProgress: (d, n) => onProgress?.call('download', n == 0 ? 1 : d / n));
     }
     return _rebuildFrom(space, from, set.id, key, onProgress);
   }
@@ -561,20 +570,14 @@ class BackupCoordinator {
 
   /// Pauses / resumes keeping copies on this device or on FYONA SERVER
   /// (each on its own; the other goes on).
-  Future<void> setPlace(String id, {bool? device, bool? server}) => _lock(id).synchronized(() async {
-        final m = await _load(id);
-        if (device != null) m['device'] = device;
-        if (server != null) m['cloud'] = server;
-        await _save(id, m);
+  Future<void> setPlace(String id, {bool? device, bool? server}) => _setFlags(id, {
+        if (device != null) 'device': device,
+        if (server != null) 'cloud': server,
       });
 
   /// The user turned automatic backup off themselves (it is on by default
   /// otherwise: [start] turns it on for every account that has not).
-  Future<void> setUserOff(String id, bool off) => _lock(id).synchronized(() async {
-        final m = await _load(id);
-        m['user_off'] = off;
-        await _save(id, m);
-      });
+  Future<void> setUserOff(String id, bool off) => _setFlags(id, {'user_off': off});
 
   /// "Create a new copy" on FYONA SERVER: a new numbered set holding the
   /// whole account; later updates go into it.

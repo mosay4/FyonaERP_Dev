@@ -146,6 +146,12 @@ Future<List<ImportTable>> _bytesTables(String name, String ext, Stream<List<int>
     case 'xls':
       throw const ImportRejected('unsupported', 'xls');
   }
+  // No / unknown extension (a shared file often loses it): known by what
+  // it holds — JSON, XML, else a delimited text table.
+  final first = utf8.decode(head, allowMalformed: true).replaceFirst('\uFEFF', '').trimLeft();
+  if (first.startsWith('{') || first.startsWith('[')) return _json(name, await _text(open, size));
+  if (first.startsWith('<')) return _xml(name, await _text(open, size));
+  if (first.isNotEmpty && !head.any((b) => b == 0)) return [await _csv(name, open)];
   throw ImportRejected('unsupported', ext);
 }
 
@@ -606,13 +612,19 @@ List<ImportTable> _json(String name, String text) {
     }
   }
 
-  if (data is List) {
-    take(name, data);
-  } else if (data is Map) {
-    for (final e in data.entries) {
-      take('${e.key}', e.value);
+  // Tables may sit a few levels down ({"tables": {"customers": [...]}} —
+  // FYONA's own JSON export, and many programs' exports).
+  void walk(String n, Object? v, int depth) {
+    if (v is List) {
+      take(n, v);
+    } else if (v is Map && depth < 4) {
+      for (final e in v.entries) {
+        walk('${e.key}', e.value, depth + 1);
+      }
     }
   }
+
+  walk(name, data, 0);
   if (out.isEmpty) throw const ImportRejected('empty');
   return out;
 }

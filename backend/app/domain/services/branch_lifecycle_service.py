@@ -248,6 +248,10 @@ async def reset_business_around_device_ledgers(db: AsyncSession, org_id: UUID,
         BranchInvitation.organization_id == org_id))
     await db.execute(delete(OrgInvoiceDesign).where(
         OrgInvoiceDesign.organization_id == org_id))
+    # Back to how a new account starts: no custom currencies or settings.
+    from app.domain.entities.business_settings_entities import BusinessProjectSettings
+    await db.execute(delete(BusinessProjectSettings).where(
+        BusinessProjectSettings.organization_id == org_id))
     await db.flush()
     if main is None:
         main = next((b for b in branches if b.id in keep), None)

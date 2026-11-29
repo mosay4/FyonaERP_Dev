@@ -249,6 +249,39 @@ async def business_download(body: DownloadIn, org_id: str = Depends(get_current_
     return await _download(await _business_tenant(db, user_id, org_id, body.area), body)
 
 
+class BatchUploadIn(BaseModel):
+    """Many parts of one backup at once (a backup with thousands of product
+    pictures was thousands of one-by-one requests: slow, and it broke)."""
+    items: list[UploadIn] = Field(min_length=1, max_length=200)
+
+
+class BatchDownloadIn(BaseModel):
+    items: list[DownloadIn] = Field(min_length=1, max_length=200)
+
+
+async def _batch(tenant: str, items: list, one) -> dict:
+    out = []
+    for it in items:
+        if it.area != "b":
+            raise HTTPException(422, detail={"code": "backup_parts_only", "message": "أجزاء النسخ الاحتياطية فقط"})
+        out.append((await one(tenant, it))["data"])
+    return {"success": True, "data": {"items": out}}
+
+
+@router.post("/business-storage/upload-urls")
+async def business_upload_many(body: BatchUploadIn, org_id: str = Depends(get_current_org_id),
+                               user_id: UUID = Depends(get_current_user_uuid),
+                               db: AsyncSession = Depends(get_db)):
+    return await _batch(await _business_tenant(db, user_id, org_id, "b"), body.items, _upload)
+
+
+@router.post("/business-storage/download-urls")
+async def business_download_many(body: BatchDownloadIn, org_id: str = Depends(get_current_org_id),
+                                 user_id: UUID = Depends(get_current_user_uuid),
+                                 db: AsyncSession = Depends(get_db)):
+    return await _batch(await _business_tenant(db, user_id, org_id, "b"), body.items, _download)
+
+
 @router.get("/business-storage/backups")
 async def business_backups(org_id: str = Depends(get_current_org_id),
                            user_id: UUID = Depends(get_current_user_uuid),

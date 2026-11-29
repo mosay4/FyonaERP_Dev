@@ -20,7 +20,14 @@ abstract class BackupRemote {
   Future<void> delete(String backupId);
 }
 
-class ApiBackupRemote implements BackupRemote {
+/// A remote that gives many parts' links in one request (Business).
+abstract class BatchBackupRemote {
+  /// Upload links of [parts] (name → size), in the same order.
+  Future<List<String>> uploadUrls(String backupId, List<(String, int)> parts);
+  Future<List<String>> downloadUrls(String backupId, List<String> parts);
+}
+
+class ApiBackupRemote implements BackupRemote, BatchBackupRemote {
   ApiBackupRemote(this._api, this.section);
   final ApiClient _api;
   final MediaSection section; // personal or business
@@ -42,6 +49,29 @@ class ApiBackupRemote implements BackupRemote {
   @override
   Future<String> downloadUrl(String backupId, String part) async => '${_data(await _api.post<Map<String, dynamic>>(
           '$_base/download-url', data: {..._scope, 'area': 'b', 'backup_id': backupId, 'part': part}))['url']}';
+
+  @override
+  Future<List<String>> uploadUrls(String backupId, List<(String, int)> parts) async {
+    if (section != MediaSection.business) {
+      return [for (final (p, size) in parts) await uploadUrl(backupId, p, size)];
+    }
+    final r = await _api.post<Map<String, dynamic>>('$_base/upload-urls', data: {
+      'items': [
+        for (final (p, size) in parts)
+          {'area': 'b', 'backup_id': backupId, 'part': p, 'size': size, 'content_type': 'application/octet-stream'},
+      ],
+    });
+    return [for (final x in (_data(r)['items'] as List)) '${(x as Map)['url']}'];
+  }
+
+  @override
+  Future<List<String>> downloadUrls(String backupId, List<String> parts) async {
+    if (section != MediaSection.business) return [for (final p in parts) await downloadUrl(backupId, p)];
+    final r = await _api.post<Map<String, dynamic>>('$_base/download-urls', data: {
+      'items': [for (final p in parts) {'area': 'b', 'backup_id': backupId, 'part': p}],
+    });
+    return [for (final x in (_data(r)['items'] as List)) '${(x as Map)['url']}'];
+  }
 
   @override
   Future<List<Map<String, dynamic>>> list() async {
@@ -76,6 +106,13 @@ class CloudBackupDestination implements BackupDestination {
     } finally {
       if (f.existsSync()) f.deleteSync();
     }
+  }
+
+  /// To a link already given (batch links).
+  Future<void> putFileAt(String url, File source) async {
+    final size = await source.length();
+    final code = await transfer.put(url, {'content-type': 'application/octet-stream', 'content-length': '$size'}, source);
+    if (code != 200) throw HttpException('upload: $code');
   }
 
   /// Streamed from disk (a chunk is ≤ 32 MB; never read whole).
@@ -136,33 +173,96 @@ class BackupMirror {
   final CloudBackupDestination cloud;
 
   /// [sent] = `{part: "size:mtime"}` for this set (persisted by the caller).
-  Future<int> push(Directory setDir, String backupId, Map<String, String> sent) async {
+  /// Parts go [parallel] at a time, their links asked for 200 at once (a
+  /// backup with thousands of pictures was thousands of one-by-one
+  /// requests); `manifest.enc` is always sent last, alone.
+  Future<int> push(Directory setDir, String backupId, Map<String, String> sent, {int parallel = 8}) async {
     if (!await setDir.exists()) return 0;
     final files = [
       await for (final e in setDir.list())
         if (e is File && !e.path.endsWith('.tmp')) e,
     ];
-    files.sort((a, b) => _name(a) == 'manifest.enc' ? 1 : (_name(b) == 'manifest.enc' ? -1 : 0));
-    var n = 0;
+    final todo = <(File, String)>[];
+    File? manifest;
+    String? manifestTag;
     for (final f in files) {
       final st = await f.stat();
       final tag = '${st.size}:${st.modified.microsecondsSinceEpoch}';
       if (sent[_name(f)] == tag) continue;
-      await cloud.putFile(backupId, _name(f), f);
-      sent[_name(f)] = tag;
+      if (_name(f) == 'manifest.enc') {
+        manifest = f;
+        manifestTag = tag;
+      } else {
+        todo.add((f, tag));
+      }
+    }
+    var n = 0;
+    final Object remote = cloud.remote;
+    final batch = remote is BatchBackupRemote ? remote : null;
+    for (var i = 0; i < todo.length; i += 200) {
+      final group = todo.sublist(i, i + 200 > todo.length ? todo.length : i + 200);
+      final urls = batch == null
+          ? null
+          : await batch.uploadUrls(backupId, [for (final (f, _) in group) (_name(f), await f.length())]);
+      var next = 0;
+      Future<void> worker() async {
+        while (next < group.length) {
+          final k = next++;
+          final (f, tag) = group[k];
+          if (urls != null) {
+            await cloud.putFileAt(urls[k], f);
+          } else {
+            await cloud.putFile(backupId, _name(f), f);
+          }
+          sent[_name(f)] = tag;
+          n++;
+        }
+      }
+
+      await Future.wait([for (var w = 0; w < parallel; w++) worker()]);
+    }
+    if (manifest != null) {
+      await cloud.putFile(backupId, 'manifest.enc', manifest);
+      sent['manifest.enc'] = manifestTag!;
       n++;
     }
     return n;
   }
 
   /// Copies a complete cloud set into a local folder (for restore).
-  Future<void> pull(String backupId, Directory into, Iterable<String> parts) async {
+  Future<void> pull(String backupId, Directory into, Iterable<String> parts,
+      {int parallel = 8, void Function(int done, int total)? onProgress}) async {
     await into.create(recursive: true);
-    for (final p in parts) {
-      final f = File('${into.path}/$p');
-      if (await f.exists()) continue; // already fetched (resumed restore)
-      // Missing parts are reported by the restorer, before anything is used.
-      await cloud.getFile(backupId, p, f);
+    final todo = [
+      for (final p in parts)
+        if (!await File('${into.path}/$p').exists()) p, // already fetched (resumed restore)
+    ];
+    final Object remote = cloud.remote;
+    final batch = remote is BatchBackupRemote ? remote : null;
+    var done = 0;
+    for (var i = 0; i < todo.length; i += 200) {
+      final group = todo.sublist(i, i + 200 > todo.length ? todo.length : i + 200);
+      final urls = batch == null ? null : await batch.downloadUrls(backupId, group);
+      var next = 0;
+      Future<void> worker() async {
+        while (next < group.length) {
+          final k = next++;
+          final f = File('${into.path}/${group[k]}');
+          // Missing parts are reported by the restorer, before anything is used.
+          if (urls != null) {
+            try {
+              await cloud.transfer.download(urls[k], f);
+            } on HttpException catch (e) {
+              if (!e.message.contains('404')) rethrow;
+            }
+          } else {
+            await cloud.getFile(backupId, group[k], f);
+          }
+          onProgress?.call(++done, todo.length);
+        }
+      }
+
+      await Future.wait([for (var w = 0; w < parallel; w++) worker()]);
     }
   }
 

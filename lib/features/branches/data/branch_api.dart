@@ -263,6 +263,18 @@ class BranchApi {
     return d;
   }
 
+  /// After a reset of the whole account: the branch list kept on this
+  /// device (and branch changes still waiting) is dropped, so only the
+  /// server's branches are shown again.
+  static Future<void> forgetLocalBranches() async {
+    try {
+      final sp = await SharedPreferences.getInstance();
+      for (final k in sp.getKeys().toList()) {
+        if (k == _branchListCacheKey || k == '${_branchListCacheKey}_all' || k == _branchPendingKey) await sp.remove(k);
+      }
+    } catch (_) {}
+  }
+
   Future<List<Map<String, dynamic>>> list({bool archived = false}) async {
     try {
       await _flushPending();

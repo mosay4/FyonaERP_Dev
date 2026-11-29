@@ -20,7 +20,9 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 /// Server + R2 stand-in: a private object store per tenant, signed-URL
 /// style (real HTTP PUT/GET through the app's transfer code).
-class FakeCloud implements BackupRemote {
+class FakeCloud implements BackupRemote, BatchBackupRemote {
+  /// Link requests (one per part one by one, one per 200 in a batch).
+  int linkRequests = 0;
   FakeCloud._(this._server);
   final HttpServer _server;
   final objects = <String, Uint8List>{};
@@ -58,12 +60,28 @@ class FakeCloud implements BackupRemote {
   @override
   Future<String> uploadUrl(String backupId, String part, int size) async {
     _check();
+    linkRequests++;
     return _u(backupId, part);
   }
   @override
   Future<String> downloadUrl(String backupId, String part) async {
     _check();
+    linkRequests++;
     return _u(backupId, part);
+  }
+
+  @override
+  Future<List<String>> uploadUrls(String backupId, List<(String, int)> parts) async {
+    _check();
+    linkRequests++;
+    return [for (final (p, _) in parts) _u(backupId, p)];
+  }
+
+  @override
+  Future<List<String>> downloadUrls(String backupId, List<String> parts) async {
+    _check();
+    linkRequests++;
+    return [for (final p in parts) _u(backupId, p)];
   }
   @override
   Future<List<Map<String, dynamic>>> list() async {
@@ -437,6 +455,66 @@ void main() {
       final db = await openLedgerFile(copy.path, '');
       expect((await db.rawQuery('SELECT COUNT(*) AS n FROM t WHERE id IN (60, 61)')).single['n'], 2);
       await db.close();
+    });
+
+    test('the copy on FYONA SERVER and the copy on the phone are the same backup, byte for byte', () async {
+      final folder = Directory('${dir.path}/Download/FYONA ERP');
+      DeviceBackupFolder.folderOverride = () async => folder;
+      addTearDown(() => DeviceBackupFolder.folderOverride = null);
+      final s = await spaceWith(accountA);
+      final c = BackupCoordinator(remoteFor: (_) => cloud, root: () async => Directory('${dir.path}/same'));
+      await c.ensureEnabled(s);
+      for (var i = 0; i < 50; i++) {
+        await write(s.dbPath, "INSERT INTO t VALUES (${300 + i}, '${'x' * 100}', $i)");
+      }
+      final st = await c.runNow(s, force: true);
+      expect(st.cloudError, isNull);
+      final file = (await c.saveToDevice(s, replaceNewest: true))!;
+      final set = (await c.listSets(s)).firstWhere((x) => x.cloud && x.local);
+      // Every file of the set on the phone is on the server, identical.
+      final local = Directory('${dir.path}/same/${s.id}/sets/${set.id}');
+      var bytes = 0;
+      await for (final f in local.list()) {
+        if (f is! File) continue;
+        final name = f.uri.pathSegments.last;
+        expect(cloud.objects['b/${set.id}/$name'], f.readAsBytesSync(), reason: name);
+        bytes += f.lengthSync();
+      }
+      expect(set.bytes == 0 || set.bytes == bytes, isTrue);
+      // The phone's file restores to the same data as the server's copy.
+      Future<List<Map<String, Object?>>> rows(String p) async {
+        final db = await openLedgerFile(p, '');
+        final r = await db.rawQuery('SELECT * FROM t ORDER BY id');
+        await db.close();
+        return r;
+      }
+      final fromFile = await rows((await c.restoreDeviceFile(s, file)).path);
+      final fromServer = await rows((await c.rebuild(s, BackupSetInfo(id: set.id, local: false, cloud: true))).path);
+      expect(fromFile, fromServer);
+      expect(fromFile.length, greaterThanOrEqualTo(50));
+    });
+
+    test('hundreds of parts go up and come back in a few link requests, 8 at a time', () async {
+      final setDir = Directory('${dir.path}/many/bk-20261128-000000-aaaaaa')..createSync(recursive: true);
+      for (var i = 0; i < 450; i++) {
+        File('${setDir.path}/m-$i').writeAsBytesSync(List.filled(64, i % 256));
+      }
+      File('${setDir.path}/manifest.enc').writeAsStringSync('m');
+      final mirror = BackupMirror(CloudBackupDestination(cloud, temp: Directory('${dir.path}/tmp')));
+      cloud.linkRequests = 0;
+      final sent = <String, String>{};
+      expect(await mirror.push(setDir, 'bk-20261128-000000-aaaaaa', sent), 451);
+      expect(cloud.linkRequests, lessThanOrEqualTo(4), reason: '3 batches + the manifest');
+      expect(cloud.objects.keys.where((k) => k.startsWith('b/bk-20261128-000000-aaaaaa/')).length, 451);
+      // Nothing new: nothing sent again.
+      expect(await mirror.push(setDir, 'bk-20261128-000000-aaaaaa', sent), 0);
+      cloud.linkRequests = 0;
+      final back = Directory('${dir.path}/back');
+      await mirror.pull('bk-20261128-000000-aaaaaa', back, [for (var i = 0; i < 450; i++) 'm-$i']);
+      expect(cloud.linkRequests, 3);
+      for (var i = 0; i < 450; i += 97) {
+        expect(File('${back.path}/m-$i').readAsBytesSync(), List.filled(64, i % 256));
+      }
     });
 
     test('a cloud backup deleted by the user is gone; the next run starts a complete new one', () async {

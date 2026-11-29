@@ -10,6 +10,7 @@ import 'package:go_router/go_router.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:hugeicons/hugeicons.dart';
 import 'package:uuid/uuid.dart';
+import '../../../../core/backup/presentation/operation_motion.dart' show playMotionSound;
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/utils/phone_format.dart';
 import '../../../../features/personal/data/merchant_api.dart';
@@ -3958,23 +3959,30 @@ class _ResetProgressDialog extends StatefulWidget {
   State<_ResetProgressDialog> createState() => _ResetProgressDialogState();
 }
 
+/// The reset of the account (owner, 28-11): the account's cards — banks,
+/// products, invoices, customers, branches, Sara — are wiped away one by one
+/// by a soft light, row after row, until a clean «new account» mark is
+/// left. A quiet cue plays once (the phone's silent mode is respected).
 class _ResetProgressDialogState extends State<_ResetProgressDialog>
     with SingleTickerProviderStateMixin {
-  late final AnimationController _ctrl;
+  late final AnimationController _ctrl = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 2600),
+  )..repeat();
 
-  static const _chipColors = [
-    AppColors.primary,
-    AppColors.success,
-    AppColors.warning,
+  static const _cards = [
+    Icons.account_balance_rounded,
+    Icons.inventory_2_rounded,
+    Icons.receipt_long_rounded,
+    Icons.people_alt_rounded,
+    Icons.storefront_rounded,
+    Icons.chat_bubble_rounded,
   ];
 
   @override
   void initState() {
     super.initState();
-    _ctrl = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 1600),
-    )..repeat();
+    playMotionSound('audio/motion_section.wav', volume: .35);
   }
 
   @override
@@ -3985,92 +3993,96 @@ class _ResetProgressDialogState extends State<_ResetProgressDialog>
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      backgroundColor: AppColors.surface,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
+    final l10n = AppLocalizations.of(context);
+    return Dialog(
+      backgroundColor: Colors.transparent,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 28),
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(18, 22, 18, 20),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(26),
+          gradient: const LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [Color(0xFF7A1428), Color(0xFF2A0710)],
+          ),
+        ),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
           SizedBox(
-            height: 120,
-            child: Stack(
-              alignment: Alignment.center,
-              children: [
-                // Data chips falling into the bin, staggered in a loop.
-                for (var i = 0; i < 3; i++)
-                  SlideTransition(
-                    position:
-                        Tween<Offset>(
-                          begin: Offset((i - 1) * 0.9, -1.7),
-                          end: Offset((i - 1) * 0.9, -0.1),
-                        ).animate(
-                          CurvedAnimation(
-                            parent: _ctrl,
-                            curve: Interval(
-                              i * 0.18,
-                              0.55 + i * 0.18,
-                              curve: Curves.easeIn,
+            height: 150,
+            child: AnimatedBuilder(
+              animation: _ctrl,
+              builder: (_, _) {
+                final t = _ctrl.value;
+                // 0 → .75: the light sweeps the cards away; .75 → 1: the
+                // clean mark shows, then it starts again.
+                final sweep = (t / .75).clamp(0.0, 1.0);
+                final clean = ((t - .7) / .3).clamp(0.0, 1.0);
+                return Stack(alignment: Alignment.center, children: [
+                  Opacity(
+                    opacity: 1 - clean,
+                    child: Wrap(spacing: 10, runSpacing: 10, alignment: WrapAlignment.center, children: [
+                      for (var i = 0; i < _cards.length; i++)
+                        Builder(builder: (_) {
+                          final gone = ((sweep * _cards.length) - i).clamp(0.0, 1.0);
+                          return Transform.translate(
+                            offset: Offset(gone * 26, -gone * 8),
+                            child: Opacity(
+                              opacity: 1 - gone,
+                              child: Container(
+                                width: 64,
+                                height: 54,
+                                decoration: BoxDecoration(
+                                  color: Colors.white.withValues(alpha: .10),
+                                  borderRadius: BorderRadius.circular(14),
+                                  border: Border.all(color: Colors.white.withValues(alpha: .18)),
+                                ),
+                                child: Icon(_cards[i], color: Colors.white70, size: 24),
+                              ),
                             ),
+                          );
+                        }),
+                    ]),
+                  ),
+                  if (clean > 0)
+                    Transform.scale(
+                      scale: .7 + .3 * Curves.easeOutBack.transform(clean),
+                      child: Opacity(
+                        opacity: clean,
+                        child: Container(
+                          width: 84,
+                          height: 84,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: Colors.white,
+                            boxShadow: [BoxShadow(color: Colors.white.withValues(alpha: .35), blurRadius: 24)],
                           ),
-                        ),
-                    child: FadeTransition(
-                      opacity: Tween<double>(begin: 1, end: 0).animate(
-                        CurvedAnimation(
-                          parent: _ctrl,
-                          curve: Interval(i * 0.18, 0.55 + i * 0.18),
-                        ),
-                      ),
-                      child: Container(
-                        width: 26,
-                        height: 10,
-                        decoration: BoxDecoration(
-                          color: _chipColors[i],
-                          borderRadius: BorderRadius.circular(3),
+                          child: const Icon(Icons.restart_alt_rounded, color: Color(0xFF9E1B32), size: 46),
                         ),
                       ),
                     ),
-                  ),
-                // Pulsing red trash bin.
-                ScaleTransition(
-                  scale: Tween<double>(begin: 1, end: 1.08).animate(
-                    CurvedAnimation(parent: _ctrl, curve: Curves.easeInOut),
-                  ),
-                  child: Container(
-                    width: 64,
-                    height: 64,
-                    decoration: BoxDecoration(
-                      color: AppColors.danger.withAlpha(15),
-                      shape: BoxShape.circle,
-                    ),
-                    child: HugeIcon(
-                      icon: HugeIcons.strokeRoundedDelete02,
-                      size: 30,
-                      color: AppColors.danger,
-                    ),
-                  ),
-                ),
-              ],
+                ]);
+              },
             ),
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 12),
           Text(
-            AppLocalizations.of(context).translate('profileResetProgress'),
+            l10n.translate('profileResetWorking'),
             textAlign: TextAlign.center,
-            style: TextStyle(
-              fontFamily: 'Cairo',
-              fontSize: R.fontSize(context, 14),
-              fontWeight: FontWeight.w700,
-              color: AppColors.textPrimary,
-            ),
+            style: const TextStyle(fontFamily: 'Cairo', fontSize: 16, fontWeight: FontWeight.w800, color: Colors.white, height: 1.45),
           ),
-        ],
+          const SizedBox(height: 4),
+          Text(
+            l10n.translate('profileResetWorkingHint'),
+            textAlign: TextAlign.center,
+            style: const TextStyle(fontFamily: 'Cairo', fontSize: 12.5, color: Colors.white70, height: 1.5),
+          ),
+        ]),
       ),
     );
   }
 }
 
-/// Animated day/night switch: sliding thumb with rotating sun/moon icon,
-/// twinkling stars at night and a sky gradient that cross-fades.
 class _DayNightToggle extends StatelessWidget {
   final bool isDark;
   final VoidCallback onTap;

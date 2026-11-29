@@ -82,6 +82,13 @@ class _AccountingExportPageState extends ConsumerState<AccountingExportPage> {
   ExportFormat _format = ExportFormat.xlsx;
   ExportLayout _layout = ExportLayout.fyona;
 
+  /// Movements of every date, or only from [_from] to the cut-off day.
+  bool _range = false;
+  DateTime _from = DateTime(DateTime.now().year, DateTime.now().month, 1);
+
+  /// Branches with records on this phone (others are shown as empty).
+  Set<String> _withData = const {};
+
   /// The branches with records on this phone (id → name); null = the one
   /// the user is in. «جميع الفروع»: every one of them in one file.
   Map<String, String> _branches = const {};
@@ -100,15 +107,30 @@ class _AccountingExportPageState extends ConsumerState<AccountingExportPage> {
       final here = await ref.read(directoryPilotStoreProvider).withSync(scope, (db) => db.branchesWithData());
       final names = <String, String>{};
       try {
-        for (final b in await ref.read(branchApiProvider).list().timeout(const Duration(seconds: 6))) {
-          names['${b['id']}'] = '${b['name'] ?? ''}';
+        // Online, or the list kept on this phone when offline.
+        for (final b in await ref.read(branchApiProvider).list().timeout(const Duration(seconds: 15))) {
+          final n = '${b['name'] ?? ''}'.trim();
+          if (n.isNotEmpty) names['${b['id']}'] = n;
         }
       } catch (_) {}
-      final all = {scope.branchId, ...here};
+      if (BranchScope.branchId != null && (BranchScope.branchName ?? '').isNotEmpty) {
+        names.putIfAbsent(BranchScope.branchId!, () => BranchScope.branchName!);
+      }
+      final all = {...here, scope.branchId};
+      var unnamed = 0;
       if (!mounted) return;
       setState(() {
-        _branches = {for (final id in all) id: names[id] ?? (id == scope.branchId ? (BranchScope.branchName ?? id) : id)};
-        _branch = scope.branchId;
+        _withData = here;
+        _branches = {
+          for (final id in all) id: names[id] ?? _t('axBranchUnnamed', {'n': '${++unnamed}'}),
+        };
+        // The branch the user is in when it has records; else all of them
+        // (or the one that has).
+        _branch = here.contains(scope.branchId)
+            ? scope.branchId
+            : here.length == 1
+                ? here.first
+                : null;
       });
     } catch (_) {}
   }
@@ -171,8 +193,9 @@ class _AccountingExportPageState extends ConsumerState<AccountingExportPage> {
         only: _sheets,
         format: _format,
         layout: _layout,
+        from: _range ? _from : null,
         branches: _branch == null
-            ? [for (final e in _branches.entries) (_scopeOf(scope, e.key), e.value)]
+            ? [for (final e in _branches.entries) if (_withData.contains(e.key)) (_scopeOf(scope, e.key), e.value)]
             : _branch == scope.branchId
                 ? null
                 : [(_scopeOf(scope, _branch!), _branches[_branch] ?? '')],
@@ -191,6 +214,75 @@ class _AccountingExportPageState extends ConsumerState<AccountingExportPage> {
       if (mounted) setState(() => _busy = false);
     }
   }
+
+  /// One numbered step of the export (a card with its title).
+  Widget _step(int n, String title, Widget child) => Container(
+        margin: const EdgeInsets.only(bottom: 12),
+        padding: const EdgeInsets.fromLTRB(12, 12, 12, 10),
+        decoration: BoxDecoration(
+            color: AppColors.surface, borderRadius: BorderRadius.circular(18), border: Border.all(color: AppColors.border)),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Row(children: [
+            Container(
+              width: 26,
+              height: 26,
+              alignment: Alignment.center,
+              decoration: const BoxDecoration(color: AppColors.primary, shape: BoxShape.circle),
+              child: Text('$n', style: const TextStyle(fontFamily: _font, color: Colors.white, fontWeight: FontWeight.w800, height: 1.2)),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(title, style: const TextStyle(fontFamily: _font, fontSize: 15, fontWeight: FontWeight.w800, height: 1.4)),
+            ),
+          ]),
+          const SizedBox(height: 10),
+          child,
+        ]),
+      );
+
+  /// A choice in a step: icon, name (whole), a short note, a radio mark.
+  Widget _row(String key, IconData icon, String label, bool on, VoidCallback onTap, {String? note}) => Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: Material(
+          color: on ? AppColors.primary.withValues(alpha: .07) : AppColors.background,
+          borderRadius: BorderRadius.circular(14),
+          child: InkWell(
+            key: Key(key),
+            borderRadius: BorderRadius.circular(14),
+            onTap: _busy ? null : onTap,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: on ? AppColors.primary : AppColors.border, width: on ? 1.5 : 1),
+              ),
+              child: Row(children: [
+                Icon(icon, color: AppColors.primary, size: 21),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(label, style: const TextStyle(fontFamily: _font, fontSize: 14, fontWeight: FontWeight.w800, height: 1.4)),
+                    if (note != null)
+                      Text(note, style: TextStyle(fontFamily: _font, fontSize: 11.5, color: AppColors.textSecondary, height: 1.4)),
+                  ]),
+                ),
+                Icon(on ? Icons.radio_button_checked_rounded : Icons.radio_button_off_rounded,
+                    color: on ? AppColors.primary : AppColors.textSecondary),
+              ]),
+            ),
+          ),
+        ),
+      );
+
+  Widget _dateTile(String key, String label, DateTime d, VoidCallback? onTap) => ListTile(
+        key: Key(key),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+        leading: const Icon(Icons.event_rounded, color: AppColors.primary),
+        title: Text(label, style: const TextStyle(fontFamily: _font, fontWeight: FontWeight.w700)),
+        subtitle: Text(_day(d), style: const TextStyle(fontFamily: _font, fontWeight: FontWeight.w800)),
+        trailing: const Icon(Icons.edit_calendar_rounded),
+        onTap: onTap,
+      );
 
   Widget _choice(String key, IconData icon, String label, bool on, VoidCallback onTap) => ChoiceChip(
         key: Key(key),
@@ -255,93 +347,93 @@ class _AccountingExportPageState extends ConsumerState<AccountingExportPage> {
             child: ListView(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
               children: [
-                Text(_t('axWhat'), style: const TextStyle(fontFamily: _font, fontSize: 15, fontWeight: FontWeight.w800)),
-                const SizedBox(height: 10),
-                _kindCard(ExportKind.balances, Icons.account_balance_wallet_rounded),
-                _kindCard(ExportKind.all, Icons.all_inbox_rounded),
-                _kindCard(ExportKind.parts, Icons.checklist_rounded),
-                AnimatedSize(
-                  duration: const Duration(milliseconds: 250),
-                  child: _kind != ExportKind.parts
-                      ? const SizedBox(width: double.infinity)
-                      : Padding(
-                          padding: const EdgeInsets.only(bottom: 12),
-                          child: Wrap(spacing: 8, runSpacing: 8, children: [
+                _step(1, _t('axWhat'), Column(children: [
+                  _kindCard(ExportKind.balances, Icons.account_balance_wallet_rounded),
+                  _kindCard(ExportKind.all, Icons.all_inbox_rounded),
+                  _kindCard(ExportKind.parts, Icons.checklist_rounded),
+                  AnimatedSize(
+                    duration: const Duration(milliseconds: 250),
+                    child: _kind != ExportKind.parts
+                        ? const SizedBox(width: double.infinity)
+                        : Wrap(spacing: 8, runSpacing: 8, children: [
                             for (final p in exportParts.keys)
                               FilterChip(
                                 key: Key('ax-part-$p'),
-                                avatar: Icon(_partIcons[p], size: 18,
-                                    color: _parts.contains(p) ? Colors.white : AppColors.primary),
+                                avatar: Icon(_partIcons[p], size: 18, color: _parts.contains(p) ? Colors.white : AppColors.primary),
                                 label: Text(_t('axPart_$p'),
                                     style: TextStyle(
-                                        fontFamily: _font,
-                                        fontWeight: FontWeight.w700,
-                                        color: _parts.contains(p) ? Colors.white : null)),
+                                        fontFamily: _font, fontWeight: FontWeight.w700, color: _parts.contains(p) ? Colors.white : null)),
                                 selected: _parts.contains(p),
                                 selectedColor: AppColors.primary,
                                 showCheckmark: false,
                                 onSelected: _busy ? null : (v) => setState(() => v ? _parts.add(p) : _parts.remove(p)),
                               ),
                           ]),
-                        ),
-                ),
-                if (_branches.length > 1) ...[
-                  const SizedBox(height: 6),
-                  Text(_t('axBranch'), style: const TextStyle(fontFamily: _font, fontSize: 15, fontWeight: FontWeight.w800)),
-                  const SizedBox(height: 8),
-                  Wrap(spacing: 8, runSpacing: 8, children: [
-                    _choice('ax-branch-all', Icons.hub_rounded, _t('axAllBranches'), _branch == null,
+                  ),
+                ])),
+                if (_branches.length > 1)
+                  _step(2, _t('axBranch'), Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                    _row('ax-branch-all', Icons.hub_rounded, _t('axAllBranches'), _branch == null,
                         () => setState(() => _branch = null)),
                     for (final e in _branches.entries)
-                      _choice('ax-branch-${e.key}', Icons.storefront_rounded, e.value, _branch == e.key,
-                          () => setState(() => _branch = e.key)),
-                  ]),
-                  const SizedBox(height: 12),
-                ],
-                Text(_t('axFormat'), style: const TextStyle(fontFamily: _font, fontSize: 15, fontWeight: FontWeight.w800)),
-                const SizedBox(height: 8),
-                Wrap(spacing: 8, runSpacing: 8, children: [
-                  _choice('ax-format-xlsx', Icons.grid_on_rounded, 'Excel (.xlsx)', _format == ExportFormat.xlsx,
-                      () => setState(() => _format = ExportFormat.xlsx)),
-                  _choice('ax-format-csv', Icons.table_rows_rounded, 'CSV', _format == ExportFormat.csv,
-                      () => setState(() => _format = ExportFormat.csv)),
-                  _choice('ax-format-json', Icons.data_object_rounded, 'JSON', _format == ExportFormat.json,
-                      () => setState(() => _format = ExportFormat.json)),
-                ]),
-                const SizedBox(height: 12),
-                Text(_t('axLayout'), style: const TextStyle(fontFamily: _font, fontSize: 15, fontWeight: FontWeight.w800)),
-                const SizedBox(height: 4),
-                Text(_t('axLayoutHint'), style: TextStyle(fontFamily: _font, fontSize: 12, color: AppColors.textSecondary)),
-                const SizedBox(height: 8),
-                Wrap(spacing: 8, runSpacing: 8, children: [
-                  for (final l in ExportLayout.values)
-                    _choice('ax-layout-${l.name}', Icons.swap_horiz_rounded, _t('axLayout_${l.name}'), _layout == l,
-                        () => setState(() => _layout = l)),
-                ]),
-                const SizedBox(height: 12),
+                      _row('ax-branch-${e.key}', Icons.storefront_rounded, e.value, _branch == e.key,
+                          () => setState(() => _branch = e.key),
+                          note: _withData.contains(e.key) ? null : _t('axBranchEmpty')),
+                  ])),
+                _step(_branches.length > 1 ? 3 : 2, _t('axPeriod'), Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  _row('ax-period-all', Icons.all_inclusive_rounded, _t('axPeriodAll'), !_range, () => setState(() => _range = false)),
+                  _row('ax-period-range', Icons.date_range_rounded, _t('axPeriodRange'), _range, () => setState(() => _range = true)),
+                  if (_range)
+                    _dateTile('ax-from', _t('axFrom'), _from, () async {
+                      final d = await showDatePicker(context: context, initialDate: _from, firstDate: DateTime(2000), lastDate: _cutoff);
+                      if (d != null) setState(() => _from = d);
+                    }),
+                  _dateTile('ax-cutoff', _range ? _t('axTo') : _t('axCutoff'), _cutoff, _busy ? null : _pick),
+                ])),
+                _step(_branches.length > 1 ? 4 : 3, _t('axFormat'), Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  _row('ax-format-xlsx', Icons.grid_on_rounded, 'Excel (.xlsx)', _format == ExportFormat.xlsx,
+                      () => setState(() => _format = ExportFormat.xlsx), note: _t('axFormatHint_xlsx')),
+                  _row('ax-format-csv', Icons.table_rows_rounded, 'CSV', _format == ExportFormat.csv,
+                      () => setState(() => _format = ExportFormat.csv), note: _t('axFormatHint_csv')),
+                  _row('ax-format-json', Icons.data_object_rounded, 'JSON', _format == ExportFormat.json,
+                      () => setState(() => _format = ExportFormat.json), note: _t('axFormatHint_json')),
+                  if (_hasStock)
+                    SwitchListTile.adaptive(
+                      key: const Key('ax-images'),
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+                      value: _images,
+                      onChanged: _busy ? null : (v) => setState(() => _images = v),
+                      secondary: const Icon(Icons.photo_library_rounded, color: AppColors.primary),
+                      title: Text(_t('axImages'), style: const TextStyle(fontFamily: _font, fontWeight: FontWeight.w700)),
+                    ),
+                ])),
+                // Optional: column names another program's import expects.
                 Container(
+                  margin: const EdgeInsets.only(bottom: 12),
                   decoration: BoxDecoration(
                       color: AppColors.surface, borderRadius: BorderRadius.circular(18), border: Border.all(color: AppColors.border)),
-                  child: Column(children: [
-                    ListTile(
-                      key: const Key('ax-cutoff'),
-                      leading: const Icon(Icons.event_rounded, color: AppColors.primary),
-                      title: Text(_t('axCutoff'), style: const TextStyle(fontFamily: _font, fontWeight: FontWeight.w700)),
-                      subtitle: Text(_day(_cutoff), style: const TextStyle(fontFamily: _font, fontWeight: FontWeight.w800)),
-                      trailing: const Icon(Icons.edit_calendar_rounded),
-                      onTap: _busy ? null : _pick,
+                  clipBehavior: Clip.antiAlias,
+                  child: Material(
+                    color: Colors.transparent,
+                    child: ExpansionTile(
+                      key: const Key('ax-layout'),
+                      shape: const Border(),
+                      leading: const Icon(Icons.swap_horiz_rounded, color: AppColors.primary),
+                      title: Text(_t('axLayout'), style: const TextStyle(fontFamily: _font, fontWeight: FontWeight.w800)),
+                      subtitle: Text(_t('axLayout_${_layout.name}'),
+                          style: TextStyle(fontFamily: _font, fontSize: 12, color: AppColors.textSecondary)),
+                      childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                      children: [
+                        Text(_t('axLayoutHint'), style: TextStyle(fontFamily: _font, fontSize: 12, color: AppColors.textSecondary, height: 1.5)),
+                        const SizedBox(height: 8),
+                        Wrap(spacing: 8, runSpacing: 8, children: [
+                          for (final l in ExportLayout.values)
+                            _choice('ax-layout-${l.name}', Icons.check_rounded, _t('axLayout_${l.name}'), _layout == l,
+                                () => setState(() => _layout = l)),
+                        ]),
+                      ],
                     ),
-                    if (_hasStock) ...[
-                      Divider(height: 1, color: AppColors.border),
-                      SwitchListTile.adaptive(
-                        key: const Key('ax-images'),
-                        value: _images,
-                        onChanged: _busy ? null : (v) => setState(() => _images = v),
-                        secondary: const Icon(Icons.photo_library_rounded, color: AppColors.primary),
-                        title: Text(_t('axImages'), style: const TextStyle(fontFamily: _font, fontWeight: FontWeight.w700)),
-                      ),
-                    ],
-                  ]),
+                  ),
                 ),
                 if (_done != null) ...[
                   const SizedBox(height: 16),

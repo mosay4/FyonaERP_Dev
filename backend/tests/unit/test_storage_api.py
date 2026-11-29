@@ -219,3 +219,22 @@ def test_backup_list_follows_every_page(monkeypatch):
     assert out[0]["parts"] == 2500 and out[0]["bytes"] == 2_500_000
     assert out[0]["complete"] is True
     assert out[0]["updated"] == "2026-11-28T17:02:00.000Z"
+
+
+def test_backup_parts_in_one_request(monkeypatch):
+    """Many backup parts get their links in one request (same order), and
+    only backup parts (never media) go through it."""
+    org = uuid4()
+    c = _app(uuid4(), org, monkeypatch=monkeypatch)
+    items = [{"area": "b", "backup_id": "bk-20261128-000000-aaaaaa", "part": f"m-{i:03d}", "size": 10}
+             for i in range(150)]
+    r = c.post("/api/v1/business-storage/upload-urls", json={"items": items})
+    assert r.status_code == 200, r.text
+    urls = [x["url"] for x in r.json()["data"]["items"]]
+    assert len(urls) == 150 and all(f"m-{i:03d}" in u for i, u in enumerate(urls))
+    d = c.post("/api/v1/business-storage/download-urls", json={"items": [{"area": "b", "backup_id": "bk-20261128-000000-aaaaaa", "part": "s.fybk"}]})
+    assert d.status_code == 200 and "s.fybk" in d.json()["data"]["items"][0]["url"]
+    bad = c.post("/api/v1/business-storage/upload-urls", json={"items": [{"area": "m", "sha256": SHA, "size": 1}]})
+    assert bad.status_code == 422
+    too_many = c.post("/api/v1/business-storage/upload-urls", json={"items": items + items})
+    assert too_many.status_code == 422

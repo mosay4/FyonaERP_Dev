@@ -25,7 +25,7 @@ import 'package:archive/archive_io.dart';
 enum ExportFormat { xlsx, csv, json }
 
 /// Column names: FYONA's own, or those another program's import expects.
-enum ExportLayout { fyona, odoo, quickbooks, zoho }
+enum ExportLayout { fyona, english, odoo, quickbooks, zoho, xero, sage, daftra, qoyod, wafeq }
 
 class AccountingExportWriter {
   AccountingExportWriter({
@@ -296,11 +296,40 @@ class AccountingExportWriter {
   }
 
   String _header(String key) =>
-      _presets[layout]?[key] ?? (layout == ExportLayout.fyona && arabic ? _ar : _en)[key] ?? key;
+      _presets[layout]?[key] ??
+      ((layout == ExportLayout.fyona && arabic) || layout == ExportLayout.daftra || layout == ExportLayout.qoyod ? _ar : _en)[key] ??
+      key;
 
   /// The column names other programs' imports expect (customers/suppliers,
   /// products); the rest keep FYONA's English names.
   static const _presets = <ExportLayout, Map<String, String>>{
+    // Plain English names: what most programs' import screens match by.
+    ExportLayout.english: {},
+    ExportLayout.xero: {
+      'name': 'ContactName', 'phone': 'PhoneNumber', 'email': 'EmailAddress', 'currency': 'Currency',
+      'balance_cutoff': 'OpeningBalance', 'barcode': 'ItemCode', 'sku': 'ItemCode', 'unit': 'Unit',
+      'quantity_cutoff': 'QuantityOnHand', 'avg_cost': 'PurchasesUnitPrice', 'branch': 'TrackingOption1',
+    },
+    ExportLayout.sage: {
+      'name': 'Name', 'phone': 'Telephone', 'email': 'Email', 'currency': 'Currency', 'balance_cutoff': 'Balance',
+      'barcode': 'Barcode', 'sku': 'Product Code', 'unit': 'Unit of Sale', 'quantity_cutoff': 'Quantity in Stock',
+      'avg_cost': 'Cost Price', 'branch': 'Department',
+    },
+    ExportLayout.daftra: {
+      'name': 'الاسم', 'phone': 'الهاتف', 'email': 'البريد الإلكتروني', 'currency': 'العملة', 'balance_cutoff': 'الرصيد الافتتاحي',
+      'barcode': 'الباركود', 'sku': 'الكود', 'unit': 'الوحدة', 'quantity_cutoff': 'الكمية', 'avg_cost': 'سعر الشراء',
+      'branch': 'الفرع',
+    },
+    ExportLayout.qoyod: {
+      'name': 'الاسم', 'phone': 'رقم الجوال', 'email': 'البريد الإلكتروني', 'currency': 'العملة', 'balance_cutoff': 'الرصيد الافتتاحي',
+      'barcode': 'الباركود', 'sku': 'رمز المنتج', 'unit': 'وحدة القياس', 'quantity_cutoff': 'الكمية الافتتاحية',
+      'avg_cost': 'تكلفة الوحدة', 'branch': 'الموقع',
+    },
+    ExportLayout.wafeq: {
+      'name': 'Name', 'phone': 'Phone', 'email': 'Email', 'currency': 'Currency', 'balance_cutoff': 'Opening Balance',
+      'barcode': 'Barcode', 'sku': 'SKU', 'unit': 'Unit', 'quantity_cutoff': 'Quantity', 'avg_cost': 'Cost',
+      'branch': 'Branch',
+    },
     ExportLayout.odoo: {
       'name': 'Name', 'phone': 'Phone', 'email': 'Email', 'currency': 'Currency', 'balance_cutoff': 'Opening Balance',
       'barcode': 'Barcode', 'sku': 'Internal Reference', 'unit': 'Unit of Measure', 'quantity_cutoff': 'Quantity On Hand',

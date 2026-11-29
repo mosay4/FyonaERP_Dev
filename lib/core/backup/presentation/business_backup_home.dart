@@ -80,8 +80,9 @@ class _BusinessBackupHomeState extends ConsumerState<BusinessBackupHome> {
     if (e is DirectoryAccessDenied) return _t('bk2Err_denied');
     if (e is SocketException) return _t('bkhOffline');
     if (e is FileSystemException) return _t('bk2Err_disk', {'why': e.osError?.message ?? e.message});
-    // Never silent: the kind of problem is named (to fix it precisely).
-    return _t('bk2ErrGenericWhy', {'why': '${e.runtimeType}'});
+    // Never silent: the problem is named exactly (to fix it precisely).
+    final text = '$e';
+    return _t('bk2ErrGenericWhy', {'why': text.length > 180 ? text.substring(0, 180) : text});
   }
 
   Future<bool> _verify(String reason) async =>
@@ -179,9 +180,14 @@ class _BusinessBackupHomeState extends ConsumerState<BusinessBackupHome> {
     }
   }
 
+  /// The switch moves at once; the work follows (turning on needs the
+  /// account key once, online — if that fails it moves back and says why).
+  bool? _autoShown;
+
   Future<void> _toggleAuto(bool on) async {
     final space = _space;
     if (space == null) return;
+    setState(() => _autoShown = on);
     try {
       await _c.setUserOff(space.id, !on);
       if (on) {
@@ -189,11 +195,15 @@ class _BusinessBackupHomeState extends ConsumerState<BusinessBackupHome> {
       } else {
         await _c.configure(space.id, enabled: false);
       }
+      _snack(on ? _t('bkhAutoOn') : _t('bkhAutoOff'), kind: on ? BackupMessageKind.success : BackupMessageKind.info);
     } catch (e) {
+      if (mounted) setState(() => _autoShown = !on);
       _snack(_failure(e), error: true);
     }
     await _load();
+    if (mounted) setState(() => _autoShown = null);
   }
+
 
   // ── restore ─────────────────────────────────────────────────────────
 
@@ -311,6 +321,7 @@ class _BusinessBackupHomeState extends ConsumerState<BusinessBackupHome> {
     if (!await _verify(_t('bkhVerifyReason'))) return;
     if (!mounted) return;
     setState(() => _busy = true);
+    var skipped = const <String, String>{};
     try {
       await OperationMotion.run(context, kind: kind, doneText: _t('bk2Restored'), failureText: _failure, work: (m) async {
         void stage(String s, double d) {
@@ -348,10 +359,20 @@ class _BusinessBackupHomeState extends ConsumerState<BusinessBackupHome> {
           onProgress: stage,
         );
         await _restoreSara(copy.extras?['sara_business']);
+        skipped = Map.of(BackupBridges.lastRestoreSkipped);
         ref.invalidate(branchesProvider);
         ref.read(branchEpochProvider.notifier).state++;
         if (r.alreadyRestored) m.stage(_t('bk2AlreadyRestored'), 1);
       });
+      if (skipped.isNotEmpty && mounted) {
+        final names = {for (final b in await ref.read(branchApiProvider).list().catchError((_) => <Map<String, dynamic>>[])) '${b['id']}': '${b['name']}'};
+        if (!mounted) return;
+        _snack(
+            _t('bk2BranchesSkipped', {
+              'list': [for (final e in skipped.entries) '${names[e.key] ?? e.key}: ${e.value}'].join('\n'),
+            }),
+            kind: BackupMessageKind.warning);
+      }
     } catch (_) {
       // shown by the motion
     } finally {
@@ -457,7 +478,7 @@ class _BusinessBackupHomeState extends ConsumerState<BusinessBackupHome> {
   Widget build(BuildContext context) {
     if (_loading) return const Center(child: CircularProgressIndicator());
     final s = _status;
-    final on = s?.enabled == true;
+    final on = _autoShown ?? s?.enabled == true;
     return RefreshIndicator(
       onRefresh: _load,
       child: ListView(padding: const EdgeInsets.fromLTRB(16, 14, 16, 32), children: [
@@ -479,17 +500,21 @@ class _BusinessBackupHomeState extends ConsumerState<BusinessBackupHome> {
         ),
         const SizedBox(height: 10),
         SizedBox(
-          height: 48,
+          height: 54,
           child: OutlinedButton.icon(
             key: const Key('bkh-new-copy'),
+            // Cairo's letters are tall: room above and below the label.
             style: OutlinedButton.styleFrom(
               foregroundColor: AppColors.primary,
               side: const BorderSide(color: AppColors.primary),
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
             ),
             onPressed: _busy || _space == null ? null : _newCopy,
             icon: const Icon(Icons.add_circle_outline_rounded),
-            label: Text(_t('bkhNewCopy'), style: const TextStyle(fontFamily: _font, fontSize: 14.5, fontWeight: FontWeight.w800)),
+            label: Text(_t('bkhNewCopy'),
+                maxLines: 1, style: const TextStyle(fontFamily: _font, fontSize: 14.5, fontWeight: FontWeight.w800, height: 1.35)),
           ),
         ),
         const SizedBox(height: 14),
@@ -526,7 +551,7 @@ class _BusinessBackupHomeState extends ConsumerState<BusinessBackupHome> {
           child: SwitchListTile.adaptive(
             key: const Key('bkh-auto'),
             value: on,
-            onChanged: _busy || _space == null ? null : _toggleAuto,
+            onChanged: _space == null ? null : _toggleAuto,
             title: Text(_t('bkhAuto'), style: const TextStyle(fontFamily: _font, fontWeight: FontWeight.w700)),
             subtitle: Text(_t('bkhAutoHint'), style: const TextStyle(fontFamily: _font, fontSize: 12)),
           ),
