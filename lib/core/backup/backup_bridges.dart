@@ -110,6 +110,11 @@ abstract final class BackupBridges {
   /// (branch id → exact reason); empty when every branch did.
   static final lastRestoreSkipped = <String, String>{};
 
+  /// What the last whole-account restore did to each branch that came back:
+  /// `restored` (it was empty), `ahead` / `merged` (what it lacked was
+  /// added) or `present` (it lacked nothing).
+  static final lastRestoreOutcome = <String, String>{};
+
   static Future<BusinessBackupRestore> applyBusiness({
     required String copyPath,
     required String dbKeyHex,
@@ -139,18 +144,28 @@ abstract final class BackupBridges {
       'status': 'active', 'business_setup_completed': true,
       'sections': {'business': {'active': true, 'end_date': DateTime.now().add(const Duration(days: 1)).toIso8601String()}},
     });
-    // The whole account (owner, 28-11): every branch in the copy comes back,
-    // the one the user is in first. Each branch goes through the app's own
-    // branch restore (verified, all or nothing, only into an empty branch);
-    // a branch that already holds the same backup is simply left as it is.
+    // The whole account (owner, 28-11 and 30-11): every branch in the copy
+    // comes back, from whichever branch is open, whether a branch here is
+    // empty or already has records:
+    // * an empty branch takes the app's own branch restore (verified, all or
+    //   nothing);
+    // * a branch with records takes only what it lacks (mergeBackup): its
+    //   balances are never counted twice, also when restored again.
+    // A branch that could not come back does not undo the others: it is
+    // named, with the exact reason.
     lastRestoreSkipped.clear();
+    lastRestoreOutcome.clear();
     final inCopy = await copy.withSync(plain, (db) => db.branchesWithData());
-    final order = [access.branchId, ...inCopy.where((b) => b != access.branchId)];
-    BusinessBackupRestore? mine;
+    final order = [
+      if (inCopy.contains(access.branchId)) access.branchId,
+      ...inCopy.where((b) => b != access.branchId),
+    ];
+    var restored = 0, already = 0, shared = false;
+    Object? firstError;
     try {
       for (var i = 0; i < order.length; i++) {
         final scope = _plainScope(access, order[i]);
-        if (i > 0) {
+        if (order[i] != access.branchId) {
           await copy.remember(scope, {
             'status': 'active', 'business_setup_completed': true,
             'sections': {'business': {'active': true, 'end_date': DateTime.now().add(const Duration(days: 1)).toIso8601String()}},
@@ -159,33 +174,62 @@ abstract final class BackupBridges {
         final grant = BusinessLedgerAccess(scope, {BusinessLedgerAction.manageBackup}, wholeAccount: true);
         final archive = File('${work.path}/branch-$i.fybackup');
         final code = BusinessBackupCode.generate();
-        // Same archive format and rules as a branch backup, but no 64 MB
-        // cap: SQLite copies the rows page by page on disk.
-        await copy.withLedger(grant, () => scope, (l) => l.captureBackup(grant,
-            id: const Uuid().v4(), destination: archive, code: code, allowed: allowed,
-            maxBytes: businessBackupRebuildMaxBytes));
         void progress(double f) => onProgress?.call('applying', (i + f) / order.length);
         try {
-          final r = await live.withLedger(grant, () => scope,
-              (l) => l.restoreBackup(grant, source: archive, code: code, allowed: allowed,
-                  maxBytes: businessBackupRebuildMaxBytes, onProgress: onProgress == null ? null : progress));
-          if (i == 0) mine = r;
+          // Same archive format and rules as a branch backup, but no 64 MB
+          // cap: SQLite copies the rows page by page on disk.
+          try {
+            await copy.withLedger(grant, () => scope, (l) => l.captureBackup(grant,
+                id: const Uuid().v4(), destination: archive, code: code, allowed: allowed,
+                maxBytes: businessBackupRebuildMaxBytes));
+          } on BusinessBackupRejected catch (e) {
+            // Nothing of this branch is in the backup's ledger tables.
+            if (e.problem == BusinessBackupProblem.nothingToBackUp) continue;
+            rethrow;
+          }
+          try {
+            final r = await live.withLedger(grant, () => scope,
+                (l) => l.restoreBackup(grant, source: archive, code: code, allowed: allowed,
+                    maxBytes: businessBackupRebuildMaxBytes, onProgress: onProgress == null ? null : progress));
+            shared = shared || r.hasSharedHistory;
+            lastRestoreOutcome[order[i]] = 'restored';
+            restored++;
+          } on BusinessBackupRejected catch (e) {
+            if (e.problem != BusinessBackupProblem.notEmpty) rethrow;
+            final m = await live.withLedger(grant, () => scope,
+                (l) => l.mergeBackup(grant, source: archive, code: code, allowed: allowed,
+                    maxBytes: businessBackupRebuildMaxBytes));
+            lastRestoreOutcome[order[i]] = m.mode;
+            if (m.mode == 'present') {
+              already++;
+            } else {
+              restored++;
+            }
+            progress(1);
+          }
+        } on DirectoryAccessDenied {
+          // The account, organization or owner changed: stop everything.
+          rethrow;
+        } on BusinessRestoreMergeRefused catch (e) {
+          firstError ??= e;
+          lastRestoreSkipped[order[i]] = 'merge:${e.problem.name}';
         } on BusinessBackupRejected catch (e) {
-          // Another branch that already has its records here: kept as it is
-          // (never doubled). The branch the user is in must restore.
-          if (i == 0) rethrow;
-          if (e.problem != BusinessBackupProblem.notEmpty) lastRestoreSkipped[order[i]] = 'rejected:${e.problem.name}';
+          firstError ??= e;
+          lastRestoreSkipped[order[i]] = 'rejected:${e.problem.name}';
         } catch (e) {
-          // Another branch that could not come back does not undo the rest:
-          // it is named (with the exact reason) to the user.
-          if (i == 0) rethrow;
+          firstError ??= e;
           final text = '$e';
           lastRestoreSkipped[order[i]] = text.length > 160 ? text.substring(0, 160) : text;
         } finally {
           if (await archive.exists()) await archive.delete();
         }
       }
-      return mine!;
+      if (lastRestoreOutcome.isEmpty) {
+        // Not one branch came back: the reason is the failure itself.
+        if (firstError != null) throw firstError;
+        throw const BusinessBackupRejected(BusinessBackupProblem.nothingToBackUp);
+      }
+      return (alreadyRestored: restored == 0 && already > 0, hasSharedHistory: shared);
     } finally {
       await copy.close();
       if (await work.exists()) await work.delete(recursive: true);

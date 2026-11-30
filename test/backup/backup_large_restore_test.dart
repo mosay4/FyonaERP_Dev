@@ -491,21 +491,25 @@ void main() {
         expect('media:${(await sha256.bind(f!.openRead()).first)}', ref);
         mediaBytes += f.lengthSync();
       }
-      // ---- 8. No double application: a second restore is refused, nothing changes.
+      // ---- 8. No double application: a second restore adds nothing, nothing changes.
       final copyAgain = '${dir.path}/again.sqlite';
       expect((await runRestoreJob(setRoot: sets, backupId: '${state['id']}', backupKey: keyBytes, targetPath: copyAgain,
           dbKeyHex: dbKey, workRoot: '${dir.path}/again-work')).problems, isEmpty);
       final storeC = DirectoryPilotStore(root: () async => Directory('${cfg['root2']}'),
           keys: FixtureDirectoryKeys(Directory('${cfg['keys2']}')));
-      await expectLater(BackupBridges.applyBusiness(copyPath: copyAgain, dbKeyHex: dbKey, access: branches.first,
-          live: storeC, allowed: () => true), throwsA(anything));
+      // (owner, 30-11: a restore over existing records is not refused any
+      // more — it adds only what is missing, which here is nothing.)
+      final again = await BackupBridges.applyBusiness(copyPath: copyAgain, dbKeyHex: dbKey, access: branches.first,
+          live: storeC, allowed: () => true);
+      expect(again.alreadyRestored, isTrue);
+      expect(BackupBridges.lastRestoreSkipped, isEmpty);
       await storeC.close();
       await db2.close();
       expect((await check()).values, everyElement('identical'));
       final rows = source.values.fold<int>(0, (s, v) => s + v.$1);
       report.add('  verified: ${tables.length} tables x 2 branches, $rows rows identical (SHA-256 per table), '
           'account balances identical through the app API (debts, invoices, payments, stock: row by row), ${refs.length} attachments (${_mb(mediaBytes)} MB) byte-exact, '
-          'second restore refused, no duplicate rows');
+          'second restore adds nothing, no duplicate rows');
 
       // ---- 9. From a FILE kept on the phone (no cloud), on more new devices.
       Future<String> branchState(Directory root, FixtureDirectoryKeys keys, DirectoryAccess b) async {

@@ -325,32 +325,27 @@ void main() {
     expect(await tester.runAsync(customers), ['عميل 1', 'عميل 2', 'عميل 3']);
 
     // 4) A branch that already has records (a new customer after the
-    //    reset): the full restore refuses to overwrite it and offers the
-    //    merge preview; only the missing customers are added, once.
+    //    reset): the restore brings what is missing and keeps what is here
+    //    (owner, 30-11 — it used to refuse: «only into an empty branch»),
+    //    and a second restore adds nothing.
     await tester.runAsync(() async {
       await store.withSync(scope(), (db) => db.syncWipe());
       await store.add(scope(), DirectoryPartyKind.customer, name: 'نورة');
     });
-    await tester.tap(find.byKey(const Key('bkh-device')));
-    await _until(tester, () => find.byKey(const Key('bkh-item-1')).evaluate().isNotEmpty);
-    await tester.pump(const Duration(seconds: 1));
-    await tester.tap(find.byKey(const Key('bkh-item-1')));
-    await _until(tester, () => find.byKey(const Key('bkh-restore-confirm')).evaluate().isNotEmpty);
-    await tester.pump(const Duration(milliseconds: 500));
-    await tester.tap(find.byKey(const Key('bkh-restore-confirm')));
-    await _until(tester, () => find.byKey(const Key('motion-close')).evaluate().isNotEmpty);
-    await tester.tap(find.byKey(const Key('motion-close')));
-    await _until(tester, () => find.byKey(const Key('bkm-preview')).evaluate().isNotEmpty);
-    await tester.pump(const Duration(milliseconds: 500));
-    await tester.tap(find.byKey(const Key('bkm-preview')));
-    await _until(tester, () => find.byKey(const Key('bkm-add')).evaluate().isNotEmpty);
-    await tester.pump(const Duration(seconds: 1));
-    expect(shown(_t('bkmCat_customers')), isTrue);
-    await tester.tap(find.byKey(const Key('bkm-add')));
-    await _until(tester, () => find.byKey(const Key('motion-close')).evaluate().isNotEmpty);
-    expect(shown(_t('bkmAdded')), isTrue);
-    await closeMotion(tester);
-    expect(await tester.runAsync(customers), ['عميل 1', 'عميل 2', 'عميل 3', 'نورة']..sort());
+    for (var round = 0; round < 2; round++) {
+      await tester.tap(find.byKey(const Key('bkh-device')));
+      await _until(tester, () => find.byKey(const Key('bkh-item-1')).evaluate().isNotEmpty);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.tap(find.byKey(const Key('bkh-item-1')));
+      await _until(tester, () => find.byKey(const Key('bkh-restore-confirm')).evaluate().isNotEmpty);
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.tap(find.byKey(const Key('bkh-restore-confirm')));
+      await _until(tester, () => find.byKey(const Key('motion-close')).evaluate().isNotEmpty);
+      expect(shown(_t('bk2Err_not_empty')), isFalse);
+      expect(shown(_t(round == 0 ? 'bk2Restored' : 'bk2AlreadyRestored')), isTrue, reason: 'round $round');
+      await closeMotion(tester);
+      expect(await tester.runAsync(customers), ['عميل 1', 'عميل 2', 'عميل 3', 'نورة']..sort(), reason: 'round $round');
+    }
 
     await tester.runAsync(() async {
       await BackupCoordinator.settled();

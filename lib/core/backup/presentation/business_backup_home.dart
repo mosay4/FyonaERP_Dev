@@ -95,6 +95,8 @@ class _BusinessBackupHomeState extends ConsumerState<BusinessBackupHome> {
     if (e is NotEnoughSpace) return _t('bk2NoSpace', {'mb': '${e.missingMb}'});
     if (e is BackupRestoreFailure) return _t('bk2Err_${e.code}');
     if (e is BusinessBackupRejected && e.problem == BusinessBackupProblem.notEmpty) return _t('bk2Err_not_empty');
+    if (e is BusinessRestoreMergeRefused) return _t('bk2Merge_${e.problem.name}');
+    if (e is BusinessBackupRejected && e.problem == BusinessBackupProblem.nothingToBackUp) return _t('bk2Err_empty_backup');
     if (e is BusinessBackupRejected) return _t('bk2Err_rejected', {'why': e.problem.name});
     // The exact reason the restore was stopped (not one message for all).
     // A refusal names its own reason; one that did not come from the
@@ -426,7 +428,7 @@ class _BusinessBackupHomeState extends ConsumerState<BusinessBackupHome> {
         skipped = Map.of(BackupBridges.lastRestoreSkipped);
         _box.invalidate(branchesProvider);
         _box.read(branchEpochProvider.notifier).state++;
-        if (r.alreadyRestored) m.stage(_t('bk2AlreadyRestored'), 1);
+        if (r.alreadyRestored) m.doneAs(_t('bk2AlreadyRestored'));
       });
       // From FYONA SERVER: the data is in use already; the pictures come
       // down in the background and show in the products as they arrive.
@@ -442,7 +444,10 @@ class _BusinessBackupHomeState extends ConsumerState<BusinessBackupHome> {
         if (!mounted) return;
         _snack(
             _t('bk2BranchesSkipped', {
-              'list': [for (final e in skipped.entries) '${names[e.key] ?? e.key}: ${e.value}'].join('\n'),
+              'list': [
+                for (final e in skipped.entries)
+                  '${names[e.key] ?? e.key}: ${e.value.startsWith('merge:') ? _t('bk2Merge_${e.value.substring(6)}') : e.value}',
+              ].join('\n'),
             }),
             kind: BackupMessageKind.warning);
       }

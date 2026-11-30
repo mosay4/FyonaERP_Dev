@@ -807,42 +807,26 @@ class MainActivity : FlutterFragmentActivity() {
     }
 
     /**
-     * True cold restart: schedules a relaunch of the launch activity ~400ms
-     * in the future, then kills the process. The app disappears from the
-     * foreground AND restarts by itself with a fresh Flutter engine, so the
-     * user lands on up-to-date data (used after a full data reset).
+     * True cold restart (used after a full data reset): the app closes and
+     * comes back by itself with a fresh Flutter engine.
+     *
+     * The launch activity is started as a new task NOW, while the app is in
+     * front, and only then the process ends: the system brings the new task
+     * up in a new process. (The earlier version asked the alarm service to
+     * start it 400 ms after the process was gone; Android 10+ does not let a
+     * background app start an activity, so the app only closed — owner,
+     * 30-11.)
      */
     private fun restartApp() {
         try {
-            val launchIntent = packageManager.getLaunchIntentForPackage(packageName)?.apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
-            } ?: Intent(this, MainActivity::class.java).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
-            }
-            val pi = PendingIntent.getActivity(
-                this,
-                987654321,
-                launchIntent,
-                PendingIntent.FLAG_CANCEL_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-            val am = getSystemService(Context.ALARM_SERVICE) as AlarmManager
-            val triggerAt = System.currentTimeMillis() + 400
-            try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                    am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi)
-                } else {
-                    am.setExact(AlarmManager.RTC_WAKEUP, triggerAt, pi)
-                }
-            } catch (_: SecurityException) {
-                am.set(AlarmManager.RTC_WAKEUP, triggerAt, pi)
-            }
+            val component = packageManager.getLaunchIntentForPackage(packageName)?.component
+                ?: android.content.ComponentName(this, MainActivity::class.java)
+            startActivity(Intent.makeRestartActivityTask(component))
         } catch (_: Exception) {}
-        // Give the MethodChannel result a chance to flush, then die.
+        // Give the MethodChannel result and the new task a moment, then end.
         android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-            try { finishAffinity() } catch (_: Exception) {}
-            try { android.os.Process.killProcess(android.os.Process.myPid()) } catch (_: Exception) {}
             exitProcess(0)
-        }, 250)
+        }, 200)
     }
 
     private fun showImmediateNotification(title: String, body: String, debtId: String, requestCode: Int) {

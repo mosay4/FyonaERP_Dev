@@ -26,6 +26,10 @@ class MotionController {
     _state.value = s.copy(label: label, done: done, stages: s.label == label ? s.stages : s.stages + 1);
   }
 
+  /// What the completion says instead of the usual text (e.g. «everything
+  /// was already here»).
+  void doneAs(String text) => _state.value = _state.value.copy(message: text);
+
   void progress(double done) => _state.value = _state.value.copy(done: done.clamp(0, 1).toDouble());
 }
 
@@ -239,7 +243,7 @@ class _MotionScreenState extends State<_MotionScreen> with TickerProviderStateMi
                 AnimatedSwitcher(
                   duration: const Duration(milliseconds: 280),
                   child: Text(
-                    ok ? (widget.doneText ?? _t('motionDone')) : failed ? (s.message ?? _t('motionFailed')) : s.label,
+                    ok ? (s.message ?? widget.doneText ?? _t('motionDone')) : failed ? (s.message ?? _t('motionFailed')) : s.label,
                     key: ValueKey('${s.result}|${s.label}|${s.message}'),
                     textAlign: TextAlign.center,
                     style: TextStyle(fontFamily: _font, fontSize: 15, fontWeight: FontWeight.w700, color: accent),

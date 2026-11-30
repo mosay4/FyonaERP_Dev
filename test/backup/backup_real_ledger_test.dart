@@ -144,12 +144,16 @@ void main() {
       for (final p in listed) {
         expect(p['stock'], stock[p['id']], reason: 'stock of ${p['name']}');
       }
-      // A second restore into a branch that now has data is refused.
+      // A second restore into a branch that now has the data adds nothing
+      // (owner, 30-11: it is no longer refused).
       final copy3 = '${root.path}/copy-again.sqlite';
       await runRestoreJob(setRoot: local, backupId: state['id'] as String, backupKey: keyBytes,
           targetPath: copy3, dbKeyHex: dbKey);
-      await expectLater(BackupBridges.applyBusiness(
-          copyPath: copy3, dbKeyHex: dbKey, access: access, live: store2, allowed: () => true), throwsA(anything));
+      final again = await BackupBridges.applyBusiness(
+          copyPath: copy3, dbKeyHex: dbKey, access: access, live: store2, allowed: () => true);
+      expect(again.alreadyRestored, isTrue);
+      final after = {for (final p in await inv2.listProducts()) p['id']: p['stock']};
+      expect(after, stock);
     } finally {
       await store2.close();
       await root2.delete(recursive: true);

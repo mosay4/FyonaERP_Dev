@@ -15,6 +15,7 @@ import '../../../../core/theme/app_colors.dart';
 import '../../../../core/utils/phone_format.dart';
 import '../../../../features/personal/data/merchant_api.dart';
 import '../../../../core/router/route_names.dart';
+import '../../../../core/router/shell_keys.dart';
 import '../../../auth/auth2/auth2_strings.dart' show a2;
 import '../../../../core/services/connectivity_service.dart';
 import '../../../../core/services/currency/money_format_service.dart';
@@ -3720,11 +3721,16 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
       ref.invalidate(invoiceDesignProvider);
       ref.invalidate(returnsListProvider);
       ref.invalidate(businessBanksProvider);
-      if (!mounted) return;
-      Navigator.of(context, rootNavigator: true).pop();
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _showResetSuccess();
-      });
+      // The branch change above rebuilds the Business screens and refreshes
+      // the router; a dialog opened during that was closed with it (owner,
+      // 30-11: «the notice shows for a moment and goes»). The progress is
+      // closed and the notice opened on the app's own navigator once that
+      // has settled, whether this page is still there or not.
+      rootNavigatorKey.currentState?.pop();
+      await WidgetsBinding.instance.endOfFrame;
+      await Future<void>.delayed(const Duration(milliseconds: 450));
+      await WidgetsBinding.instance.endOfFrame;
+      _showResetSuccess();
     } catch (e) {
       if (!mounted) return;
       Navigator.of(context, rootNavigator: true).pop();
@@ -3745,11 +3751,16 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
   /// restart is offered — not required. A failed server wipe is stated
   /// plainly instead of a clean bill of health.
   void _showResetSuccess({bool serverOk = true}) {
-    if (!mounted) return;
+    final context = rootNavigatorKey.currentContext;
+    if (context == null) return;
     showDialog(
       context: context,
+      useRootNavigator: true,
       barrierDismissible: false,
-      builder: (ctx) => AlertDialog(
+      // Stays until the app is restarted (no back, no tap outside).
+      builder: (context) => PopScope(
+        canPop: false,
+        child: AlertDialog(
         backgroundColor: AppColors.surface,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
         content: Column(
@@ -3798,7 +3809,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
             SizedBox(
               width: double.infinity,
               child: ElevatedButton(
-                onPressed: () => _restartApp(),
+                onPressed: _restartApp,
                 style: ElevatedButton.styleFrom(
                   backgroundColor: AppColors.primary,
                   foregroundColor: Colors.white,
@@ -3819,14 +3830,14 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
             ),
           ],
         ),
-      ),
+      )),
     );
   }
 
   /// True cold restart: asks Android to relaunch the app, then kills the
   /// process. The app closes AND starts again by itself with a fresh
   /// engine, landing the user on the freshly-reset data.
-  Future<void> _restartApp() async {
+  static Future<void> _restartApp() async {
     try {
       await const MethodChannel(
         'com.fyona.erp/alarm_native',

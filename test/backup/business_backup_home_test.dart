@@ -261,6 +261,82 @@ void main() {
     await settle(tester, () => false, max: 80);
   });
 
+  testWidgets('restore from FYONA SERVER and from the device over branches that already have records: never refused, the missing only, nothing doubled',
+      (tester) async {
+    await open(tester);
+    Future<int> till(DirectoryAccess s, String bank) async {
+      final g = BusinessLedgerAccess(s, BusinessLedgerAction.values.toSet());
+      final rows = await store.withLedger(g, () => s, (l) => l.accounts(g));
+      return rows.firstWhere((r) => r['bank_name'] == bank)['balance_minor'] as int;
+    }
+
+    Future<List<String>> customers(DirectoryAccess s) async =>
+        [for (final p in await store.search(s, DirectoryPartyKind.customer, '')) p.name]..sort();
+    Future<void> restoreFrom(String source) async {
+      await tester.tap(find.byKey(Key(source)));
+      await settle(tester, () => find.byKey(const Key('bkh-item-1')).evaluate().isNotEmpty);
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.tap(find.byKey(const Key('bkh-item-1')));
+      await settle(tester, () => find.byKey(const Key('bkh-restore-confirm')).evaluate().isNotEmpty);
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(find.byKey(const Key('bkh-restore-confirm')));
+      await settle(tester, () => find.byKey(const Key('motion-close')).evaluate().isNotEmpty);
+    }
+
+    await tester.runAsync(() async {
+      await coordinator.ensureEnabled(space);
+      expect((await coordinator.runNow(space, force: true)).lastError, isNull);
+      await coordinator.uploadMedia(space);
+      expect(await coordinator.saveToDevice(space), isNotNull);
+      // No reset: both branches still hold their records, one has a newer one.
+      await store.add(b, DirectoryPartyKind.customer, name: 'عميل جديد');
+    });
+
+    // 1) From FYONA SERVER over the same records (it used to say «only into
+    //    an empty branch»): accepted, nothing added, no balance moved.
+    await restoreFrom('bkh-cloud');
+    expect(shows(_t('bk2Err_not_empty')), isFalse);
+    expect(shows(_t('bk2AlreadyRestored')), isTrue);
+    expect(tester.takeException(), isNull);
+    expect(await tester.runAsync(() => customers(a)), ['عميل أ']);
+    expect(await tester.runAsync(() => customers(b)), ['عميل ب', 'عميل جديد']..sort());
+    expect(await tester.runAsync(() => till(a, 'Cash')), 150000);
+    expect(await tester.runAsync(() => till(b, 'Cash')), 150000);
+    await settle(tester, () => find.byKey(const Key('motion-close')).evaluate().isEmpty);
+
+    // 2) After a reset the open branch got new records of its own; the
+    //    other is empty. From the device: the open branch gets what it
+    //    lacks beside its own records, the empty one comes back whole.
+    await tester.runAsync(() async {
+      await store.withSync(a, (db) => db.syncWipe());
+      final g = BusinessLedgerAccess(a, BusinessLedgerAction.values.toSet());
+      await store.withLedger(g, () => a, (l) => l.createAccount(g, commandId: _id(),
+          bankName: 'Bank X', accountName: 'New', accountNumber: '2', currency: 'SAR', openingMinor: 50000));
+      await store.add(a, DirectoryPartyKind.customer, name: 'نورة');
+    });
+    await restoreFrom('bkh-device');
+    expect(shows(_t('bk2Err_not_empty')), isFalse);
+    expect(find.text(_t('bk2Restored')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await settle(tester, () => find.byKey(const Key('motion-close')).evaluate().isEmpty);
+
+    // 3) The same again, from FYONA SERVER and from the device: nothing
+    //    is added a second time and no balance is doubled.
+    for (final source in ['', 'bkh-cloud', 'bkh-device']) {
+      if (source.isNotEmpty) {
+        await restoreFrom(source);
+        expect(shows(_t('bk2AlreadyRestored')), isTrue, reason: source);
+        await settle(tester, () => find.byKey(const Key('motion-close')).evaluate().isEmpty);
+      }
+      expect(await tester.runAsync(() => customers(a)), ['عميل أ', 'نورة']..sort(), reason: source);
+      expect(await tester.runAsync(() => customers(b)), ['عميل ب'], reason: source);
+      expect(await tester.runAsync(() => till(a, 'Cash')), 150000, reason: source);
+      expect(await tester.runAsync(() => till(a, 'Bank X')), 50000, reason: source);
+      expect(await tester.runAsync(() => till(b, 'Cash')), 150000, reason: source);
+    }
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('the whole account comes back whatever branch is open: a branch switch (or «All branches») mid-way does not stop it',
       (tester) async {
     final c = await open(tester);
