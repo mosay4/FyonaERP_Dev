@@ -547,6 +547,11 @@ class _SmartImportPageState extends ConsumerState<SmartImportPage> {
         final s = _session!;
         final imp = _importer(await _reg());
         final existing = await imp.existingNames();
+        final negative = await imp.allowsNegative();
+        if (negative != s.allowNegative) {
+          s.allowNegative = negative;
+          s.reviews.clear();
+        }
         // What this branch already has from this same file: shown as
         // "already in FYONA", never as an error, and never added twice.
         final imported = <String, Set<int>>{
@@ -1471,7 +1476,7 @@ class _SectionTitle extends StatelessWidget {
 }
 
 class _Note extends StatelessWidget {
-  const _Note({required this.text, required this.color, required this.icon});
+  const _Note({super.key, required this.text, required this.color, required this.icon});
   final String text;
   final Color color;
   final IconData icon;
@@ -2298,6 +2303,15 @@ class _ImportReviewViewState extends State<ImportReviewView> {
               ].join('\n'),
           }, _statusColor[_status]!),
         ),
+      if (_status == RowStatus.add && r.rows.any((x) => x.accepted && x.droppedMinor > 0))
+        Padding(
+          padding: const EdgeInsets.fromLTRB(10, 8, 10, 0),
+          child: _Note(
+              key: const Key('si-balance-banner'),
+              text: _t('siBalBanner', {'n': '${r.rows.where((x) => x.accepted && x.droppedMinor > 0).length}'}),
+              color: _amber,
+              icon: Icons.account_balance_wallet_rounded),
+        ),
       if (reasons.length > 1)
         Padding(
           padding: const EdgeInsets.fromLTRB(10, 6, 10, 0),
@@ -2444,7 +2458,9 @@ class _ImportReviewViewState extends State<ImportReviewView> {
             : ListView.builder(
                 key: const Key('si-rows'),
                 padding: const EdgeInsets.fromLTRB(10, 2, 10, 16),
-                itemExtent: 92,
+                // Fixed height (fast on 100 000 rows) unless a row carries
+                // the balance notice, which needs its whole text.
+                itemExtent: _shown.any((x) => x.accepted && x.droppedMinor > 0) ? null : 92,
                 itemCount: _shown.length,
                 itemBuilder: (context, i) => _card(_shown[i]),
               ),
@@ -2522,8 +2538,64 @@ class _ImportReviewViewState extends State<ImportReviewView> {
   }
 
   String _note(ReviewRow row) => row.accepted
-      ? [for (final w in row.warnings) if (w != 'multi_currency') _t('siIssue_$w')].join(' · ')
+      ? [
+          for (final w in row.warnings)
+            if (w != 'multi_currency' && !(row.droppedMinor > 0 && (w == 'opposite_balance' || w == 'negative_dropped')))
+              _t('siIssue_$w'),
+        ].join(' · ')
       : [for (final x in row.reasons.isEmpty ? ['rejected_by_user'] : row.reasons) _t('siIssue_$x')].join(' · ');
+
+  /// A card or an account added WITHOUT the balance of the old program
+  /// (owner, 30-11): what the old program says (how much, which way), why
+  /// it was not saved, and how to add it — in everyday words, in full.
+  Widget? _balanceCallout(ReviewRow row) {
+    if (!row.accepted || row.droppedMinor <= 0) return null;
+    final amount = '${(row.droppedMinor / 100).toStringAsFixed(2)} ${_cur(row)}';
+    final account = r.target == ImportTarget.accounts;
+    final what = account ? 'account' : (row['kind'] == null ? r.defaultKind : (_kindLabel(row) ?? r.defaultKind));
+    return Container(
+      key: Key('si-balance-${row.row}'),
+      margin: const EdgeInsets.only(top: 6),
+      padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+      decoration: BoxDecoration(
+        color: _amber.withValues(alpha: .08),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: _amber.withValues(alpha: .35)),
+      ),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Container(
+          width: 28,
+          height: 28,
+          decoration: BoxDecoration(color: _amber.withValues(alpha: .16), shape: BoxShape.circle),
+          child: const Icon(Icons.account_balance_wallet_rounded, size: 16, color: _amber),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(_t('siBal_$what', {'amount': amount}),
+                style: TextStyle(fontFamily: _font, fontSize: 12.5, height: 1.55, fontWeight: FontWeight.w700, color: AppColors.textPrimary)),
+            const SizedBox(height: 4),
+            Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Icon(Icons.lightbulb_rounded, size: 14, color: _info),
+              const SizedBox(width: 4),
+              Expanded(
+                child: Text(_t(account ? 'siBalHow_account' : 'siBalHow_party'),
+                    style: const TextStyle(fontFamily: _font, fontSize: 12, height: 1.5, fontWeight: FontWeight.w700, color: _info)),
+              ),
+            ]),
+          ]),
+        ),
+      ]),
+    );
+  }
+
+  /// customer / supplier of a row whose file says it per row.
+  String? _kindLabel(ReviewRow row) {
+    final k = importFold(row['kind'] ?? '');
+    if (k.contains('مورد') || k.contains('supplier') || k.contains('vendor')) return 'supplier';
+    if (k.contains('عميل') || k.contains('customer') || k.contains('client')) return 'customer';
+    return null;
+  }
 
   IconData get _sectionIcon => switch (r.target) {
         ImportTarget.products => Icons.inventory_2_rounded,
@@ -2602,6 +2674,7 @@ class _ImportReviewViewState extends State<ImportReviewView> {
                                 color: st == RowStatus.add ? _yellow : c)),
                       ),
                     ]),
+                  ?_balanceCallout(row),
                 ]),
               ),
               Icon(Icons.chevron_right_rounded, color: AppColors.textSecondary, size: 20),

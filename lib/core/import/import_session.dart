@@ -32,6 +32,9 @@ class ImportSession {
   /// Names / codes already in the FYONA branch (the "exists" check).
   Set<String> existing = const {};
 
+  /// The branch allows balances below zero (an account keeps one).
+  bool allowNegative = false;
+
   /// Per table: file rows this branch already has from an earlier import
   /// of this same file (they show as "already in FYONA").
   Map<String, Set<int>> imported = const {};
@@ -175,6 +178,7 @@ class ImportSession {
           partyParts: party,
           currencyCodes: context.currencyCodes,
           imported: imported[a.table.name] ?? const {},
+          allowNegative: allowNegative,
           onRows: (n) => onRows?.call(a.table.name, n));
       } on ImportRejected catch (e) {
         if (e.code != 'empty') rethrow;

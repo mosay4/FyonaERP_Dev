@@ -117,6 +117,17 @@ class BusinessImporter {
   static const _ns = '6a4d3f1e-9b2c-4f7a-8e5d-1c0b9a8f7e6d';
   static const _uuid = Uuid();
 
+  /// Whether this branch allows balances below zero (an imported account
+  /// keeps its negative balance then).
+  Future<bool> allowsNegative() async {
+    final g = BusinessLedgerAccess(access, {BusinessLedgerAction.changeNegativePolicy});
+    try {
+      return await store.withLedger<bool?>(g, () => access, (l) => l.savedAllowNegative(g)) ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
   BusinessLedgerAccess get _grant => BusinessLedgerAccess(access, {
         BusinessLedgerAction.createDebt,
         BusinessLedgerAction.readDebt,
@@ -303,13 +314,14 @@ class BusinessImporter {
           // Cash: FYONA's one «كاش» account per currency; the balance is a
           // deposit into it (FYONA's way of adding to an existing account).
           final cashId = await row(r.row, () => _cashAccount(g, r.currency));
-          if (cashId != null && r.amountMinor > 0) {
+          if (cashId != null && r.amountMinor != 0) {
+            // Below zero (only when the branch allows it): taken out.
             final moved = await row(r.row, () => store.withLedger(g, () => access, (l) => l.move(
                   g,
                   commandId: cmd,
                   accountId: cashId,
-                  amountMinor: r.amountMinor,
-                  withdraw: false,
+                  amountMinor: r.amountMinor.abs(),
+                  withdraw: r.amountMinor < 0,
                   description: 'رصيد مستورد — ${r.name}',
                 )));
             if (moved != null) {
@@ -328,12 +340,28 @@ class BusinessImporter {
                 accountNumber: r.number,
                 iban: r.iban,
                 currency: r.currency,
-                openingMinor: r.amountMinor,
+                openingMinor: r.amountMinor > 0 ? r.amountMinor : 0,
                 // As the banks screen: one account per bank, currency and type.
                 managed: true,
               )));
+          var opening = cmd;
+          if (res != null && r.amountMinor < 0) {
+            // Below zero (only when the branch allows it): an account opens
+            // at zero in FYONA, then the amount is taken out of it — its
+            // own import movement (undo knows it as the opening).
+            opening = _rowCommand(id, r.row, 'account-below-zero');
+            final moved = await row(r.row, () => store.withLedger(g, () => access, (l) => l.move(
+                  g,
+                  commandId: opening,
+                  accountId: '${res['id']}',
+                  amountMinor: -r.amountMinor,
+                  withdraw: true,
+                  description: 'رصيد مستورد — ${r.name}',
+                )));
+            if (moved == null) opening = cmd;
+          }
           if (res != null) items.add({
-            'batch_id': id, 'kind': 'account', 'entity_id': '${res['id']}', 'opening_id': cmd, 'row_no': r.row,
+            'batch_id': id, 'kind': 'account', 'entity_id': '${res['id']}', 'opening_id': opening, 'row_no': r.row,
           });
         }
         if (++done % 200 == 0 || done == total) {
@@ -467,13 +495,15 @@ class BusinessImporter {
     // Cash deposits are taken back out of «كاش» (refused when that money
     // has been spent since).
     for (final i in cash) {
+      final amount = i['amount_minor'] as int;
       try {
         await store.withLedger(g, () => access, (l) => l.move(
               g,
               commandId: _uuid.v5(_ns, 'undo|$id|${i['entity_id']}'),
               accountId: '${i['opening_id']}',
-              amountMinor: i['amount_minor'] as int,
-              withdraw: true,
+              amountMinor: amount.abs(),
+              // A balance below zero was taken out: it goes back in.
+              withdraw: amount > 0,
               description: 'تراجع عن رصيد مستورد',
             ));
       } on BusinessLedgerError {

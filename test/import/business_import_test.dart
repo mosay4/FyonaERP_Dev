@@ -84,7 +84,7 @@ void main() {
       'محمد علي,عميل,0500000001,"1,250.50",0,SAR\n'
       'مؤسسة الأمل,مورد,0500000002,0,٧٥٠,ريال سعودي\n'
       'سالم,عميل,,0,0,SAR\n'
-      'خالد,عميل,,0,100,SAR\n' // a credit balance: listed, not guessed
+      'خالد,عميل,,0,100,SAR\n' // the other way round: the card comes in, its balance does not (said so)
       'محمد علي,عميل,,5,0,SAR\n' // same name twice in the file
       ',عميل,,9,0,SAR\n' // no name
       'نوال,شريك,,1,0,SAR\n'; // unknown kind
@@ -96,9 +96,9 @@ void main() {
     final imp = importer();
     final p = await buildImportPreview(t, ImportTarget.parties, mapping, existing: await imp.existingNames(), defaultCurrency: 'SAR');
     expect(p.rows, 7);
-    expect(p.ready, 3);
+    expect(p.ready, 4);
     expect({for (final i in p.issues) i.row: i.code},
-        {4: 'credit_balance', 5: 'duplicate_in_file', 6: 'missing_name', 7: 'bad_kind'});
+        {5: 'duplicate_in_file', 6: 'missing_name', 7: 'bad_kind'});
     expect(p.totals, {'customer': {'SAR': 125050}, 'supplier': {'SAR': 75000}});
     final batch = await imp.apply(p, fileSha: sha, fileName: 'customers.csv');
     final a = await debts(DirectoryPartyKind.customer, 'محمد علي');
@@ -106,10 +106,11 @@ void main() {
     expect(jsonEncode(a), contains('125050'));
     expect(jsonEncode(await debts(DirectoryPartyKind.supplier, 'مؤسسة الأمل')), contains('75000'));
     expect(await debts(DirectoryPartyKind.customer, 'سالم'), isEmpty); // zero: card only
+    expect(await debts(DirectoryPartyKind.customer, 'خالد'), isEmpty); // the other way round: card only
     final b = (await registry.batches(scope.branchId)).single;
     expect(b['id'], batch);
     expect(b['status'], 'done');
-    expect(b['rows_done'], 3);
+    expect(b['rows_done'], 4);
 
     // The same file again: refused. With the registry lost (new phone,
     // restored ledger), the ledger's own command ids still prevent doubles.
@@ -118,14 +119,59 @@ void main() {
     final fresh = await ImportRegistry.open('${dir.path}/imports-2.sqlite', '');
     await importer(fresh).apply(p, fileSha: sha, fileName: 'customers.csv');
     await fresh.close();
-    expect((await store.search(scope, DirectoryPartyKind.customer, '')).length, 2);
+    expect((await store.search(scope, DirectoryPartyKind.customer, '')).length, 3);
     expect((await debts(DirectoryPartyKind.customer, 'محمد علي')).length, 1);
 
     // Undo the batch: cards and opening debts gone, nothing else touched.
-    expect(await imp.undo(batch), 3);
+    expect(await imp.undo(batch), 4);
     expect(await store.search(scope, DirectoryPartyKind.customer, ''), isEmpty);
     expect(await store.search(scope, DirectoryPartyKind.supplier, ''), isEmpty);
     await expectLater(imp.undo(batch), throwsA(isA<ImportRefused>().having((e) => e.code, 'code', 'already_undone')));
+  });
+
+  test('a balance the other way round or below zero never keeps a card or an account out (owner, 30-11)', () async {
+    // A supplier who owes YOU (the old program said «عليه»), a customer
+    // YOU owe: the cards come in without that balance, with how much and
+    // which way said on the row.
+    final (t, sha) = await file('parties.csv', 'الاسم,النوع,مدين,دائن\nمورد عكسي,مورد,50000,0\nعميل عكسي,عميل,0,1200\nعميل عادي,عميل,300,0\n');
+    final imp = importer();
+    final review = await ImportReview.load(t, ImportTarget.parties, autoMapColumns(ImportTarget.parties, t.columns),
+        defaultCurrency: 'SAR', existing: await imp.existingNames());
+    expect(review.acceptedCount, 3);
+    final byName = {for (final r in review.rows) r['name']: r};
+    expect(byName['مورد عكسي']!.warnings, contains('opposite_balance'));
+    expect(byName['مورد عكسي']!.droppedMinor, 5000000);
+    expect(byName['عميل عكسي']!.droppedMinor, 120000);
+    expect(byName['عميل عادي']!.droppedMinor, 0);
+    final p = review.toPreview();
+    expect({for (final x in p.parties) x.name: x.amountMinor}, {'مورد عكسي': 0, 'عميل عكسي': 0, 'عميل عادي': 30000});
+    await imp.apply(p, fileSha: sha, fileName: 'parties.csv');
+    expect((await store.search(scope, DirectoryPartyKind.supplier, '')).map((x) => x.name), ['مورد عكسي']);
+    expect(await debts(DirectoryPartyKind.supplier, 'مورد عكسي'), isEmpty);
+    expect(await debts(DirectoryPartyKind.customer, 'عميل عكسي'), isEmpty);
+
+    // Accounts below zero: at zero (said so) while the branch does not
+    // allow it; with their balance when it does — and undo puts it back.
+    final (a, shaA) = await file('accounts.csv', 'الاسم,البنك,الرصيد\nالصندوق,,-18600\nحساب الكريمي,الكريمي,-250\nبنك عادي,البلاد,100\n');
+    final map = autoMapColumns(ImportTarget.accounts, a.columns);
+    final off = await ImportReview.load(a, ImportTarget.accounts, map, defaultCurrency: 'SAR');
+    expect(off.acceptedCount, 3);
+    expect({for (final r in off.rows) r['name']: (r.warnings.contains('negative_dropped'), r.droppedMinor)},
+        {'الصندوق': (true, 1860000), 'حساب الكريمي': (true, 25000), 'بنك عادي': (false, 0)});
+    expect({for (final x in off.toPreview().accounts) x.bank: x.amountMinor}, {'كاش': 0, 'الكريمي': 0, 'البلاد': 10000});
+    await store.withLedger(grant, () => scope, (l) => l.setAllowNegative(grant, true));
+    expect(await imp.allowsNegative(), isTrue);
+    final on = await ImportReview.load(a, ImportTarget.accounts, map, defaultCurrency: 'SAR', allowNegative: true);
+    expect(on.rows.every((r) => r.droppedMinor == 0), isTrue);
+    expect(on.rows.where((r) => r.warnings.contains('negative_kept')).length, 2);
+    final batch = await imp.apply(on.toPreview(), fileSha: shaA, fileName: 'accounts.csv');
+    Future<Map<String, int>> balances() async => {
+          for (final x in await store.withLedger(grant, () => scope, (l) => l.accounts(grant))) '${x['bank_name']}': x['balance_minor'] as int,
+        };
+    expect(await balances(), {'كاش': -1860000, 'الكريمي': -25000, 'البلاد': 10000});
+    await imp.undo(batch);
+    expect((await balances())['كاش'], 0);
+    expect((await balances()).containsKey('الكريمي'), isFalse);
   });
 
   test('undo is refused once something happened to what the batch created', () async {

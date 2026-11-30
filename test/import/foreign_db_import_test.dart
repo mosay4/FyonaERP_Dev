@@ -181,7 +181,8 @@ void main() {
     expect(customers.refusedByReason['other_branch'], e.customersOtherBranch);
     expect(customers.rows.where((x) => x.accepted && x.more.isNotEmpty).length, e.multiCurrency);
     expect(customers.toPreview().parties.where((x) => x.more.isNotEmpty).length, e.multiCurrency);
-    expect(customers.refusedByReason['credit_balance'] ?? 0, e.credit);
+    expect(customers.rows.where((x) => x.accepted && x.warnings.contains('opposite_balance')).length, e.credit);
+    expect(customers.refusedByReason['credit_balance'], isNull);
     expect(customers.toPreview().totals['customer']?['SAR'] ?? 0, e.customerTotalMinor);
     expect(r('suppliers').toPreview().totals['supplier']?['SAR'], e.supplierTotalMinor);
     final accounts = [...r('cash_boxes').toPreview().accounts, ...r('bank_accounts').toPreview().accounts];

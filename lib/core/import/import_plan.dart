@@ -469,6 +469,12 @@ class ReviewRow {
   /// A customer's / supplier's balances in other currencies (currency as
   /// the file names it — null: the chosen one — and minor units).
   List<(String?, int)> more = const [];
+
+  /// The balance of the file that is NOT saved with this row (minor units):
+  /// a card whose balance is on the other side (the customer is owed, the
+  /// supplier owes), or an account below zero while FYONA does not allow
+  /// it. The card / account itself is still added (owner, 30-11).
+  int droppedMinor = 0;
   bool get accepted => reasons.isEmpty && !rejectedByUser;
   String? operator [](String field) => values[field];
 
@@ -517,6 +523,9 @@ class ImportReview {
 
   /// Pictures stored inside the (SQLite) file itself.
   bool blobImages = false;
+
+  /// The branch allows balances below zero (accounts keep them then).
+  bool allowNegative = false;
   final rows = <ReviewRow>[];
 
   static Future<ImportReview> load(
@@ -535,10 +544,12 @@ class ImportReview {
     Map<String, String> currencyCodes = const {},
     void Function(int rows)? onRows,
     Set<int> imported = const {},
+    bool allowNegative = false,
   }) async {
     final r = ImportReview._(table, target, Map.of(mapping), defaultKind, defaultCurrency, existing,
         {for (final b in branches) importFold(b)}, {for (final i in images) i.toLowerCase()}, enabledCurrencies)
       ..blobImages = blobImages
+      ..allowNegative = allowNegative
       ..currencyCodes = currencyCodes
       ..imported = imported;
     final idx = {for (final e in r.mapping.entries) e.key: table.columns.indexOf(e.value)}..removeWhere((_, v) => v < 0);
@@ -729,10 +740,19 @@ class ImportReview {
       if (r.joinProblem != null) reasons.add(r.joinProblem!);
       if (target == ImportTarget.accounts) {
         final m = _money(r['balance'], warnings);
+        r.droppedMinor = 0;
         if (m == null) {
           reasons.add('bad_number');
         } else if (m < 0) {
-          reasons.add('credit_balance');
+          // Below zero: kept when the branch allows it, else the account
+          // comes in at zero and the merchant is told (owner, 30-11: an
+          // account is never refused for its balance).
+          if (allowNegative) {
+            warnings.add('negative_kept');
+          } else {
+            warnings.add('negative_dropped');
+            r.droppedMinor = -m;
+          }
         }
         // An account always has a currency in FYONA.
         final cur = _currencyCheck(r['currency'], reasons, needed: true);
@@ -758,13 +778,16 @@ class ImportReview {
         final amount = _amountOf(r, kind ?? defaultKind, warnings);
         if (amount == null) {
           reasons.add('bad_number');
-        } else if (amount < 0) {
-          reasons.add('credit_balance');
         }
+        // A balance on the other side (the customer is owed, the supplier
+        // owes): the card comes in WITHOUT it and the merchant is told how
+        // much and which way (owner, 30-11: never a card refused for it).
+        r.droppedMinor = amount != null && amount < 0 ? -amount : 0;
+        if (r.droppedMinor > 0) warnings.add('opposite_balance');
         // A balance needs its currency; a card without one does not.
-        final main = _currencyCheck(r['currency'], reasons, needed: (amount ?? 0) != 0);
+        final main = _currencyCheck(r['currency'], reasons, needed: (amount ?? 0) > 0);
         for (final (c, minor) in r.more) {
-          if (minor < 0) reasons.add('credit_balance');
+          if (minor < 0 && !warnings.contains('opposite_balance')) warnings.add('opposite_balance');
           final other = _currencyCheck(c, reasons, needed: true);
           if (other != null && other == main && !warnings.contains('merged_currency')) warnings.add('merged_currency');
         }
@@ -977,6 +1000,9 @@ class ImportReview {
     return null;
   }
 
+  /// An account's balance as saved: below zero only when allowed.
+  int _kept(int minor) => minor < 0 && !allowNegative ? 0 : minor;
+
   int? _amountOf(ReviewRow r, String kind, [List<String>? warnings]) {
     final bal = r['balance'], dr = r['debit'], cr = r['credit'];
     final w = warnings ?? <String>[];
@@ -1005,16 +1031,18 @@ class ImportReview {
         final cash = importIsCash(name, r['bank']);
         final clean = name.length > importNameMax ? name.substring(0, importNameMax) : name;
         p.accounts.add(AccountImportRow(r.row, cash ? 'حساب الكاش' : clean, cash ? 'كاش' : (r['bank'] ?? clean).trim(),
-            cash ? 'CASH' : (r['number'] ?? ''), cash ? null : r['iban'], _money(r['balance'], [])!, cur(r['currency'])!,
+            cash ? 'CASH' : (r['number'] ?? ''), cash ? null : r['iban'], _kept(_money(r['balance'], [])!), cur(r['currency'])!,
             cash: cash));
       } else if (target == ImportTarget.parties) {
         final kind = _kindOf(r)!;
         final amount = _amountOf(r, kind)!;
-        // Balances per currency (the same currency twice is added up).
+        // Balances per currency (the same currency twice is added up). A
+        // balance on the other side is not saved (the card is).
         final byCur = <String, int>{};
         final main = cur(r['currency']);
-        if (amount != 0) byCur[main!] = amount;
+        if (amount > 0) byCur[main!] = amount;
         for (final (c, minor) in r.more) {
+          if (minor <= 0) continue;
           final code = cur(c)!;
           byCur[code] = (byCur[code] ?? 0) + minor;
         }

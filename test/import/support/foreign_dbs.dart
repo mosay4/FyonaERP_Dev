@@ -216,7 +216,9 @@ Future<ShopExpect> buildShopDb(String path, {int products = 5500, int customers 
       continue;
     }
     if (total < 0) {
+      // The other way round: the card comes in without its balance.
       e.credit++;
+      e.customersOk++;
       continue;
     }
     if (!seenCust.add(name)) {

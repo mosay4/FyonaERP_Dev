@@ -165,6 +165,31 @@ void main() {
     expect(saraAsked, asked, reason: 'Sara is not called without the internet');
   });
 
+  testWidgets('a card added without its balance says how much, which way and how to add it, in plain words', (tester) async {
+    final dir = Directory.systemTemp.createTempSync('fyona-si-bal-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final f = File('${dir.path}/s.csv')..writeAsStringSync('الاسم,مدين,دائن\nمورد عكسي,50000,0\nمورد عادي,0,700\n');
+    final review = (await tester.runAsync(() async {
+      final t = (await readImportFile(f)).single;
+      return ImportReview.load(t, ImportTarget.parties, autoMapColumns(ImportTarget.parties, t.columns),
+          defaultKind: 'supplier', defaultCurrency: 'SAR');
+    }))!;
+    expect(review.acceptedCount, 2, reason: 'never refused for its balance');
+    await tester.runAsync(() => AppLocalizations.preload('ar'));
+    await tester.pumpWidget(MaterialApp(
+      locale: const Locale('ar'),
+      supportedLocales: AppLocalizations.supportedLocales,
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      home: Scaffold(body: ImportReviewView(review: review, onChanged: () {})),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('si-balance-banner')), findsOneWidget);
+    expect(find.byKey(const Key('si-balance-1')), findsOneWidget);
+    expect(find.byKey(const Key('si-balance-2')), findsNothing);
+    expect(find.textContaining('هذا المورد عليه لك 50000.00'), findsOneWidget);
+    expect(find.textContaining('«الديون» ← «إضافة دين»'), findsOneWidget);
+  });
+
   testWidgets('review of 5 000 rows: cards in clear groups, the reason on each, edit in a sheet and bulk choices', (tester) async {
     final dir = Directory.systemTemp.createTempSync('fyona-si-review-');
     addTearDown(() => dir.deleteSync(recursive: true));
