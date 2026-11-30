@@ -144,3 +144,86 @@ def test_agent_accepts_fyona_currency_codes():
     and showed «Sara unavailable»."""
     assert im.AgentIn(message="افحص الملف", currency="YER_NEW", tables=[]).currency == "YER_NEW"
     assert im.AgentIn(message="افحص الملف", tables=[]).currency is None
+
+
+def _fake_sara(monkeypatch, answer, delay=0.0):
+    """Sara's model replaced: answers [answer] after [delay] seconds."""
+    import asyncio
+    from types import SimpleNamespace
+
+    from app.domain.services import ai_router
+
+    class R:
+        api_key = "k"
+        model = "m"
+
+    calls = []
+
+    class Completions:
+        async def create(self, **kw):
+            text = kw["messages"][1]["content"]
+            calls.append(json.loads(text) if text.startswith("{") else text)
+            await asyncio.sleep(delay)
+            if isinstance(answer, Exception):
+                raise answer
+            return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(answer)))])
+
+    class Client:
+        chat = SimpleNamespace(completions=Completions())
+
+        def with_options(self, **kw):
+            return self
+
+    monkeypatch.setattr(ai_router, "route", lambda *a, **k: R())
+    monkeypatch.setattr(ai_router, "build_client", lambda r: Client())
+    return calls
+
+
+def test_schema_is_kept_alive_while_sara_thinks(monkeypatch):
+    """Owner, 30-11: the QA proxy waited 25 s for the answer's headers and
+    cut Sara off («تعذّر الوصول إلى سارة»). The answer starts at once, a
+    space every few seconds keeps the line alive, then the JSON."""
+    monkeypatch.setattr(im, "_KEEPALIVE", 0.05)
+    calls = _fake_sara(monkeypatch, {"tables": [{"name": "Accounts", "role": "customers", "mapping": {"name": "Acc_name"}}]},
+                       delay=0.3)
+    profile = [{"name": "Acc_name", "kind": "text", "filled": 1.0, "distinct": 22, "top": ["العملاء"]}]
+    r = _client().post("/api/v1/ai/import-schema", json={"tables": [
+        {"name": "Accounts", "columns": ["acc_id", "Acc_name"], "sample": [["1", "الصندوق"]], "rows": 22,
+         "profile": profile, "links": {"main_box_id": "Boxes.box_id"}, "system_role": "history", "system_reason": "merged"}]})
+    assert r.status_code == 200
+    assert r.text.startswith(" ") and r.text.count(" ") >= 3, "kept alive before the answer"
+    body = json.loads(r.text)
+    assert body["success"] is True
+    assert body["data"]["tables"] == [{"name": "Accounts", "role": "customers", "mapping": {"name": "Acc_name"}, "link": None}]
+    # Sara read the measurements over every row and the verified links.
+    sent = calls[0]["tables"][0]
+    assert sent["rows"] == 22 and sent["columns_measured_over_all_rows"][0]["distinct"] == 22
+    assert sent["links_checked_on_all_rows"] == {"main_box_id": "Boxes.box_id"}
+    assert sent["system_reading"] == {"role": "history", "reason": "merged"}
+
+
+def test_schema_failure_after_the_start_is_said_in_the_body(monkeypatch):
+    monkeypatch.setattr(im, "_KEEPALIVE", 0.05)
+    _fake_sara(monkeypatch, RuntimeError("provider said: secret customer name"), delay=0.1)
+    r = _client().post("/api/v1/ai/import-schema", json={"tables": [{"name": "t", "columns": ["a"]}]})
+    assert r.status_code == 200
+    body = json.loads(r.text)
+    assert body["success"] is False and body["detail"]["code"] == "sara_unavailable"
+    assert "secret" not in r.text
+
+
+def test_schema_takes_every_table_of_a_big_database(monkeypatch):
+    monkeypatch.setattr(im, "_KEEPALIVE", 0.05)
+    calls = _fake_sara(monkeypatch, {"tables": []})
+    tables = [{"name": f"t{i}", "columns": ["a"]} for i in range(40)]
+    r = _client().post("/api/v1/ai/import-schema", json={"tables": tables})
+    assert json.loads(r.text)["success"] is True
+    assert sorted(t["name"] for c in calls for t in c["tables"]) == sorted(f"t{i}" for i in range(40))
+
+
+def test_agent_is_kept_alive_too(monkeypatch):
+    monkeypatch.setattr(im, "_KEEPALIVE", 0.05)
+    _fake_sara(monkeypatch, {"reply": "تم", "ops": []}, delay=0.2)
+    r = _client().post("/api/v1/ai/import-agent", json={"message": "افحص", "tables": []})
+    assert r.status_code == 200 and r.text.startswith(" ")
+    assert json.loads(r.text)["data"]["reply"] == "تم"

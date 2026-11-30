@@ -1,5 +1,6 @@
 import 'import_plan.dart';
 import 'import_source.dart';
+import 'import_structure.dart';
 
 /// Smart import, the whole file as ONE connected database: what every
 /// table is, which column is which field, and how tables point at each
@@ -87,7 +88,8 @@ class TableAnalysis {
   String? reason;
   double confidence;
 
-  /// 'rules' (deterministic), 'sara' or 'user'.
+  /// 'rules' (deterministic), 'structure' (read from the database's own
+  /// structure: import_structure.dart), 'sara' or 'user'.
   String by;
 }
 
@@ -212,13 +214,20 @@ class ImportContext {
 
   /// The file's main branch (display name), when it says which one it is.
   String? mainBranch;
+
+  /// The file's local currency, when its currencies table says so.
+  String? fileCurrency;
 }
 
 /// Analyses every table of the file.
 Future<List<TableAnalysis>> analyzeImportSchema(List<ImportTable> tables, {ImportContext? context}) async {
   final out = <TableAnalysis>[];
-  for (final t in tables) {
-    out.add(await _classify(t));
+  // The file read as an accounting database first (a chart of accounts,
+  // its journal, the invoice lines); every other table by the rules.
+  final s = await understandImportStructure(tables);
+  context?.fileCurrency = s.fileCurrency;
+  for (final t in s.tables) {
+    out.add(s.decided[t.name] ?? await _classify(t));
   }
   await linkImportSchema(out, context: context);
   return out;
@@ -767,7 +776,7 @@ Future<PartyParts> joinPartyParts(List<TableAnalysis> all, ImportTable parties,
 Future<int> applySaraSchema(List<TableAnalysis> all, List<Map<String, dynamic>> answers,
     {ImportContext? context, bool everything = false}) async {
   var applied = 0;
-  for (final a in all.where((a) => a.by != 'user' && (everything || a.role == TableRole.unknown || a.confidence < .9))) {
+  for (final a in all.where((a) => a.by != 'user' && a.by != 'structure' && (everything || a.role == TableRole.unknown || a.confidence < .9))) {
     final ans = answers.where((x) => x['name'] == a.table.name).firstOrNull;
     if (ans == null) continue;
     final role = TableRole.values.where((r) => r.name == ans['role']).firstOrNull;

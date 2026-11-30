@@ -9,6 +9,7 @@ import '../../../features/core_business/data/local_directory/directory_database.
 import '../../../features/core_business/data/local_directory/directory_pilot.dart';
 import '../../../features/personal/di/personal_providers.dart';
 import '../../config/app_config.dart';
+import '../../utils/time_format.dart';
 import '../../localization/app_localizations.dart';
 import '../../theme/app_colors.dart';
 import '../backup_bridges.dart';
@@ -338,9 +339,8 @@ class _ContinuousBackupPageState extends ConsumerState<ContinuousBackupPage> {
 
   String _when(int? ms) {
     if (ms == null) return _t('bk2Never');
-    final d = DateTime.fromMillisecondsSinceEpoch(ms).toLocal();
-    String two(int n) => n.toString().padLeft(2, '0');
-    return '${d.year}-${two(d.month)}-${two(d.day)} ${two(d.hour)}:${two(d.minute)}';
+    // The phone's own 12 / 24-hour clock.
+    return formatDateTimeDisplay(DateTime.fromMillisecondsSinceEpoch(ms).toLocal(), datePattern: 'yyyy-MM-dd', context: context);
   }
 
   @override

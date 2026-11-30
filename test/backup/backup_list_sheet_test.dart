@@ -5,8 +5,19 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fyona_flutter/core/backup/presentation/backup_list_sheet.dart';
 import 'package:fyona_flutter/core/localization/app_localizations.dart';
+import 'package:fyona_flutter/core/utils/time_format.dart';
 
 void main() {
+  test('a copy\'s time follows the phone\'s clock: 24-hour, or 12-hour with ص / م (AM / PM)', () {
+    final d = DateTime(2026, 11, 30, 15, 5);
+    addTearDown(() => debugUse24HourOverride = null);
+    debugUse24HourOverride = true;
+    expect(backupWhen(d), '2026/11/30  15:05');
+    debugUse24HourOverride = false;
+    expect(backupWhen(d), anyOf('2026/11/30  3:05 م', '2026/11/30  3:05 PM'));
+    expect(backupWhen(DateTime(2026, 11, 30, 0, 40)), anyOf('2026/11/30  12:40 ص', '2026/11/30  12:40 AM'));
+  });
+
   testWidgets('select backups and delete them', (tester) async {
     await tester.runAsync(() => AppLocalizations.preload('ar'));
     final items = [

@@ -8,6 +8,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../features/core_business/presentation/widgets/business_online_gate.dart';
 import '../../../features/auth/presentation/widgets/app_pin_sheet.dart';
 import '../../../features/branches/data/branch_api.dart';
 import '../../../features/branches/data/branch_scope.dart';
@@ -46,6 +47,10 @@ const _red = Color(0xFFC62828);
 const _yellow = Color(0xFFB7791F);
 const _green = Color(0xFF2E7D32);
 const _blue = Color(0xFF37474F);
+
+/// Information (blue) and «not added here» (amber) notices.
+const _info = Color(0xFF1E5AA8);
+const _amber = Color(0xFFB45309);
 
 /// Final confirmation before an import or an undo (fingerprint or the
 /// app's PIN). Replaceable in tests.
@@ -382,6 +387,9 @@ class _SmartImportPageState extends ConsumerState<SmartImportPage> {
   Future<void> _saraCheck() async {
     final s = _session;
     if (s == null || _sara == _SaraState.working || _busy) return;
+    // Sara needs the internet (the rest of the import never does): the
+    // app's own «no internet» notice, before her scan starts (owner, 30-11).
+    if (!await ensureBusinessOnline(context) || !mounted) return;
     setState(() => _sara = _SaraState.working);
     final ans = await SaraScan.run<List<Map<String, dynamic>>?>(
       context,
@@ -564,7 +572,11 @@ class _SmartImportPageState extends ConsumerState<SmartImportPage> {
               if (c != null && _enabled.contains(c)) count[c] = (count[c] ?? 0) + 1;
             }
           }
-          final best = count.entries.fold<MapEntry<String, int>?>(null, (a, e) => a == null || e.value > a.value ? e : a)?.key;
+          // …else the file's own local currency (its currencies table says
+          // which one is local), when the business uses it.
+          final local = s.context.fileCurrency == null ? null : importCurrency(s.context.fileCurrency, null, null, s.enabled);
+          final best = count.entries.fold<MapEntry<String, int>?>(null, (a, e) => a == null || e.value > a.value ? e : a)?.key ??
+              (local != null && _enabled.contains(local) ? local : null);
           if (best != null && best != s.currency) {
             s.setCurrency(best);
             await s.buildReviews();
@@ -849,7 +861,7 @@ class _SmartImportPageState extends ConsumerState<SmartImportPage> {
       ),
       if (needsBranch) ...[
         const SizedBox(height: 6),
-        _Note(text: _t('si4PickBranchFirst'), color: _yellow, icon: Icons.info_outline_rounded),
+        _Note(text: _t('si4PickBranchFirst'), color: _amber, icon: Icons.warning_amber_rounded),
       ],
       const SizedBox(height: 12),
       _primary(
@@ -975,7 +987,7 @@ class _SmartImportPageState extends ConsumerState<SmartImportPage> {
                 onUndoSara: _busy ? null : () => _undoSara(a),
               ),
           ] else
-            _Note(text: _t('si3NothingFound'), color: _yellow, icon: Icons.info_outline_rounded),
+            _Note(text: _t('si3NothingFound'), color: _amber, icon: Icons.search_off_rounded),
           if (excluded.isNotEmpty) ...[
             const SizedBox(height: 6),
             Material(
@@ -1191,10 +1203,7 @@ class _SmartImportPageState extends ConsumerState<SmartImportPage> {
                     if (present > 0)
                       _StatusLine(icon: Icons.verified_rounded, color: _blue, text: _t('si4PresentN', {'n': '$present'})),
                     if (elsewhere > 0)
-                      _StatusLine(
-                          icon: Icons.call_split_rounded,
-                          color: AppColors.textSecondary,
-                          text: _t('si4ElsewhereN', {'n': '$elsewhere'})),
+                      _StatusLine(icon: Icons.call_split_rounded, color: _amber, text: _t('si4ElsewhereN', {'n': '$elsewhere'})),
                     if (no > 0) _StatusLine(icon: Icons.error_outline_rounded, color: _red, text: _t('si3NotAdded', {'n': '$no'})),
                     for (final e in totals.entries)
                       Padding(
@@ -1207,13 +1216,10 @@ class _SmartImportPageState extends ConsumerState<SmartImportPage> {
                 );
               }),
           if (s.reviews.values.any((r) => r.countOf(RowStatus.elsewhere) > 0) && s.sourceBranch != null) ...[
-            _Note(
-                text: _t('si4ElsewhereHow', {'b': s.sourceBranch!}),
-                color: AppColors.textSecondary,
-                icon: Icons.call_split_rounded),
+            _Note(text: _t('si4ElsewhereHow', {'b': s.sourceBranch!}), color: _amber, icon: Icons.call_split_rounded),
             const SizedBox(height: 8),
           ],
-          _Note(text: _t('si3OnlyFour'), color: AppColors.textSecondary, icon: Icons.info_outline_rounded),
+          _Note(text: _t('si3OnlyFour'), color: _info, icon: Icons.info_rounded),
         ]),
       ),
       _BottomBar(
@@ -1469,14 +1475,34 @@ class _Note extends StatelessWidget {
   final String text;
   final Color color;
   final IconData icon;
+  /// A notice of the import window (owner, 30-11: the grey boxes looked
+  /// out of place): its own colour (blue information, amber «not added
+  /// here», red refusal), a round icon badge, a soft tinted card with a
+  /// border of the same colour, and the text in the app's dark ink.
   @override
   Widget build(BuildContext context) => Container(
-        padding: const EdgeInsets.all(10),
-        decoration: BoxDecoration(color: color.withValues(alpha: .10), borderRadius: BorderRadius.circular(14)),
-        child: Row(children: [
-          Icon(icon, size: 18, color: color),
-          const SizedBox(width: 8),
-          Expanded(child: Text(text, style: TextStyle(fontFamily: _font, fontSize: 12.5, fontWeight: FontWeight.w700, color: color))),
+        padding: const EdgeInsets.fromLTRB(12, 12, 14, 12),
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: .07),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: color.withValues(alpha: .30)),
+        ),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Container(
+            width: 34,
+            height: 34,
+            decoration: BoxDecoration(color: color.withValues(alpha: .15), shape: BoxShape.circle),
+            child: Icon(icon, size: 19, color: color),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(text,
+                  style: TextStyle(
+                      fontFamily: _font, fontSize: 13, height: 1.6, fontWeight: FontWeight.w600, color: AppColors.textPrimary)),
+            ),
+          ),
         ]),
       );
 }
@@ -1581,18 +1607,29 @@ class _TableCard extends StatelessWidget {
           ],
           if (skipped) ...[
             const SizedBox(height: 8),
-            Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              const Icon(Icons.warning_amber_rounded, size: 16, color: _yellow),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Text(_t('siWhy_${a.reason ?? 'no_place'}'),
-                    style: const TextStyle(fontFamily: _font, fontSize: 12, color: _yellow, fontWeight: FontWeight.w700, height: 1.5)),
-              ),
-            ]),
+            // A table read to build the others (its accounts, balances or
+            // quantities are in the tables above) is information, not a
+            // warning.
+            () {
+              final (color, icon) = switch (a.reason) {
+                'merged' || 'groups' => (_info, Icons.account_tree_rounded),
+                'read_for_balances' || 'read_for_stock' => (_info, Icons.calculate_rounded),
+                'empty' || 'temp' => (_info, Icons.inbox_rounded),
+                _ => (_yellow, Icons.warning_amber_rounded),
+              };
+              return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Icon(icon, size: 16, color: color),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(_t('siWhy_${a.reason ?? 'no_place'}'),
+                      style: TextStyle(fontFamily: _font, fontSize: 12, color: color, fontWeight: FontWeight.w700, height: 1.5)),
+                ),
+              ]);
+            }(),
           ],
           if (a.role.importable && a.confidence < .9) ...[
             const SizedBox(height: 8),
-            _Note(text: _t('si2CheckColumns'), color: _yellow, icon: Icons.visibility_rounded),
+            _Note(text: _t('si2CheckColumns'), color: _info, icon: Icons.visibility_rounded),
           ],
           if (children.isNotEmpty) ...[
             const SizedBox(height: 10),

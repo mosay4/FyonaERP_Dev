@@ -14,6 +14,7 @@ from typing import List, Literal, Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from ..deps import get_current_user_uuid
@@ -165,14 +166,67 @@ async def import_mapping(body: MappingIn, user_id: UUID = Depends(get_current_us
     return {"success": True, "data": {"mapping": mapping, "source": "sara"}}
 
 
+class ColumnProfile(BaseModel):
+    """What the phone measured over EVERY row of one column (no row is
+    sent): how full, how varied, its kind, and a few of its values."""
+    name: str = Field(max_length=120)
+    kind: str = Field(default="", max_length=10)  # number · text · date · key · empty
+    filled: float = 0
+    distinct: int = 0
+    min: Optional[str] = Field(default=None, max_length=60)
+    max: Optional[str] = Field(default=None, max_length=60)
+    top: List[str] = Field(default_factory=list, max_length=6)
+
+
 class TableIn(BaseModel):
     name: str = Field(max_length=120)
     columns: List[str] = Field(min_length=1, max_length=200)
     sample: List[List[Optional[str]]] = Field(default_factory=list, max_length=5)
+    # The phone's own reading of the WHOLE table (all rows, not a sample).
+    rows: int = 0
+    profile: List[ColumnProfile] = Field(default_factory=list, max_length=200)
+    # column → "table.column" it really points at (values checked on the phone).
+    links: dict = Field(default_factory=dict)
+    system_role: str = Field(default="", max_length=20)
+    system_reason: str = Field(default="", max_length=30)
 
 
 class SchemaIn(BaseModel):
     tables: List[TableIn] = Field(min_length=1, max_length=40)
+
+
+_KEEPALIVE = 5.0
+_SCHEMA_PARALLEL = 6
+
+
+def _streamed(work) -> StreamingResponse:
+    """Answers at once and keeps the line alive while Sara thinks: a space
+    every few seconds (valid before JSON), then the answer. A proxy that
+    waits a fixed time for the answer's headers (the QA proxy waited 25 s;
+    Sara needs longer on a big database) never cuts her off. A failure is
+    the same JSON as an HTTP error: {"success": false, "detail": …}."""
+
+    async def body():
+        task = asyncio.ensure_future(work)
+        try:
+            while True:
+                done, _ = await asyncio.wait({task}, timeout=_KEEPALIVE)
+                if done:
+                    break
+                yield b" "
+            try:
+                result = task.result()
+            except HTTPException as e:  # noqa: PERF203
+                result = {"success": False, "detail": e.detail}
+            except Exception:  # noqa: BLE001 — never echo provider errors
+                result = {"success": False, "detail": {"code": "sara_unavailable", "message": "سارة غير متاحة الآن"}}
+            yield json.dumps(result, ensure_ascii=False).encode()
+        finally:
+            if not task.done():
+                task.cancel()
+
+    return StreamingResponse(body(), media_type="application/json",
+                             headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
 
 
 def validate_schema(raw: object, tables: List[TableIn]) -> list:
@@ -204,11 +258,33 @@ def validate_schema(raw: object, tables: List[TableIn]) -> list:
 
 @router.post("/ai/import-schema", summary="سارة تقترح ما هو كل جدول في ملف الاستيراد")
 async def import_schema(body: SchemaIn, user_id: UUID = Depends(get_current_user_uuid)):
+    from app.domain.services.ai_router import route
+
+    if not route("classify tables", tools=False, base_tokens=1500).api_key:
+        raise HTTPException(503, detail={"code": "sara_unavailable", "message": "سارة غير متاحة الآن"})
+    return _streamed(_import_schema(body))
+
+
+def _outline(t: TableIn) -> dict:
+    out = {"name": t.name[:120], "columns": [str(c)[:80] for c in t.columns],
+           "sample_rows": [[("" if v is None else str(v))[:60] for v in r[: len(t.columns)]] for r in t.sample[:5]]}
+    if t.rows:
+        out["rows"] = t.rows
+    if t.profile:
+        out["columns_measured_over_all_rows"] = [
+            {k: v for k, v in c.model_dump().items() if v not in (None, "", [], 0)} for c in t.profile[:200]]
+    links = {str(k)[:80]: str(v)[:160] for k, v in list(t.links.items())[:40] if isinstance(v, str)}
+    if links:
+        out["links_checked_on_all_rows"] = links
+    if t.system_role:
+        out["system_reading"] = {"role": t.system_role, "reason": t.system_reason}
+    return out
+
+
+async def _import_schema(body: SchemaIn) -> dict:
     from app.domain.services.ai_router import build_client, route
 
-    tables = [{"name": t.name[:120], "columns": [str(c)[:80] for c in t.columns],
-               "sample_rows": [[("" if v is None else str(v))[:60] for v in r[: len(t.columns)]] for r in t.sample[:5]]}
-              for t in body.tables]
+    tables = [_outline(t) for t in body.tables]
     roles = "\n".join(f"- {k}: {v}" for k, v in ROLES.items())
     fields = "\n".join(f"- {'customers / suppliers' if k == 'parties' else k}: {', '.join(v)}" for k, v in FIELDS.items())
     system = (
@@ -218,6 +294,14 @@ async def import_schema(body: SchemaIn, user_id: UUID = Depends(get_current_user
         "Never invent a column. A table of past documents (invoices, payments, orders) is history; one that only "
         "states what each customer/supplier owes today is balances. If unsure, use role unknown. "
         "\"link\" is the column pointing at the products (for product parts) or at the customers/suppliers (for balances). "
+        "Each table comes with what the phone measured over ALL its rows (row count; per column: kind, how full, how "
+        "many distinct values, min/max, frequent values) and the links it verified between tables (every value of the "
+        "column found in the other table). Judge from those measurements, not from names alone: a table of names "
+        "and phones pointed at by invoices is customers or suppliers; a table with dates and amounts pointing at "
+        "accounts is history; a chart of accounts split by groups (customers, suppliers, cash and banks) is read by "
+        "the phone itself — keep the phone's reading for tables marked system_reading with role and reason. "
+        "Table and column names may be in any language or abbreviated (Arabic, English, French, Spanish, Turkish, "
+        "Urdu, Persian, transliterated Arabic like on_him/for_him = debit/credit, mdeen/daen).\n"
         "Roles:\n" + roles + "\nFields per role:\n" + fields
     )
     r = route("classify tables", tools=False, base_tokens=1500)
@@ -245,7 +329,13 @@ async def import_schema(body: SchemaIn, user_id: UUID = Depends(get_current_user
             return None
 
     groups = [tables[i:i + _SCHEMA_GROUP] for i in range(0, len(tables), _SCHEMA_GROUP)]
-    answers = await asyncio.gather(*(one(g) for g in groups))
+    gate = asyncio.Semaphore(_SCHEMA_PARALLEL)
+
+    async def limited(g):
+        async with gate:
+            return await one(g)
+
+    answers = await asyncio.gather(*(limited(g) for g in groups))
     if all(a is None for a in answers):
         raise HTTPException(503, detail={"code": "sara_unavailable", "message": "سارة غير متاحة الآن"})
     result = [x for a in answers if a for x in a]
@@ -377,6 +467,15 @@ _AGENT_SYSTEM = (
 
 @router.post("/ai/import-agent", summary="سارة داخل نافذة الاستيراد: تنفّذ طلب المستخدم على المراجعة")
 async def import_agent(body: AgentIn, user_id: UUID = Depends(get_current_user_uuid)):
+    from app.domain.services.ai_router import route
+
+    if not route("import agent", tools=False, base_tokens=2000).api_key:
+        raise HTTPException(503, detail={"code": "sara_unavailable", "message": "سارة غير متاحة الآن"})
+    # Kept alive while Sara thinks (the QA proxy cut answers after 25 s).
+    return _streamed(_import_agent(body))
+
+
+async def _import_agent(body: AgentIn) -> dict:
     from app.domain.services.ai_router import build_client, route
 
     outline = {

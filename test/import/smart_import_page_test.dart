@@ -11,6 +11,8 @@ import 'package:fyona_flutter/core/import/import_schema.dart';
 import 'package:fyona_flutter/core/localization/app_localizations.dart';
 import 'package:fyona_flutter/core/import/import_source.dart';
 import 'package:fyona_flutter/core/import/presentation/smart_import_page.dart';
+import 'package:fyona_flutter/core/services/connectivity_service.dart';
+import 'package:fyona_flutter/shared/widgets/connectivity_widgets.dart';
 import 'package:fyona_flutter/features/core_business/data/local_directory/directory_pilot.dart';
 import 'package:fyona_flutter/features/core_business/data/local_directory/directory_scope.dart';
 import '../support/temp_dirs.dart';
@@ -116,6 +118,51 @@ void main() {
     // Sara is a button in the check (no chat window), with her picture.
     expect(find.byKey(const Key('si-sara-check')), findsOneWidget);
     expect(find.byType(SaraAvatar), findsWidgets);
+  });
+
+  testWidgets('no internet: «تحليل سارة» shows the app\'s own notice and Sara is not called; the import itself works offline',
+      (tester) async {
+    final dir = Directory.systemTemp.createTempSync('fyona-si-off-');
+    addTearDown(() => tester.runAsync(() => deleteTempDir(dir)));
+    final f = File('${dir.path}/stock.csv')..writeAsStringSync('الصنف,السعر,الكمية\nقلم,2.5,100\n');
+    tester.view.physicalSize = const Size(1000, 2600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    var saraAsked = 0;
+    await tester.runAsync(() async {
+      await AppLocalizations.preload('ar');
+      await tester.pumpWidget(ProviderScope(
+        overrides: [
+          businessLocalLedgerScopeProvider.overrideWithValue(_scope()),
+          connectivityServiceProvider.overrideWithValue(ConnectivityService(debugOnline: false)),
+          smartImportSaraProvider.overrideWithValue(SmartImportSara(
+            schema: (t) async {
+              saraAsked++;
+              return const [];
+            },
+            agent: (m, s) async => null,
+          )),
+        ],
+        child: MaterialApp(
+          locale: const Locale('ar'),
+          supportedLocales: AppLocalizations.supportedLocales,
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          home: SmartImportPage(initialFile: f),
+        ),
+      ));
+      for (var i = 0; i < 80 && find.byKey(const Key('si-review')).evaluate().isEmpty; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        await tester.pump();
+      }
+    });
+    await tester.pump();
+    // The file was read and arranged without the internet.
+    expect(find.byKey(const Key('si-review')), findsOneWidget);
+    final asked = saraAsked;
+    await tester.tap(find.byKey(const Key('si-sara-check')));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.byType(OfflineSignalArt), findsOneWidget);
+    expect(saraAsked, asked, reason: 'Sara is not called without the internet');
   });
 
   testWidgets('review of 5 000 rows: cards in clear groups, the reason on each, edit in a sheet and bulk choices', (tester) async {

@@ -76,7 +76,7 @@ class ImportSession {
   /// Tables Sara should look at: unclear ones and those the rules were
   /// not sure of (the user's own choices are never overridden).
   List<TableAnalysis> get forSara =>
-      [for (final a in analysis) if (a.by != 'user' && (a.role == TableRole.unknown || a.confidence < .9)) a];
+      [for (final a in analysis) if (a.by != 'user' && a.by != 'structure' && (a.role == TableRole.unknown || a.confidence < .9)) a];
 
   /// Tables Sara changed, with the system's arrangement before her (one
   /// tap puts a table back). Sara only suggests: the user decides.

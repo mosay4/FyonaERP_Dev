@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../localization/app_localizations.dart';
+import '../../utils/time_format.dart';
 import '../../theme/app_colors.dart';
 import '../backup_coordinator.dart';
 import '../device_backup_folder.dart';
@@ -9,10 +10,11 @@ import 'backup_message.dart';
 String _t(String key, [Map<String, dynamic>? p]) => AppLocalizations.t(key, p);
 const _font = 'Cairo';
 
-String backupWhen(DateTime d) {
-  String two(int n) => n.toString().padLeft(2, '0');
-  return '${d.year}/${two(d.month)}/${two(d.day)}  ${two(d.hour)}:${two(d.minute)}';
-}
+/// When a copy was made, on the phone's own clock (owner, 30-11): «15:05»
+/// on a 24-hour phone, «3:05 م» / «3:05 PM» on a 12-hour one — Android,
+/// iPhone and Windows alike (each reports its own setting).
+String backupWhen(DateTime d, {BuildContext? context}) =>
+    formatDateTimeDisplay(d, separator: '  ', context: context);
 
 String backupSize(int b) => b <= 0
     ? ''
@@ -337,7 +339,7 @@ class _BackupListSheetState extends State<BackupListSheet> {
                             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                               Text(_t('bkhItemName', {'n': '${it.serial}'}) + (newest ? ' · ${_t('bkhNewest')}' : ''),
                                   style: const TextStyle(fontFamily: _font, fontSize: 14, fontWeight: FontWeight.w800)),
-                              Text([backupWhen(it.when), backupSize(it.size)].where((e) => e.isNotEmpty).join('  ·  '),
+                              Text([backupWhen(it.when, context: context), backupSize(it.size)].where((e) => e.isNotEmpty).join('  ·  '),
                                   style: TextStyle(fontFamily: _font, fontSize: 12, color: AppColors.textSecondary)),
                             ]),
                           ),

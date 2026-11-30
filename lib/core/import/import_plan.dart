@@ -106,6 +106,8 @@ Map<String, String> mapImportFields(List<ImportField> fields, List<String> colum
       // A limit, rate or percentage is never an amount ("credit_limit" is
       // not a credit balance).
       if (_moneyFields.contains(f.key) && tokens.any(_notMoney.contains)) continue;
+      // «current_bal», «currentStock»: «cur» inside «current» is no currency.
+      if (f.key == 'currency' && tokens.any((t) => t.startsWith('current'))) continue;
       var best = 0;
       for (var si = 0; si < f.synonyms.length; si++) {
         final syn = importWords(f.synonyms[si]);

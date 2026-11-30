@@ -1,15 +1,35 @@
+import 'dart:convert';
+
 import 'package:dio/dio.dart';
 
 import '../network/api_client.dart';
 import 'import_plan.dart';
 import 'import_schema.dart';
 import 'import_source.dart';
+import 'import_profile.dart';
 
-/// Sara thinks before she answers: give her calls room (the server bounds
-/// them at 75 s).
-final _saraOptions = Options(receiveTimeout: const Duration(seconds: 90), sendTimeout: const Duration(seconds: 30));
+/// Sara thinks before she answers. The server answers at once and keeps
+/// the line alive (a space every few seconds) until her answer, so no
+/// proxy cuts her off (owner, 30-11: the QA proxy cut her at 25 s); the
+/// wait here is only for silence on the line.
+final _saraOptions = Options(receiveTimeout: const Duration(minutes: 4), sendTimeout: const Duration(seconds: 60));
 
 String? _cut(String? v) => v == null ? null : (v.length > 60 ? v.substring(0, 60) : v);
+
+/// The kept-alive answer arrives as text (spaces, then the JSON) or as
+/// JSON already read; a failure is {"success": false, …}.
+Map<String, dynamic>? _answer(Object? data) {
+  Object? d = data;
+  if (d is String) {
+    try {
+      d = jsonDecode(d.trim());
+    } catch (_) {
+      return null;
+    }
+  }
+  if (d is! Map || d['success'] == false) return null;
+  return Map<String, dynamic>.from(d);
+}
 
 /// Asks Sara which column is which field. Sends ONLY the column titles and
 /// at most 30 sample rows (values cut to 60 characters); the answer is a
@@ -37,13 +57,19 @@ Future<Map<String, String>?> saraImportMapping(ApiClient api, ImportTarget targe
   }
 }
 
-/// Sara's view of the tables (names, columns and at most 5 sample rows each
-/// are sent, 30 tables per request). Null when Sara is unavailable.
-Future<List<Map<String, dynamic>>?> saraImportSchema(ApiClient api, List<TableAnalysis> tables) async {
+/// Sara's view of the tables: names, columns, at most 5 sample rows, and
+/// what the phone MEASURED over every row of every column (how full, how
+/// varied, its kind, min / max, its most frequent values) and the links it
+/// verified between tables — so she judges a database of any size from
+/// all of it, never from its first rows alone. No row beyond the 5
+/// samples leaves the phone. Every table goes (30 per request, all of
+/// them). Null when Sara is unavailable.
+Future<List<Map<String, dynamic>>?> saraImportSchema(ApiClient api, List<TableAnalysis> tables, {List<TableAnalysis>? all}) async {
   if (tables.isEmpty) return const [];
   final out = <Map<String, dynamic>>[];
+  final links = await importTableLinks(all ?? tables);
   try {
-    for (var i = 0; i < tables.length && i < 120; i += 30) {
+    for (var i = 0; i < tables.length; i += 30) {
       final chunk = tables.sublist(i, i + 30 > tables.length ? tables.length : i + 30);
       final body = [
         for (final a in chunk)
@@ -51,12 +77,17 @@ Future<List<Map<String, dynamic>>?> saraImportSchema(ApiClient api, List<TableAn
             'name': a.table.name.length > 120 ? a.table.name.substring(0, 120) : a.table.name,
             'columns': a.table.columns.take(200).toList(),
             'sample': [
-              for (final r in await a.table.sample(5)) [for (final v in r) _cut(v)],
+              for (final r in await a.table.sample(5)) [for (final v in r.take(200)) _cut(v)],
             ],
+            'rows': await a.table.count(),
+            'profile': await importColumnProfile(a.table),
+            if (links[a.table.name]?.isNotEmpty ?? false) 'links': links[a.table.name],
+            if (a.by == 'structure' || a.by == 'user') 'system_role': a.role.name,
+            if ((a.by == 'structure' || a.by == 'user') && a.reason != null) 'system_reason': a.reason,
           },
       ];
-      final r = await api.post<Map<String, dynamic>>('/ai/import-schema', data: {'tables': body}, options: _saraOptions);
-      final list = (r.data?['data'] as Map?)?['tables'];
+      final r = await api.post<dynamic>('/ai/import-schema', data: {'tables': body}, options: _saraOptions);
+      final list = (_answer(r.data)?['data'] as Map?)?['tables'];
       if (list is! List) return out.isEmpty ? null : out;
       out.addAll([for (final e in list) if (e is Map) Map<String, dynamic>.from(e)]);
     }
@@ -96,13 +127,13 @@ Future<SaraAgentAnswer?> saraImportAgent(
           ],
         },
     ];
-    final r = await api.post<Map<String, dynamic>>('/ai/import-agent', data: {
+    final r = await api.post<dynamic>('/ai/import-agent', data: {
       'message': message.length > 800 ? message.substring(0, 800) : message,
       // FYONA's own code (YER_NEW…); none until the user chooses one.
       if (currency != null) 'currency': currency,
       'tables': outline,
     }, options: _saraOptions);
-    final d = r.data?['data'];
+    final d = _answer(r.data)?['data'];
     if (d is! Map) return null;
     return SaraAgentAnswer('${d['reply'] ?? ''}', [
       for (final o in (d['ops'] as List? ?? const []))

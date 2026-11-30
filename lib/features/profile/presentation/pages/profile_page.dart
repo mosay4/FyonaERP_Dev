@@ -18,6 +18,7 @@ import '../../../../core/router/route_names.dart';
 import '../../../../core/router/shell_keys.dart';
 import '../../../auth/auth2/auth2_strings.dart' show a2;
 import '../../../../core/services/connectivity_service.dart';
+import '../../../../shared/widgets/connectivity_widgets.dart';
 import '../../../../core/services/currency/money_format_service.dart';
 import '../../../../core/utils/subscription_identity.dart';
 import '../../../../shared/models/user_model.dart';
@@ -32,6 +33,7 @@ import '../../../../shared/providers/locale_provider.dart';
 import '../../../../shared/widgets/language_transition_overlay.dart';
 import '../../../../shared/providers/current_user_provider.dart';
 import '../../../core_business/presentation/providers/business_account_reset.dart';
+import '../../../core_business/presentation/widgets/business_online_gate.dart';
 import '../../../core_business/presentation/providers/biz_payment_pref.dart';
 import '../../../../core/services/currency/business_currency_scope.dart'
     show bizEnabledCurrenciesProvider;
@@ -3417,16 +3419,9 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
     final online = connectivity.isOnline;
     if (!online) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            AppLocalizations.of(context).translate('noInternet'),
-            style: const TextStyle(fontFamily: 'Cairo'),
-          ),
-          backgroundColor: AppColors.warning,
-        ),
-      );
-      return;
+      // The app's own «no internet» notice with its motion (owner, 30-11).
+      final retry = await showOfflineDialog(context, connectivity: connectivity);
+      if (!retry || !mounted || !connectivity.isOnline) return;
     }
 
     // Step 1: simple confirmation (identity verification comes next).
@@ -3562,6 +3557,9 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
   /// Business local caches/chat on this device and forces a refetch from the
   /// server (shared org data is never destroyed). Personal is never touched.
   Future<void> _confirmBusinessReset() async {
+    // The reset reaches every device through FYONA SERVER: without the
+    // internet the app's own notice shows first (owner, 30-11).
+    if (!await ensureBusinessOnline(context) || !mounted) return;
     final confirmed = await showDialog<bool>(
       context: context,
       barrierDismissible: false,

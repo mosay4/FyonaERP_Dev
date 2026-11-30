@@ -20,6 +20,8 @@ import 'package:fyona_flutter/core/backup/presentation/business_backup_home.dart
 import 'package:fyona_flutter/core/config/directory_pilot_build.dart';
 import 'package:fyona_flutter/core/localization/app_localizations.dart';
 import 'package:fyona_flutter/core/media/media_store.dart';
+import 'package:fyona_flutter/core/services/connectivity_service.dart';
+import 'package:fyona_flutter/shared/widgets/connectivity_widgets.dart';
 import 'package:fyona_flutter/core/storage/free_space.dart';
 import 'package:fyona_flutter/features/branches/data/branch_epoch.dart';
 import 'package:fyona_flutter/features/branches/data/branch_scope.dart';
@@ -127,7 +129,7 @@ void main() {
     }
   }
 
-  Future<ProviderContainer> open(WidgetTester tester) async {
+  Future<ProviderContainer> open(WidgetTester tester, {bool online = true}) async {
     await tester.runAsync(() => AppLocalizations.preload('en'));
     AppLocalizations.setStaticLanguage('en');
     final container = ProviderContainer(overrides: [
@@ -145,6 +147,7 @@ void main() {
         return UserModel(id: owner, organizationId: workspace.organizationId, role: 'owner', status: 'active');
       }),
       businessBackupVerifierProvider.overrideWithValue((_, _, _, _) async => true),
+      connectivityServiceProvider.overrideWithValue(ConnectivityService(debugOnline: online)),
     ]);
     addTearDown(container.dispose);
     await tester.binding.setSurfaceSize(const Size(430, 1400));
@@ -451,6 +454,44 @@ void main() {
     final inB = await tester.runAsync(() => store.search(b, DirectoryPartyKind.customer, ''));
     expect(inB!.map((p) => p.name), ['عميل ب']);
     cloud.down = false;
+    await settle(tester, () => false, max: 80);
+  });
+
+  testWidgets('no internet: FYONA SERVER asks for it with the app\'s own notice; a copy on this device is made as usual',
+      (tester) async {
+    await open(tester, online: false);
+    await tester.runAsync(() async {
+      await coordinator.ensureEnabled(space);
+      expect((await coordinator.runNow(space, force: true)).lastError, isNull);
+    });
+    // «From FYONA SERVER»: the «no internet» notice with its motion, no list.
+    await tester.tap(find.byKey(const Key('bkh-cloud')));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.byType(OfflineSignalArt), findsOneWidget);
+    expect(find.byKey(const Key('bkh-item-1')), findsNothing);
+    await tester.tap(find.text(_t('offlineDialogHide')));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.byType(OfflineSignalArt), findsNothing);
+    // «Create a new copy» → FYONA SERVER: the same notice, nothing made.
+    await tester.tap(find.byKey(const Key('bkh-new-copy')));
+    await settle(tester, () => find.byKey(const Key('bkh-new-server')).evaluate().isNotEmpty);
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.tap(find.byKey(const Key('bkh-new-server')));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.byType(OfflineSignalArt), findsOneWidget);
+    await tester.tap(find.text(_t('offlineDialogHide')));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text(_t('bkhNewCopyDone')), findsNothing);
+    // «Create a new copy» → this device: made without the internet.
+    final before = (await tester.runAsync(() => coordinator.deviceFiles(space)))!.length;
+    await tester.tap(find.byKey(const Key('bkh-new-copy')));
+    await settle(tester, () => find.byKey(const Key('bkh-new-device')).evaluate().isNotEmpty);
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.tap(find.byKey(const Key('bkh-new-device')));
+    await settle(tester, () => shows(_t('bkhNewCopyDone')) || shows('Bad state'));
+    expect(find.text(_t('bkhNewCopyDone')), findsOneWidget);
+    expect(find.byType(OfflineSignalArt), findsNothing);
+    expect((await tester.runAsync(() => coordinator.deviceFiles(space)))!.length, before + 1);
     await settle(tester, () => false, max: 80);
   });
 

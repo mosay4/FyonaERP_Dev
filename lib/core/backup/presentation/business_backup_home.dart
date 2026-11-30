@@ -15,6 +15,7 @@ import '../../../features/core_business/data/local_directory/directory_scope.dar
 import '../../../features/core_business/data/local_directory/directory_pilot.dart';
 import '../../../features/core_business/data/local_ledger/business_local_backups.dart';
 import '../../../features/core_business/presentation/providers/business_backup_provider.dart';
+import '../../../features/core_business/presentation/widgets/business_online_gate.dart';
 import '../../../features/profile/presentation/pages/business_backup_file_actions.dart';
 import '../../export/presentation/accounting_export_page.dart';
 import '../../import/presentation/smart_import_page.dart';
@@ -188,6 +189,8 @@ class _BusinessBackupHomeState extends ConsumerState<BusinessBackupHome> {
       ),
     );
     if (server == null || !mounted) return;
+    // A copy on FYONA SERVER needs the internet; one on this device never does.
+    if (server && (!await ensureBusinessOnline(context) || !mounted)) return;
     setState(() => _busy = true);
     try {
       await OperationMotion.run(context, kind: MotionKind.backup, doneText: _t('bkhNewCopyDone'), failureText: _failure,
@@ -305,6 +308,9 @@ class _BusinessBackupHomeState extends ConsumerState<BusinessBackupHome> {
   Future<void> _restoreFromCloud() async {
     final space = _space;
     if (space == null) return;
+    // FYONA SERVER needs the internet: the app's own «no internet» notice
+    // (owner, 30-11), never an empty list.
+    if (!await ensureBusinessOnline(context) || !mounted) return;
     final c = _c;
     List<BackupListItem> itemsOf(List<BackupSetInfo> sets) => [
           for (final s in sets)
@@ -324,7 +330,7 @@ class _BusinessBackupHomeState extends ConsumerState<BusinessBackupHome> {
       return (
         items: itemsOf(r.sets),
         error: r.cloudFailed ? _cloudListFailure(r.cloudError!) : null,
-        note: r.cloudFailed && at != null ? _t('bklLastKnown', {'when': backupWhen(at)}) : null,
+        note: r.cloudFailed && at != null ? _t('bklLastKnown', {'when': backupWhen(at, context: context)}) : null,
       );
     }
 
@@ -636,7 +642,7 @@ class _BusinessBackupHomeState extends ConsumerState<BusinessBackupHome> {
   String _when(int? ms) {
     if (ms == null) return _t('bkhNever');
     final d = DateTime.fromMillisecondsSinceEpoch(ms).toLocal();
-    return backupWhen(d);
+    return backupWhen(d, context: context);
   }
 
   @override
