@@ -497,7 +497,7 @@ void main() {
       await write(s.dbPath, "INSERT INTO t VALUES (999, 'z', 1)");
       await c.runNow(s);
       expect(await c.refreshDeviceFile(s), isNull);
-    });
+     }, timeout: const Timeout(Duration(minutes: 3))); // three waits of 1.1 s and six backups: a slow CI disk passed 30 s (Windows, 30-11)
 
     test('offline when the data changed: the next run (nothing new) still brings FYONA SERVER up to date', () async {
       final s = await spaceWith(accountA);
