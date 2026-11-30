@@ -26,6 +26,7 @@ import 'package:uuid/uuid.dart';
 
 import '../support/directory_test_keys.dart';
 import 'support/foreign_dbs.dart';
+import '../support/temp_dirs.dart';
 
 String _id() => const Uuid().v4();
 // ignore: avoid_print
@@ -107,7 +108,7 @@ void main() {
   sqfliteFfiInit();
   late Directory dir;
   setUp(() async => dir = await Directory.systemTemp.createTemp('fyona-foreign-'));
-  tearDown(() => dir.delete(recursive: true));
+  tearDown(() => deleteTempDir(dir));
 
   test('three different databases: every table recognised and linked by itself', () async {
     final shop = await buildShopDb('${dir.path}/shop.db', products: 400, customers: 120);

@@ -24,6 +24,7 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:uuid/uuid.dart';
 
 import '../support/directory_test_keys.dart';
+import '../support/temp_dirs.dart';
 
 String _id() => const Uuid().v4();
 // ignore: avoid_print
@@ -61,7 +62,7 @@ void main() {
   tearDown(() async {
     await registry.close();
     await store.close();
-    await dir.delete(recursive: true);
+    await deleteTempDir(dir);
   });
 
   BusinessImporter importer([ImportRegistry? r]) => BusinessImporter(

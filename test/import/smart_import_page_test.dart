@@ -13,6 +13,7 @@ import 'package:fyona_flutter/core/import/import_source.dart';
 import 'package:fyona_flutter/core/import/presentation/smart_import_page.dart';
 import 'package:fyona_flutter/features/core_business/data/local_directory/directory_pilot.dart';
 import 'package:fyona_flutter/features/core_business/data/local_directory/directory_scope.dart';
+import '../support/temp_dirs.dart';
 
 DirectoryAccess _scope({bool member = false}) => DirectoryAccess(
       workspace: DirectoryWorkspace(
@@ -49,7 +50,7 @@ void main() {
 
   testWidgets('every place in FYONA is offered; columns dragged onto a field (swap with the old one)', (tester) async {
     final dir = Directory.systemTemp.createTempSync('fyona-si-ui-');
-    addTearDown(() => dir.deleteSync(recursive: true));
+    addTearDown(() => tester.runAsync(() => deleteTempDir(dir)));
     final f = File('${dir.path}/stock.csv')..writeAsStringSync('الصنف,السعر,الكمية,لون\nقلم,2.5,100,أزرق\n');
     tester.view.physicalSize = const Size(1000, 2600);
     tester.view.devicePixelRatio = 1;

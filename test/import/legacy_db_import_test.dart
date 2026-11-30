@@ -22,6 +22,7 @@ import 'package:uuid/uuid.dart';
 
 import '../support/directory_test_keys.dart';
 import 'support/legacy_db.dart';
+import '../support/temp_dirs.dart';
 
 String _id() => const Uuid().v4();
 // ignore: avoid_print
@@ -31,7 +32,7 @@ void main() {
   sqfliteFfiInit();
   late Directory dir;
   setUp(() async => dir = await Directory.systemTemp.createTemp('fyona-legacy-'));
-  tearDown(() => dir.delete(recursive: true));
+  tearDown(() => deleteTempDir(dir));
 
   test('every table recognised and joined without manual mapping', () async {
     final e = await buildLegacyDb('${dir.path}/old.db', products: 600);
