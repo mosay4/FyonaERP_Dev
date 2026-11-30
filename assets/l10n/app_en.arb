@@ -6529,6 +6529,7 @@
   "bk2Err_tampered": "The backup is damaged or altered; nothing was restored",
   "bk2Err_not_verified": "The backup failed verification; nothing was restored",
   "bk2Err_no_set": "Backup not available",
+  "bk2Err_device_write": "The backup file was not saved on this device, so it is not counted as a copy. Check the device storage and try again.",
   "bk2Err_apply_failed": "Restore failed; nothing changed",
   "bk2Err_not_empty": "The branch has data; restore goes into an empty branch only to protect balances",
   "siDoneShort": "{n} records added to FYONA",

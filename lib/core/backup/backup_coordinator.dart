@@ -861,8 +861,13 @@ class BackupCoordinator {
     final latest = m0['device_latest'];
     final newest = replaceNewest ? (await deviceFiles(space)).where((f) => f.name == latest).firstOrNull : null;
     final before = newest;
-    final sets = (await listSets(space)).where((s) => s.local).toList();
-    if (sets.isEmpty) return null;
+    // This device's own sets only: nothing is asked of FYONA SERVER (the
+    // device copy is made the same with or without internet).
+    final sets = (await listSetsChecked(space, cachedOnly: true)).sets.where((s) => s.local).toList();
+    if (sets.isEmpty) {
+      if (force) throw const BackupRestoreFailure('device_write');
+      return null;
+    }
     final set = sets.first;
     final root = await _sets(space.id);
     final t = DateTime.now();
@@ -871,7 +876,12 @@ class BackupCoordinator {
     final tmp = File('${root.parent.path}/out/$name');
     try {
       await exportToFile(space, set, tmp, onProgress: onProgress);
+      final size = await tmp.length();
       await DeviceBackupFolder.save(tmp, name);
+      // Said to be saved only once the file is really in the folder, whole
+      // (owner, 30-11: a new copy was announced and no file was there).
+      final written = (await deviceFiles(space)).where((f) => f.name == name).firstOrNull;
+      if (written == null || written.size != size) throw const BackupRestoreFailure('device_write');
     } finally {
       if (await tmp.exists()) await tmp.delete();
     }
@@ -888,13 +898,18 @@ class BackupCoordinator {
       } catch (_) {}
     }
     final mine = await deviceFiles(space);
-    for (final old in mine.skip(3)) {
+    for (final old in mine.skip(deviceCopiesKept)) {
       try {
         await DeviceBackupFolder.delete(old);
       } catch (_) {}
     }
-    return mine.firstOrNull;
+    return mine.where((f) => f.name == name).firstOrNull;
   }
+
+  /// How many copies stay in the FYONA folder (it was 3: a fourth «new
+  /// copy» silently took the oldest away, so the list never grew and the
+  /// new one looked missing). The oldest beyond these make room.
+  static const deviceCopiesKept = 10;
 
   /// The next run starts a new backup set (after a reset of the account:
   /// the copies from before stay as they are).
@@ -925,9 +940,14 @@ class BackupCoordinator {
 
   /// "Create a new copy" on this device: a new numbered file holding the
   /// whole account; later updates go into it.
-  Future<DeviceBackupFile?> newDeviceCopy(BackupSpace space, {BackupProgress? onProgress}) async {
-    await runNow(space, force: true);
-    return saveToDevice(space, onProgress: onProgress, force: true);
+  Future<DeviceBackupFile> newDeviceCopy(BackupSpace space, {BackupProgress? onProgress}) async {
+    // The newest data of every branch first (the local part needs no
+    // internet; FYONA SERVER follows by itself when it is reachable).
+    final st = await runNow(space, force: true);
+    if (st.lastError != null) throw const BackupRestoreFailure('device_write');
+    final file = await saveToDevice(space, onProgress: onProgress, force: true);
+    if (file == null) throw const BackupRestoreFailure('device_write');
+    return file;
   }
 
   /// Deletes the backup [id] from FYONA cloud. The set the schedule is

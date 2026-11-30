@@ -130,7 +130,12 @@ abstract final class BackupBridges {
     final copy = DirectoryPilotStore(root: () async => work, keys: _CopyKeys(storage, dbKeyHex));
     // The temporary copy only extracts the branch archive. The real gate
     // (live entitlement, owner, empty branch) is the live restore below.
-    await copy.remember(access, {
+    // It is opened with the plain scope: the phone's scope carries this
+    // device's writer session, which a temporary copy does not have — the
+    // copy refused it and every restore stopped before its first write
+    // (owner, 28→30-11: «ما سمح التطبيق بالكتابة»).
+    final plain = _plainScope(access, access.branchId);
+    await copy.remember(plain, {
       'status': 'active', 'business_setup_completed': true,
       'sections': {'business': {'active': true, 'end_date': DateTime.now().add(const Duration(days: 1)).toIso8601String()}},
     });
@@ -139,19 +144,12 @@ abstract final class BackupBridges {
     // branch restore (verified, all or nothing, only into an empty branch);
     // a branch that already holds the same backup is simply left as it is.
     lastRestoreSkipped.clear();
-    final inCopy = await copy.withSync(access, (db) => db.branchesWithData());
+    final inCopy = await copy.withSync(plain, (db) => db.branchesWithData());
     final order = [access.branchId, ...inCopy.where((b) => b != access.branchId)];
     BusinessBackupRestore? mine;
     try {
       for (var i = 0; i < order.length; i++) {
-        final scope = DirectoryAccess(
-          workspace: access.workspace,
-          branchId: order[i],
-          readable: {for (final k in DirectoryPartyKind.values) if (access.canRead(k)) k},
-          writable: {for (final k in DirectoryPartyKind.values) if (access.canCreate(k)) k},
-          financialCutover: access.financialCutover,
-          member: access.member,
-        );
+        final scope = _plainScope(access, order[i]);
         if (i > 0) {
           await copy.remember(scope, {
             'status': 'active', 'business_setup_completed': true,
@@ -209,11 +207,12 @@ Future<T> withBusinessCopy<T>({
   final copy = DirectoryPilotStore(root: () async => work, keys: _CopyKeys(access.workspace.storageId, dbKeyHex));
   try {
     await File(copyPath).rename(DirectoryDatabase.filePath(work, access.workspace));
-    await copy.remember(access, {
+    final plain = _plainScope(access, access.branchId);
+    await copy.remember(plain, {
       'status': 'active', 'business_setup_completed': true,
       'sections': {'business': {'active': true, 'end_date': DateTime.now().add(const Duration(days: 1)).toIso8601String()}},
     });
-    final branches = await copy.withSync(access, (db) => db.branchesWithData());
+    final branches = await copy.withSync(plain, (db) => db.branchesWithData());
     return await run(copy, branches);
   } finally {
     await copy.close();
@@ -221,6 +220,17 @@ Future<T> withBusinessCopy<T>({
     if (await File(copyPath).exists()) await File(copyPath).delete();
   }
 }
+
+/// [a]'s rights on [branchId] of the same account, without what belongs to
+/// this device's live session (writer session, cash link).
+DirectoryAccess _plainScope(DirectoryAccess a, String branchId) => DirectoryAccess(
+      workspace: a.workspace,
+      branchId: branchId,
+      readable: {for (final k in DirectoryPartyKind.values) if (a.canRead(k)) k},
+      writable: {for (final k in DirectoryPartyKind.values) if (a.canCreate(k)) k},
+      financialCutover: a.financialCutover,
+      member: a.member,
+    );
 
 final class _CopyKeys implements DirectoryKeyStore {
   _CopyKeys(String id, String key) : _m = {id: key};

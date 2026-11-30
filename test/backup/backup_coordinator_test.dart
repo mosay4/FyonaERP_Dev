@@ -813,7 +813,7 @@ void main() {
         await Future<void>.delayed(const Duration(milliseconds: 1100)); // distinct names
       }
       final files = await c.deviceFiles(s);
-      expect(files.length, 3); // the 3 newest kept
+      expect(files.length, 5); // every new copy is a file (up to BackupCoordinator.deviceCopiesKept)
       // A new phone (app reinstalled): the folder is still there.
       FlutterSecureStorage.setMockInitialValues({});
       SharedPreferences.setMockInitialValues({});

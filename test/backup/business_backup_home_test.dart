@@ -61,8 +61,13 @@ void main() {
   final accountKey = SecretKey(List.generate(32, (i) => 7 * i % 256));
   final owner = _id();
 
+  // As on the phone: the branch scope carries this device's writer session
+  // (the cash relay), and the live ledger checks it. The first tests here
+  // used a scope without one and never saw the restore being refused.
+  final session = _id();
   DirectoryAccess branch(String id) => DirectoryAccess(workspace: workspace, branchId: id,
-      readable: DirectoryPartyKind.values.toSet(), writable: DirectoryPartyKind.values.toSet(), financialCutover: true);
+      readable: DirectoryPartyKind.values.toSet(), writable: DirectoryPartyKind.values.toSet(), financialCutover: true,
+      writerSession: session);
   final entitlement = {
     'status': 'active', 'business_setup_completed': true,
     'sections': {'business': {'active': true, 'end_date': DateTime.now().add(const Duration(days: 1)).toIso8601String()}},
@@ -81,7 +86,7 @@ void main() {
     a = branch(_id());
     b = branch(_id());
     keys = FixtureDirectoryKeys();
-    store = DirectoryPilotStore(root: () async => root, keys: keys);
+    store = DirectoryPilotStore(root: () async => root, keys: keys, writerSession: (_) async => session);
     for (final (s, name) in [(a, 'أ'), (b, 'ب')]) {
       await store.remember(s, entitlement);
       final g = BusinessLedgerAccess(s, BusinessLedgerAction.values.toSet());
@@ -320,6 +325,57 @@ void main() {
     expect(await tester.runAsync(() => store.search(a, DirectoryPartyKind.customer, '')), isEmpty);
     await tester.tap(find.text(_t('motionClose')).last);
     await settle(tester, () => false, max: 40);
+  });
+
+  testWidgets('«create a new copy» on this device, with no internet: a new file each time in the list, and it restores',
+      (tester) async {
+    await open(tester);
+    cloud.down = true; // no internet at all
+    Future<void> newCopy() async {
+      await tester.tap(find.byKey(const Key('bkh-new-copy')));
+      await settle(tester, () => find.byKey(const Key('bkh-new-device')).evaluate().isNotEmpty);
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.tap(find.byKey(const Key('bkh-new-device')));
+      await settle(tester, () => shows(_t('bkhNewCopyDone')) || shows(_t('bk2Err_device_write')) || shows('Bad state'));
+      expect(find.text(_t('bkhNewCopyDone')), findsOneWidget);
+      await settle(tester, () => find.text(_t('bkhNewCopyDone')).evaluate().isEmpty, max: 120);
+      // File names carry the second: the next copy gets its own.
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 1100)));
+    }
+
+    // Four new copies: four files (the fourth used to take the first away).
+    for (var i = 1; i <= 4; i++) {
+      if (i == 4) {
+        await tester.runAsync(() => store.add(a, DirectoryPartyKind.customer, name: 'عميل جديد'));
+      }
+      await newCopy();
+      final files = (await tester.runAsync(() => coordinator.deviceFiles(space)))!;
+      expect(files, hasLength(i), reason: 'copy $i is a new file in the FYONA folder');
+      expect(files.first.size, greaterThan(0));
+    }
+    // The list on the screen shows all four; the newest restores (offline)
+    // with the customer added just before it.
+    await tester.runAsync(() async {
+      await store.withSync(a, (db) => db.syncWipe());
+      await store.withSync(b, (db) => db.syncWipe());
+    });
+    await tester.tap(find.byKey(const Key('bkh-device')));
+    await settle(tester, () => find.byKey(const Key('bkh-item-4')).evaluate().isNotEmpty);
+    expect(find.byKey(const Key('bkh-item-4')), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 600));
+    await tester.ensureVisible(find.byKey(const Key('bkh-item-4')));
+    await tester.tap(find.byKey(const Key('bkh-item-4')));
+    await settle(tester, () => find.byKey(const Key('bkh-restore-confirm')).evaluate().isNotEmpty);
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.tap(find.byKey(const Key('bkh-restore-confirm')));
+    await settle(tester, () => shows(_t('bk2Restored')) || shows(_t('bk2Denied_other')) || shows('Bad state'));
+    expect(find.text(_t('bk2Restored')), findsOneWidget);
+    final inA = await tester.runAsync(() => store.search(a, DirectoryPartyKind.customer, ''));
+    expect(inA!.map((p) => p.name).toSet(), {'عميل أ', 'عميل جديد'});
+    final inB = await tester.runAsync(() => store.search(b, DirectoryPartyKind.customer, ''));
+    expect(inB!.map((p) => p.name), ['عميل ب']);
+    cloud.down = false;
+    await settle(tester, () => false, max: 80);
   });
 
   testWidgets('FYONA SERVER busy (429): the list says so with a retry — never «no copies» — then shows the copies',
