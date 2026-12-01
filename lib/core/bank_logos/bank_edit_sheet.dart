@@ -141,10 +141,20 @@ class _BankEditSheetState extends ConsumerState<BankEditSheet> {
     });
   }
 
+  /// Says «applied» only when the logo really is (owner, 01-12).
   Future<void> _choose(BankInstitution inst) async {
-    await _run(() => _engine.setInstitution(widget.scope, _current, inst),
-        done: _l10n.translate('bankEditLogoSaved'));
-    if (mounted) setState(() => _searchOpen = false);
+    var applied = false;
+    await _run(() async {
+      applied = await _engine.setInstitution(widget.scope, _current, inst);
+    });
+    if (!mounted) return;
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
+      content: Text(_l10n.translate(applied ? 'bankEditLogoSaved' : 'bankEditLogoUnavailable'),
+          style: const TextStyle(fontFamily: 'Cairo')),
+      backgroundColor: applied ? AppColors.success : AppColors.warning,
+      duration: const Duration(seconds: 3),
+    ));
+    if (applied) setState(() => _searchOpen = false);
   }
 
   Future<void> _remove() async {
@@ -465,12 +475,18 @@ class _CandidateLogo extends StatefulWidget {
 
 class _CandidateLogoState extends State<_CandidateLogo> {
   BankLogoImage? _image;
+  bool _done = false;
 
   @override
   void initState() {
     super.initState();
     unawaited(widget.engine.logoOf(widget.inst).then((i) {
-      if (mounted) setState(() => _image = i);
+      if (mounted) {
+        setState(() {
+          _image = i;
+          _done = true;
+        });
+      }
     }));
   }
 
@@ -488,7 +504,9 @@ class _CandidateLogoState extends State<_CandidateLogo> {
       clipBehavior: Clip.antiAlias,
       alignment: Alignment.center,
       child: i == null
-          ? Transform.scale(scale: 0.75, child: widget.fallback)
+          ? (_done
+              ? Icon(Icons.image_not_supported_outlined, size: 18, color: AppColors.textTertiary)
+              : const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)))
           : (i.file != null
               ? Image.file(i.file!, fit: BoxFit.cover)
               : Image.asset(i.asset!, fit: BoxFit.cover)),

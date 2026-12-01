@@ -342,16 +342,32 @@
    ]
   },
   {
-   "id": "ye-mobile-money-yemen",
+   "id": "ye-mobile-money",
    "country": "YE",
    "type": "wallet",
-   "en": "Mobile Money Yemen",
+   "en": "Mobile Money",
    "ar": "موبايل موني",
    "aliases": [
+    "Mobile Money CAC",
+    "محفظة موبايل موني",
+    "موبايل موني كاك"
+   ],
+   "publishers": [
+    "Mobile Money (CacBank)",
+    "CAC Bank"
+   ]
+  },
+  {
+   "id": "ye-mfloos",
+   "country": "YE",
+   "type": "wallet",
+   "en": "mFloos",
+   "ar": "ام فلوس",
+   "aliases": [
     "M-Floos",
-    "mFloos",
+    "mFloos Wallet",
     "إم فلوس",
-    "ام فلوس"
+    "محفظة ام فلوس"
    ]
   },
   {
@@ -363,6 +379,10 @@
    "aliases": [
     "ONE Cash",
     "محفظة ون كاش"
+   ],
+   "publishers": [
+    "National Electronic Wallet Company",
+    "ONECASHYE"
    ]
   },
   {
@@ -425,8 +445,10 @@
    "ar": "العمقي للصرافة",
    "aliases": [
     "Al Omgy",
+    "Al-Omgy & Brothers",
     "Alomgy",
-    "العمقي"
+    "العمقي",
+    "العمقي واخوانه"
    ]
   },
   {
@@ -1150,7 +1172,10 @@
    "type": "bank",
    "en": "Banque Misr",
    "ar": "بنك مصر",
-   "aliases": [],
+   "aliases": [
+    "BM",
+    "BM Online"
+   ],
    "domains": [
     "banquemisr.com"
    ]

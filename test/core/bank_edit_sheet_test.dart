@@ -14,8 +14,10 @@ import 'package:shared_preferences/shared_preferences.dart';
 /// The pencil beside the report button (owner, 01-12): name, a picture from
 /// the device, the official logo again, or back to the original icon.
 class _Remote implements BankLogoRemote {
+  final Map<String, Uint8List> logos = {};
+
   @override
-  Future<Uint8List?> logo(String institutionId) async => null;
+  Future<Uint8List?> logo(String institutionId) async => logos[institutionId];
 
   @override
   Future<Map<String, dynamic>> lookup(String query, {String? country, bool discover = true}) async =>
@@ -32,6 +34,7 @@ Uint8List _jpg() {
 void main() {
   late Directory tmp;
   late BankLogoEngine engine;
+  late _Remote remote;
   const scope = 'p:user-1';
 
   Future<void> pump(WidgetTester tester, {Future<void> Function(String)? onRename}) async {
@@ -39,8 +42,9 @@ void main() {
     await tester.runAsync(() async {
       await AppLocalizations.preload('ar');
       tmp = await Directory.systemTemp.createTemp('fyona-bank-sheet-');
+      remote = _Remote();
       engine = BankLogoEngine(
-        remote: _Remote(),
+        remote: remote,
         filesRoot: () async => Directory('${tmp.path}/l'),
         loadAsset: (p) => File(p).readAsString(),
       );
@@ -94,6 +98,7 @@ void main() {
 
   testWidgets('re-search lists the official institutions; picking one applies it', (tester) async {
     await pump(tester);
+    remote.logos['sa-al-rajhi-bank'] = _jpg();
     await tester.ensureVisible(find.byKey(const Key('bank-edit-search')));
     await tester.pump();
     await tester.tap(find.byKey(const Key('bank-edit-search')));
@@ -112,6 +117,26 @@ void main() {
     final a = engine.appearanceOf(scope, 'بنكي')!;
     expect(a.institutionId, 'sa-al-rajhi-bank');
     expect(a.manual, isTrue);
+  });
+
+  testWidgets('no logo available → it says so and nothing changes (owner, 01-12)', (tester) async {
+    await pump(tester);
+    await tester.ensureVisible(find.byKey(const Key('bank-edit-search')));
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('bank-edit-search')));
+    await settle(tester);
+    await tester.ensureVisible(find.byKey(const Key('bank-edit-query')));
+    await tester.pump();
+    await tester.enterText(find.byKey(const Key('bank-edit-query')), 'الراجحي');
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await settle(tester);
+    final row = find.byKey(const Key('bank-edit-result-sa-al-rajhi-bank'));
+    await tester.ensureVisible(row);
+    await tester.tap(row);
+    await settle(tester);
+    expect(engine.appearanceOf(scope, 'بنكي'), isNull);
+    expect(find.textContaining('ما توفر شعار رسمي'), findsOneWidget);
+    expect(find.text('تم اعتماد الشعار الرسمي'), findsNothing);
   });
 
   testWidgets('rename: every account of the bank, and the picture follows', (tester) async {

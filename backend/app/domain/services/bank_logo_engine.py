@@ -358,19 +358,29 @@ PARKED = ("for sale", "domain", "parked", "نطاق متاح", "coming soon", "u
           "just a moment", "attention required", "access denied", "404", "not found")
 
 
-async def from_appstore(client, e: dict) -> Optional[tuple[bytes, str]]:
-    names = [n for n in names_of(e) if n]
-    publishers = names + list(e.get("publishers", []))
-    stores = []
-    c = (e.get("country") or "").lower()
-    if c and c != "*":
-        stores.append(c)
-    stores.append("us")
-    best = None
+# A store app is one candidate: {track, seller, icon, finance, domain, store}.
+FINANCE_WORDS = {"bank", "banking", "finance", "financial", "microfinance", "exchange", "money",
+                 "pay", "payment", "payments", "wallet", "cash", "remittance", "credit",
+                 "بنك", "مصرف", "تمويل", "صرافه", "صرافة", "محفظه", "محفظة", "دفع", "حوالات"}
+
+
+def _domain_of(url: str) -> Optional[str]:
+    try:
+        host = (urlparse(url).hostname or "").lower()
+    except ValueError:
+        return None
+    host = host.removeprefix("www.")
+    if not host or host.endswith(("apple.com", "google.com", "facebook.com", "instagram.com",
+                                   "twitter.com", "x.com", "linkedin.com", "youtube.com")):
+        return None
+    return host
+
+
+async def _appstore_candidates(client, term: str, stores: list[str]) -> list[dict]:
+    out: list[dict] = []
     for store in dict.fromkeys(stores):
-        url = (f"https://itunes.apple.com/search?term={quote(e.get('en') or names[0])}"
-               f"&entity=software&limit=10&country={store}")
-        got = await _get(client, url)
+        got = await _get(client, f"https://itunes.apple.com/search?term={quote(term)}"
+                                 f"&entity=software&limit=10&country={store}")
         if not got:
             continue
         try:
@@ -378,35 +388,167 @@ async def from_appstore(client, e: dict) -> Optional[tuple[bytes, str]]:
         except ValueError:
             continue
         for r in results:
-            seller = f"{r.get('sellerName', '')}"
-            artist = f"{r.get('artistName', '')}"
-            pub = max(max(name_sim(seller, p), name_sim(artist, p), containment(p, seller))
-                      for p in publishers)
-            if pub < 0.6:
-                continue
-            track = r.get("trackName", "")
-            t = max(max(containment(n, track), name_sim(n, track)) for n in names)
-            if t < 0.5:
-                continue
             art = r.get("artworkUrl512") or r.get("artworkUrl100")
             if not art:
                 continue
-            # The main app wins over regional / segment variants
-            # («NBK International», «HSBC HK», «Alinma Business»).
-            variant = sum(1 for w in norm(track).split() if w in VARIANT_WORDS)
-            rank = pub + t - 0.01 * len(tokens(track)) - 0.3 * variant
-            own = {x for n in names for x in tokens(n)}
-            clean = variant == 0 and all(
-                any(tok_sim(x, y) >= 0.9 for y in own) or x in APP_WORDS for x in tokens(track))
-            if best is None or rank > best[0]:
-                best = (rank, re.sub(r"/\d+x\d+bb\.(png|jpg)$", "/256x256bb.png", art), clean)
-        if best:
+            out.append({
+                "track": r.get("trackName", ""),
+                "seller": r.get("sellerName", "") or r.get("artistName", ""),
+                "artist": r.get("artistName", ""),
+                "icon": re.sub(r"/\d+x\d+bb\.(png|jpg)$", "/256x256bb.png", art),
+                "finance": r.get("primaryGenreName") in ("Finance", "Business"),
+                "domain": _domain_of(r.get("sellerUrl") or ""),
+                "store": "appstore",
+            })
+        if out:
             break
-    if not best:
+    return out
+
+
+_LD_RE = re.compile(r'<script type="application/ld\+json"[^>]*>(.*?)</script>', re.S)
+
+
+async def _play_candidates(client, term: str, country: Optional[str], *, limit: int = 4) -> list[dict]:
+    """Google Play: the search page gives app ids; each app page carries
+    structured data (name, publisher, category, icon)."""
+    gl = country if country and country != "*" else "US"
+    got = await _get(client, f"https://play.google.com/store/search?q={quote(term)}&c=apps"
+                             f"&hl=en&gl={gl}", max_bytes=3_000_000)
+    if not got:
+        return []
+    html = got[2].decode("utf-8", "ignore")
+    ids = list(dict.fromkeys(re.findall(r"/store/apps/details\?id=([\w.]+)", html)))[:limit]
+    out: list[dict] = []
+    for app_id in ids:
+        page = await _get(client, f"https://play.google.com/store/apps/details?id={app_id}&hl=en",
+                          max_bytes=3_000_000)
+        if not page:
+            continue
+        text = page[2].decode("utf-8", "ignore")
+        for m in _LD_RE.finditer(text):
+            try:
+                j = json.loads(m.group(1))
+            except ValueError:
+                continue
+            author = j.get("author") or {}
+            icon = j.get("image") or ""
+            if not icon.startswith("https://play-lh.googleusercontent.com/"):
+                continue
+            dev = re.search(r'href="(https?://[^"]+)"[^>]*>\s*(?:<[^>]+>\s*)*Website', text)
+            out.append({
+                "track": j.get("name", ""),
+                "seller": author.get("name", "") if isinstance(author, dict) else "",
+                "artist": "",
+                "icon": icon.split("=")[0] + "=s256",
+                "finance": (j.get("applicationCategory") or "").upper() in ("FINANCE", "BUSINESS"),
+                "domain": _domain_of(dev.group(1)) if dev else None,
+                "store": "play",
+            })
+            break
+    return out
+
+
+_HEAD_SPLIT = re.compile(r"\s*[-–—:|/(]\s*")
+
+
+def title_is(name: str, track: str) -> bool:
+    """The app's title (or one of its «-» / «:» parts) IS the name:
+    «GCash», «Nubank: Conta…», «Shumul Bank-بنك الشمول»."""
+    want = tokens(name)
+    # Abbreviations repeat between countries (YKB = Yemen Kuwait Bank and
+    # Yapı Kredi Bank): a short name never proves who the publisher is.
+    if not want or len(_squash(name)) < 5:
+        return False
+    for seg in [track, *_HEAD_SPLIT.split(track)]:
+        got = tokens(seg)
+        if got and len(got) == len(want) and all(
+                any(tok_sim(x, y) >= 0.95 for y in got) for x in want):
+            return True
+    return False
+
+
+def _squash(s: str) -> str:
+    return norm(s).replace(" ", "")
+
+
+def publisher_like(name: str, seller: str) -> bool:
+    """«ONECASHYE» is One Cash's publisher (names glued together)."""
+    a, b = _squash(name), _squash(seller)
+    return len(a) >= 5 and len(b) >= 5 and (a in b or b in a)
+
+
+def _judge(e: dict, cands: list[dict]):
+    """Best verified candidate: the publisher IS the institution (or one of
+    its known official publishers) and the app names it. → (rank, cand, clean)."""
+    names = [n for n in names_of(e) if n]
+    publishers = names + list(e.get("publishers", []))
+    own = {x for n in names for x in tokens(n)}
+    best = None
+    for c in cands:
+        seller, artist, track = c["seller"], c["artist"], c["track"]
+        pub = max(max(name_sim(seller, p), name_sim(artist, p) if artist else 0.0,
+                      containment(p, seller), 0.8 if publisher_like(p, seller) else 0.0)
+                  for p in publishers)
+        t = max(max(containment(n, track), name_sim(n, track)) for n in names)
+        # A finance app titled exactly with the institution's name, from a
+        # publisher with another legal name (GCash ← Mynt, Nubank ← Nu).
+        if pub < 0.6 and c["finance"] and any(title_is(n, track) for n in names):
+            pub = 0.65
+        if pub < 0.6 or t < 0.5:
+            continue
+        # The main app wins over regional / segment variants
+        # («NBK International», «HSBC HK», «Alinma Business»).
+        variant = sum(1 for w in norm(track).split() if w in VARIANT_WORDS)
+        rank = pub + t - 0.01 * len(tokens(track)) - 0.3 * variant + (0.05 if c["finance"] else 0)
+        clean = variant == 0 and all(
+            any(tok_sim(x, y) >= 0.9 for y in own) or x in APP_WORDS for x in tokens(track))
+        if best is None or rank > best[0]:
+            best = (rank, c, clean)
+    return best
+
+
+async def _icon(client, cand: dict) -> Optional[bytes]:
+    got = await _get(client, cand["icon"])
+    return normalise(got[2], min_px=96) if got else None
+
+
+async def from_stores(client, e: dict) -> Optional[tuple[bytes, str, bool, Optional[str]]]:
+    """App Store, then Google Play: the institution's own app icon.
+    → (png, url, clean, publisher's website domain)."""
+    c = (e.get("country") or "").lower()
+    stores = ([c] if c and c != "*" else []) + ["us"]
+    country = (e.get("country") or "").upper()
+    country = None if country in ("", "*") else country
+    # English name, Arabic name, then a short abbreviation (YKB, BM).
+    abbr = [a for a in e.get("aliases", []) if 2 <= len(a) <= 6 and a.replace(" ", "").isalnum()]
+    terms = list(dict.fromkeys(t for t in [e.get("en"), e.get("ar"), *abbr[:1]] if t))
+    best = None
+    for term in terms:
+        found = _judge(e, await _appstore_candidates(client, term, stores))
+        if found is None or not found[2]:
+            play = _judge(e, await _play_candidates(client, term, country))
+            if play and (found is None or (play[2] and not found[2]) or play[0] > found[0]):
+                found = play
+        if found and (best is None or (found[2] and not best[2]) or found[0] > best[0]):
+            best = found
+        if best and best[2]:
+            break
+    if best is None:
         return None
-    got = await _get(client, best[1])
-    png = normalise(got[2], min_px=96) if got else None
-    return (png, best[1], best[2]) if png else None
+    png = await _icon(client, best[1])
+    return (png, best[1]["icon"], best[2], best[1]["domain"]) if png else None
+
+
+async def from_favicon(client, domains: list[str]) -> Optional[tuple[bytes, str]]:
+    """Google's icon service for an OFFICIAL domain (directory / the
+    publisher's own website): reaches sites that refuse robots. 96 px+."""
+    for domain in dict.fromkeys(d for d in domains if d):
+        url = f"https://www.google.com/s2/favicons?domain={quote(domain)}&sz=256"
+        got = await _get(client, url)
+        png = normalise(got[2], min_px=96) if got else None
+        if png:
+            return png, url
+    return None
 
 
 _ICON_RE = re.compile(r"<link\b[^>]*>", re.I)
@@ -470,9 +612,6 @@ async def from_wikidata(client, e: dict) -> Optional[tuple[bytes, str]]:
     got = await _get(client, url)
     png = normalise(got[2]) if got else None
     return (png, url) if png else None
-
-
-SOURCES = (("appstore", from_appstore), ("website", from_website), ("wikidata", from_wikidata))
 
 
 # ───────────────────────── cache ─────────────────────────
@@ -541,23 +680,27 @@ async def _discover(e: dict, client=None):
     own = client is None
     client = client or httpx.AsyncClient(timeout=httpx.Timeout(8.0), follow_redirects=False)
     try:
-        async def run(source):
+        async def run(coro):
             try:
-                return await source(client, e)
+                return await coro
             except Exception:
                 return None
 
-        app = await run(from_appstore)
+        app = await run(from_stores(client, e))
         if app and app[2]:
             return app[0], "appstore", app[1]
-        # The app is a variant («HSBC UK», «Kuraimi Jawal»): the official
-        # website's own icon first, the app's icon after.
-        site = await run(from_website)
+        # The app is a variant («HSBC UK», «Kuraimi Jawal») or there is none:
+        # the official website's own icon, then Google's icon of that site.
+        site = await run(from_website(client, e))
         if site:
             return site[0], "website", site[1]
+        domains = list(e.get("domains", [])) + ([app[3]] if app and app[3] else [])
+        fav = await run(from_favicon(client, domains))
+        if fav:
+            return fav[0], "website", fav[1]
         if app:
             return app[0], "appstore", app[1]
-        wiki = await run(from_wikidata)
+        wiki = await run(from_wikidata(client, e))
         if wiki:
             return wiki[0], "wikidata", wiki[1]
         return None
@@ -566,46 +709,60 @@ async def _discover(e: dict, client=None):
             await client.aclose()
 
 
+_ARABIC = re.compile(r"[\u0600-\u06FF]")
+
+
 async def discover_institution(conn: AsyncConnection, query: str, country: Optional[str],
                                *, client=None) -> Optional[dict]:
-    """A name the directory does not know: look for the institution's own
-    App Store app (publisher must BE that name). Verified → added to the
-    directory for everyone (enrichment); doubt → None."""
+    """A name the directory does not know (Arabic or English): look for the
+    institution's own app on the App Store and Google Play, in the user's
+    country store first. Accepted only for a finance app whose publisher
+    carries the name, or whose app name IS the name and whose publisher is a
+    financial institution. Verified → added to the directory for everyone
+    (public names only: never the text the user typed); doubt → None."""
     import httpx
 
     q = " ".join(query.split())[:80]
-    if len(tokens(q)) == 0 or not re.search(r"[A-Za-z]", q):
-        return None   # Arabic-only unknown names: no external guess
+    if is_generic(q):
+        return None
     own = client is None
     client = client or httpx.AsyncClient(timeout=httpx.Timeout(8.0), follow_redirects=False)
     try:
-        stores = [country.lower()] if country and country != "*" else []
-        for store in dict.fromkeys(stores + ["us"]):
-            got = await _get(client, f"https://itunes.apple.com/search?term={quote(q)}"
-                                     f"&entity=software&limit=10&country={store}")
-            if not got:
+        cc = (country or "").lower()
+        stores = ([cc] if cc and cc != "*" else []) + (["sa", "ae", "eg"] if _ARABIC.search(q) else []) + ["us"]
+        cands = await _appstore_candidates(client, q, stores)
+        cands += await _play_candidates(client, q, (country or "").upper() or None, limit=5)
+        best, best_score = None, 0.0
+        for c in cands:
+            if not c["finance"]:
                 continue
-            try:
-                results = json.loads(got[2]).get("results", [])
-            except ValueError:
-                continue
-            for r in results:
-                seller = r.get("sellerName", "") or r.get("artistName", "")
-                if name_sim(q, seller) < 0.75 or containment(q, r.get("trackName", "")) < 0.6:
-                    continue
-                if r.get("primaryGenreName") not in ("Finance", "Business"):
-                    continue
-                inst_id = "x-" + hashlib.sha1(norm(seller).encode()).hexdigest()[:12]
-                entry = {"id": inst_id, "country": (country or "*"), "type": "bank",
-                         "en": seller.title() if seller.isupper() else seller, "ar": "",
-                         "aliases": [], "publishers": [seller], "discovered": True}
-                await install(conn)
-                exists = await institution(conn, inst_id)
-                if exists is None:
-                    await conn.execute(directory_extra.insert().values(
-                        id=inst_id, data=entry, created_us=_now_us()))
-                return exists or entry
-        return None
+            seller, track = c["seller"], c["track"]
+            by_seller = max(name_sim(q, seller), containment(q, seller),
+                            0.85 if publisher_like(q, seller) else 0.0)
+            # The app's title IS the name (finance app): «GCash», «Nubank: …».
+            score = by_seller if by_seller >= 0.75 else (0.9 if title_is(q, track) else 0)
+            if containment(q, track) < 0.6 and by_seller < 0.9:
+                score = 0
+            if any(w in norm(track).split() for w in VARIANT_WORDS):
+                score -= 0.2
+            if score > best_score:
+                best, best_score = c, score
+        if best is None or best_score < 0.75:
+            return None
+        seller = best["seller"]
+        inst_id = "x-" + hashlib.sha1(norm(seller).encode()).hexdigest()[:12]
+        ar_track = best["track"] if _ARABIC.search(best["track"]) else ""
+        entry = {"id": inst_id, "country": (country or "*"), "type": "bank",
+                 "en": seller.title() if seller.isupper() else seller, "ar": ar_track,
+                 "aliases": [a for a in [best["track"]] if a and a != ar_track],
+                 "publishers": [seller], "discovered": True,
+                 **({"domains": [best["domain"]]} if best.get("domain") else {})}
+        await install(conn)
+        exists = await institution(conn, inst_id)
+        if exists is None:
+            await conn.execute(directory_extra.insert().values(
+                id=inst_id, data=entry, created_us=_now_us()))
+        return exists or entry
     finally:
         if own:
             await client.aclose()

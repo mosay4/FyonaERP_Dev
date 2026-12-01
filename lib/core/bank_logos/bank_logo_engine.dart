@@ -113,9 +113,11 @@ class BankLogoEngine extends ChangeNotifier {
       onLocalChange;
 
   static const _kAppearance = 'bank_appearance_v1';
-  static const _kIndex = 'bank_logo_index_v1';
+  // v2: forget the «no logo» answers given while the server could not reach
+  // the logo sources (01-12); logo files stay on disk.
+  static const _kIndex = 'bank_logo_index_v2';
   static const _kExtra = 'bank_directory_extra_v1';
-  static const _kMiss = 'bank_logo_miss_v1';
+  static const _kMiss = 'bank_logo_miss_v2';
   static const retryNone = Duration(days: 7);
   static const retryMiss = Duration(days: 3);
 
@@ -356,12 +358,14 @@ class BankLogoEngine extends ChangeNotifier {
     }
   }
 
-  Future<void> _fetchLogo(String instId) async {
+  /// [force]: the user asked (search / pick) — an earlier «no logo» does
+  /// not stop the request.
+  Future<void> _fetchLogo(String instId, {bool force = false}) async {
     final inst = institution(instId);
     if (inst?.asset != null) return;
     final now = _clock().millisecondsSinceEpoch;
     final row = _index[instId];
-    if (row != null) {
+    if (row != null && !(force && row['s'] == null)) {
       final sha = row['s'] as String?;
       final t = (row['t'] as num?)?.toInt() ?? 0;
       if (sha != null && (_file(sha)?.existsSync() ?? false) && now - t < refreshLogo.inMilliseconds) {
@@ -422,16 +426,23 @@ class BankLogoEngine extends ChangeNotifier {
         picture: bytes);
   }
 
-  /// An institution picked by hand from «re-search».
-  Future<void> setInstitution(String scope, String bankName, BankInstitution inst) async {
+  /// An institution picked by hand from «re-search». Applied only when its
+  /// logo is really here (owner, 01-12: «تم اعتماد الشعار» was shown while
+  /// nothing changed). Returns false — and changes nothing — otherwise.
+  Future<bool> setInstitution(String scope, String bankName, BankInstitution inst) async {
     await load();
     if (institution(inst.id) == null) _extra.add(inst);
+    if (inst.asset == null) {
+      await _fetchLogo(inst.id, force: true);
+      final f = _file(_index[inst.id]?['s'] as String?);
+      if (f == null || !f.existsSync()) return false;
+    }
     await _set(
         scope,
         bankName,
         BankAppearance(
             mode: 'auto', institutionId: inst.id, at: _clock().millisecondsSinceEpoch, manual: true));
-    await _fetchLogo(inst.id);
+    return true;
   }
 
   /// «Delete the picture»: back to the bank's original icon, and the engine
@@ -535,7 +546,7 @@ class BankLogoEngine extends ChangeNotifier {
   Future<BankLogoImage?> logoOf(BankInstitution inst) async {
     await load();
     if (inst.asset != null) return BankLogoImage.asset(inst.asset!);
-    await _fetchLogo(inst.id);
+    await _fetchLogo(inst.id, force: true);
     final f = _file(_index[inst.id]?['s'] as String?);
     return f != null && f.existsSync() ? BankLogoImage.file(f) : null;
   }

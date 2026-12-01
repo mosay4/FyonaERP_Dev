@@ -7148,5 +7148,6 @@
   "bankType_wallet": "E-wallet",
   "bankType_exchange": "Exchange & transfers",
   "bankType_payment": "Payment service",
-  "bankType_central": "Central bank"
+  "bankType_central": "Central bank",
+  "bankEditLogoUnavailable": "No verified official logo is available for this bank right now; nothing changed. Try later or pick a picture from your device."
 }

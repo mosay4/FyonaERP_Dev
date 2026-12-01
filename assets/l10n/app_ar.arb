@@ -7251,5 +7251,6 @@
   "bankType_wallet": "محفظة إلكترونية",
   "bankType_exchange": "صرافة وحوالات",
   "bankType_payment": "خدمة دفع",
-  "bankType_central": "بنك مركزي"
+  "bankType_central": "بنك مركزي",
+  "bankEditLogoUnavailable": "ما توفر شعار رسمي مؤكد لهذا البنك الآن، وما تغيّر شي. جرّب بعدين أو اختار صورة من جهازك."
 }

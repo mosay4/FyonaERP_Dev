@@ -225,11 +225,75 @@ async def test_discovery_adds_a_verified_institution_for_everyone(conn):
              "artistName": "Bank Nizwa SAOG", "primaryGenreName": "Finance",
              "artworkUrl512": "https://is1.example.test/0/512x512bb.png"}]}),
     })
-    entry = await eng.discover_institution(conn, "Bank Nizwa", "OM", client=client)
+    entry = await eng.discover_institution(conn, "bank  nizwaa", "OM", client=client)
     assert entry and entry["id"].startswith("x-")
     assert await eng.institution(conn, entry["id"]) is not None
-    # The typed text itself is never stored.
-    assert entry["aliases"] == []
+    # Only public names (the publisher, the app's name) — never the typed text.
+    assert entry["en"] == "Bank Nizwa SAOG" and entry["aliases"] == ["Bank Nizwa"]
+    assert "bank  nizwaa" not in str(entry)
+
+
+async def test_discovery_in_arabic_and_on_google_play(conn):
+    play_search = '<a href="/store/apps/details?id=com.one.cash">x</a>'
+    play_app = ('<script type="application/ld+json">' + json.dumps({
+        "name": "ون كاش", "applicationCategory": "FINANCE",
+        "author": {"name": "ONE Cash for Electronic Payment"},
+        "image": "https://play-lh.googleusercontent.com/abc"}) + '</script>')
+    client = _client({
+        "https://itunes.apple.com/search": httpx.Response(200, json={"results": []}),
+        "https://play.google.com/store/search": httpx.Response(200, text=play_search),
+        "https://play.google.com/store/apps/details": httpx.Response(200, text=play_app),
+    })
+    entry = await eng.discover_institution(conn, "ون كاش", "YE", client=client)
+    assert entry and entry["ar"] == "ون كاش"
+    assert entry["publishers"] == ["ONE Cash for Electronic Payment"]
+    # A non-finance app with the same words is refused.
+    bad = play_app.replace("FINANCE", "GAME")
+    client = _client({
+        "https://itunes.apple.com/search": httpx.Response(200, json={"results": []}),
+        "https://play.google.com/store/search": httpx.Response(200, text=play_search),
+        "https://play.google.com/store/apps/details": httpx.Response(200, text=bad),
+    })
+    assert await eng.discover_institution(conn, "ون كاش اليمن", "YE", client=client) is None
+
+
+async def test_google_icon_for_an_official_site_that_refuses_robots(conn):
+    client = _client({
+        "https://itunes.apple.com/search": _apps(),
+        "https://play.google.com/": httpx.Response(404),
+        "https://kuraimibank.com/": httpx.Response(403, text="Just a moment..."),
+        "https://www.google.com/s2/favicons": httpx.Response(200, content=_png(180, 180)),
+    })
+    got = await eng.logo(conn, KURAIMI, client=client)
+    assert got and got["source"] == "website"
+    # A tiny favicon (16 px) is not good enough: no logo.
+    eng._installed = False
+
+
+async def test_a_tiny_google_icon_is_refused(conn):
+    client = _client({
+        "https://itunes.apple.com/search": _apps(),
+        "https://play.google.com/": httpx.Response(404),
+        "https://kuraimibank.com/": httpx.Response(403),
+        "https://www.google.com/s2/favicons": httpx.Response(200, content=_png(16, 16)),
+    })
+    assert await eng.logo(conn, KURAIMI, client=client) is None
+
+
+async def test_an_abbreviation_never_proves_identity(conn):
+    """Real case (01-12): «YKB Mobil» by Yapı Kredi Bank Azerbaijan is not
+    Yemen Kuwait Bank, although both are «YKB»."""
+    client = _client({
+        "https://itunes.apple.com/search": _apps(
+            ("YKB Mobil", "Yapi Kredi Bank Azerbaijan CJSC")),
+        "https://is1.example.test/0/": httpx.Response(200, content=_png()),
+        "https://play.google.com/": httpx.Response(404),
+        "https://yk-bank.com/": httpx.Response(403),
+        "https://www.google.com/": httpx.Response(404),
+    })
+    assert await eng.logo(conn, "ye-yemen-kuwait-bank", client=client) is None
+    assert not eng.title_is("YKB", "YKB Mobil")
+    assert eng.title_is("GCash", "GCash") and eng.title_is("بنك الشمول", "Shumul Bank-بنك الشمول")
 
 
 async def test_discovery_refuses_a_loose_match(conn):

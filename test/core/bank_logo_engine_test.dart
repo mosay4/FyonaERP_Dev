@@ -246,9 +246,23 @@ void main() {
     test('pick an institution by hand', () async {
       remote.logos['ye-tadhamon-bank'] = _png(4);
       final inst = engine.institution('ye-tadhamon-bank')!;
-      await engine.setInstitution(scope, 'حسابي في البنك', inst);
+      expect(await engine.setInstitution(scope, 'حسابي في البنك', inst), isTrue);
       expect(engine.imageOf(scope, 'حسابي في البنك'), isNotNull);
       expect(engine.appearanceOf(scope, 'حسابي في البنك')!.manual, isTrue);
+    });
+
+    test('picking an institution with no logo changes nothing and says so (owner, 01-12)',
+        () async {
+      remote.logos['ye-floosak'] = null;
+      final inst = engine.institution('ye-floosak')!;
+      expect(await engine.setInstitution(scope, 'فلوسك', inst), isFalse);
+      expect(engine.appearanceOf(scope, 'فلوسك'), isNull);
+      // An earlier «no logo» never blocks what the user asks: asked again.
+      remote.calls.clear();
+      remote.logos['ye-floosak'] = _png(2);
+      expect(await engine.setInstitution(scope, 'فلوسك', inst), isTrue);
+      expect(remote.calls, ['logo:ye-floosak']);
+      expect(engine.imageOf(scope, 'فلوسك'), isNotNull);
     });
 
     test('rename: the look follows the bank', () async {
