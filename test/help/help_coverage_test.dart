@@ -31,6 +31,12 @@ const _outOfScope = [
 /// section `row:` help, or deliberately silent. Keyed by file + widget (no
 /// line numbers, so edits elsewhere in the file don't break the list).
 const Map<String, String> _reviewed = {
+  'dashboard/presentation/pages/business_setup_page.dart|InkWell':
+      'activity tiles / answers: their own long-press explanation (workspace act_*_help, q_*_help)',
+  'dashboard/presentation/pages/business_setup_page.dart|GestureDetector':
+      'question text: its own long-press explanation (workspace q_*_help)',
+  'workspace/presentation/workspace_customize_page.dart|InkWell':
+      'feature cards: their own long-press explanation (workspace f_*_help)',
   'core_business/presentation/pages/customers_page.dart|GestureDetector':
       'customer row → b.debts.partyRow',
   'core_business/presentation/pages/suppliers_page.dart|GestureDetector':

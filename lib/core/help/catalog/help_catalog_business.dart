@@ -218,6 +218,26 @@ const List<HelpEntry> kHelpBusiness = [
     en: 'Pick your kind of business so we set things up to fit.',
   ),
   HelpEntry(
+    id: 'b.setup.all',
+    arTitle: 'جميع المميزات',
+    enTitle: 'All features',
+    icons: [Icons.apps_rounded],
+    scopes: _setup,
+    icon: Icons.apps_rounded,
+    ar: 'تظهر لك كل مميزات قسم الأعمال بدون أسئلة، وتقدر تخفي اللي ما تحتاجه بعدين.',
+    en: 'Shows every Business feature without questions; hide what you do not need later.',
+  ),
+  HelpEntry(
+    id: 'b.workspace.redo',
+    arTitle: 'إعادة الأسئلة',
+    enTitle: 'Answer the questions again',
+    icons: [Icons.quiz_outlined],
+    scopes: ['/business/workspace'],
+    icon: Icons.quiz_outlined,
+    ar: 'تعيد أسئلة التخصيص من البداية وتقترح المميزات حسب نشاطك.',
+    en: 'Asks the customization questions again and suggests features for your business.',
+  ),
+  HelpEntry(
     id: 'b.setup.toggles',
     keys: [
       'bizSetupUseStock',
