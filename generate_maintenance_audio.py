@@ -7,8 +7,8 @@ import wave
 from pathlib import Path
 
 root = Path(__file__).parent / 'assets' / 'audio'
-rate = 24000
-duration = .78
+rate = 11025
+duration = .70
 rng = random.Random(29)
 samples = []
 clicks = [0.0, .045, .09]          # ratchet: three tight clicks
