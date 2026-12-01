@@ -84,6 +84,9 @@ Future<BackupJobResult> runBackupJobInline(BackupJob job) async {
   try {
     db = await openLedgerFile(job.dbPath, job.dbKeyHex, direct: true);
     final engine = BackupEngine(exclude: job.exclude);
+    // Read BEFORE capture is set up again: a table written while it had no
+    // capture makes the run start a new set (see BackupService.run).
+    final uncaptured = (await engine.captureState(db)).uncaptured;
     await engine.install(db);
     final svc = BackupService(
       engine: engine,
@@ -95,7 +98,7 @@ Future<BackupJobResult> runBackupJobInline(BackupJob job) async {
       media: job.mediaRoot == null ? null : MediaStore(Directory(job.mediaRoot!)),
       keepSets: job.keepSets,
     );
-    final r = await svc.run(db, state, extras: job.extras);
+    final r = await svc.run(db, state, extras: job.extras, uncaptured: uncaptured);
     final err = r.failed.isEmpty ? null : r.failed.values.first;
     return BackupJobResult(state.toJson(), r.backupId, r.newSet, r.changes, r.bytes, err);
   } catch (e) {

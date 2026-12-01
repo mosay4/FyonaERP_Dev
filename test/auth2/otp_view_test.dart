@@ -91,6 +91,11 @@ void main() {
     s.status = const OtpStatus(status: 'fallback_sms', channel: 'sms', canRequestSms: false);
     await pumpFor(tester, const Duration(milliseconds: 1200));
     expect(find.text('WhatsApp did not deliver — we sent it by SMS'), findsOneWidget);
+    // The SMS provider refused it: never «sent» (owner, 01-12).
+    s.status = const OtpStatus(status: 'failed', channel: 'sms', canRequestSms: false);
+    await pumpFor(tester, const Duration(milliseconds: 1200));
+    expect(find.text('Could not send the code by SMS. Ask for a new code in a moment.'), findsOneWidget);
+    expect(find.text('The code was sent by SMS'), findsNothing);
   });
 
   testWidgets('«send by SMS» appears only when the server allows it', (tester) async {

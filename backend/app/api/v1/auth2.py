@@ -345,8 +345,11 @@ async def _needs_verification(db: AsyncSession, user: User, dev_payload: dict,
 
 
 async def _ensure_slot(db: AsyncSession, user: User, device_id: str) -> None:
+    # The account's primary trusted device always gets in (owner, 01-12).
+    dev = await a2.get_device(db, user.id, device_id)
+    owner = bool(dev is not None and dev.is_primary and a2.device_is_trusted(dev))
     try:
-        await _svc(db).ensure_session_slot(user.id, device_id)
+        await _svc(db).ensure_session_slot(user.id, device_id, owner_device=owner)
     except SessionLimitReached as exc:
         raise AuthError("device_limit", 409, extra={"limit": exc.limit})
 

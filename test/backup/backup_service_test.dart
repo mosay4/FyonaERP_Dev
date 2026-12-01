@@ -89,6 +89,61 @@ void main() {
     expect(await dump(target), await dump(db));
   });
 
+  // Owner, 01-12: the cloud copy «لم تجتز النسخة التحقق»: products,
+  // categories and invoice lines of the smart import (tables made the
+  // first time it ran, after capture was set up) were never captured, so
+  // the copy rebuilt them empty while its checkpoint counted their rows.
+  test('a table made after the set started (its rows never captured) starts a new set: restore is exact', () async {
+    final engine = BackupEngine();
+    final db = await seeded('late.db');
+    await engine.install(db);
+    final key = await BackupKeys.newKey();
+    final local = LocalBackupDestination(Directory('${dir.path}/local'));
+    final svc = BackupService(engine: engine, key: key, wrappedKey: const {}, destinations: [local], scope: 's');
+    final state = BackupState();
+    expect((await svc.run(db, state)).newSet, isTrue);
+    final firstSet = state.backupId;
+    // The import makes its tables and writes them, before any capture.
+    await db.execute('CREATE TABLE business_commerce_catalogue (id TEXT PRIMARY KEY, name TEXT, price_minor INTEGER)');
+    await db.insert('business_commerce_catalogue', {'id': 'p1', 'name': 'منتج', 'price_minor': 1500});
+    await db.rawUpdate('UPDATE accounts SET balance_minor = 7 WHERE id = 3');
+    // The worker reads what was not captured before setting capture up again.
+    final uncaptured = (await engine.captureState(db)).uncaptured;
+    expect(uncaptured, {'business_commerce_catalogue'});
+    await engine.install(db);
+    final r = await svc.run(db, state, uncaptured: uncaptured);
+    expect(r.newSet, isTrue, reason: 'a full snapshot, not changes that leave the table out');
+    expect(state.backupId, isNot(firstSet));
+    expect(state.tables, containsAll(['accounts', 'business_commerce_catalogue']));
+    // Later writes to it are captured as changes again.
+    await db.insert('business_commerce_catalogue', {'id': 'p2', 'name': 'ثاني', 'price_minor': 10});
+    expect((await svc.run(db, BackupState.fromJson(state.toJson()))).newSet, isFalse);
+    await svc.run(db, state);
+    final target = await openDb('${dir.path}/late-restored.db');
+    final problems = await BackupRestorer(engine: engine).restore(local, state.backupId!, key, target);
+    expect(problems, isEmpty);
+    expect(await target.rawQuery('SELECT id FROM business_commerce_catalogue ORDER BY id'), [
+      {'id': 'p1'},
+      {'id': 'p2'},
+    ]);
+  });
+
+  test('a set from before 01-12 (its tables not known) starts a new set once', () async {
+    final engine = BackupEngine();
+    final db = await seeded('old.db');
+    await engine.install(db);
+    final key = await BackupKeys.newKey();
+    final local = LocalBackupDestination(Directory('${dir.path}/local'));
+    final svc = BackupService(engine: engine, key: key, wrappedKey: const {}, destinations: [local], scope: 's');
+    final state = BackupState();
+    await svc.run(db, state);
+    final old = BackupState.fromJson(state.toJson()..remove('tb'));
+    await db.rawUpdate('UPDATE accounts SET balance_minor = 9 WHERE id = 9');
+    expect((await svc.run(db, old)).newSet, isTrue);
+    await db.rawUpdate('UPDATE accounts SET balance_minor = 10 WHERE id = 9');
+    expect((await svc.run(db, old)).newSet, isFalse);
+  });
+
   test('cloud offline: the device copy still works, the cloud catches up later, restore from cloud is exact', () async {
     final engine = BackupEngine();
     final db = await seeded('b.db');

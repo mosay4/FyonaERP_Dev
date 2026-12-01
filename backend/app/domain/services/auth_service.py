@@ -62,6 +62,18 @@ class SessionLimitReached(ValueError):
         )
 
 
+def _ghost(s, now: datetime) -> bool:
+    """A sign-in that never became a device in use: no device id, and never
+    used again after the day it was made (scripts, broken sign-ins)."""
+    if getattr(s, "fingerprint", None):
+        return False
+    created = _aware(getattr(s, "created_at", None))
+    seen = _aware(getattr(s, "last_activity", None)) or created
+    if created is None or seen is None:
+        return False
+    return now - seen > timedelta(days=1) and seen - created < timedelta(minutes=5)
+
+
 def session_limit() -> int:
     return max(int(getattr(settings, "MAX_ACTIVE_SESSIONS", 3) or 3), 1)
 
@@ -416,20 +428,45 @@ class AuthService:
         return rows
 
     async def ensure_session_slot(
-        self, user_id: UUID, fingerprint: Optional[str] = None
+        self, user_id: UUID, fingerprint: Optional[str] = None, *, owner_device: bool = False
     ) -> None:
         """Refuse a NEW device when the account already has the maximum of
         live sessions. The same device signing in again (fingerprint match)
-        reuses its own slot and is never refused."""
+        reuses its own slot and is never refused.
+
+        The account's OWN device (its primary trusted device, or the first
+        device that ever signed in) is never refused either (owner, 01-12:
+        «the owner's device can always get in»): when every slot is taken,
+        the least recently used other session is signed out for it. A
+        session that never was a device in use (no device id, untouched
+        for a day) holds no slot."""
         if fingerprint:
             dup = await self._session_repo.get_active_by_fingerprint(user_id, fingerprint)
             if dup is not None:
                 return
         limit = session_limit()
         live = await self.live_sessions(user_id)
-        if len(live) >= limit:
-            logger.info("session_limit_reached", user_id=str(user_id), limit=limit)
-            raise SessionLimitReached(limit)
+        now = datetime.now(timezone.utc)
+        ghosts = [s for s in live if not s.is_primary and _ghost(s, now)]
+        for g in ghosts:
+            await self._session_repo.deactivate(g.id)
+            logger.info("session_ghost_closed", user_id=str(user_id), session_id=str(g.id))
+        live = [s for s in live if s not in ghosts]
+        if len(live) < limit:
+            return
+        if not owner_device and fingerprint:
+            finder = getattr(self._session_repo, "owner_fingerprint", None)
+            owner_device = finder is not None and await finder(user_id) == fingerprint
+        if owner_device:
+            others = [s for s in live if not s.is_primary] or live
+            oldest = min(others, key=lambda s: _aware(s.last_activity) or _aware(s.created_at)
+                         or datetime.min.replace(tzinfo=timezone.utc))
+            await self._session_repo.deactivate(oldest.id)
+            logger.info("session_made_room_for_owner", user_id=str(user_id),
+                        session_id=str(oldest.id))
+            return
+        logger.info("session_limit_reached", user_id=str(user_id), limit=limit)
+        raise SessionLimitReached(limit)
 
     async def revoke_session(
         self,

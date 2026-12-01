@@ -229,6 +229,8 @@ class _OtpViewState extends State<OtpView> {
     final channel = _channel;
     final st = _status?.status ?? _challenge.status;
     if (channel == 'device') return a2(context, 'stDevice');
+    // Never «sent» for a code that did not go (owner, 01-12).
+    if (st == 'failed') return a2(context, channel == 'sms' ? 'stSmsFailed' : 'stFailed');
     if (st == 'fallback_sms') return a2(context, 'stFallbackSms');
     if (channel == 'sms') return a2(context, 'stSms');
     switch (st) {
@@ -249,6 +251,7 @@ class _OtpViewState extends State<OtpView> {
     final channel = _channel;
     final st = _status?.status ?? _challenge.status;
     if (channel == 'device') return Icons.phonelink_lock_rounded;
+    if (st == 'failed') return Icons.error_outline;
     if (channel == 'sms' || st == 'fallback_sms') return Icons.sms_outlined;
     switch (st) {
       case 'delivered':

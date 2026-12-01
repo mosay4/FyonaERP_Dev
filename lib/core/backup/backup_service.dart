@@ -106,7 +106,7 @@ class LocalBackupDestination implements BackupDestination {
 class BackupState {
   BackupState({this.backupId, this.s0 = 0, this.lastSeq = 0, List<Map<String, dynamic>>? deltas,
       Set<String>? media, this.createdAt = 0, Map<String, int>? doneSeq, Map<String, int>? lastOkAt, this.checkpoint,
-      List<String>? snapshot, Map<String, int>? mediaParts})
+      List<String>? snapshot, Map<String, int>? mediaParts, this.tables})
       : deltas = deltas ?? [],
         media = media ?? {},
         doneSeq = doneSeq ?? {},
@@ -133,11 +133,16 @@ class BackupState {
   Map<String, dynamic>? checkpoint;
   bool hasExtras = false;
 
+  /// The data tables the set's snapshot holds (null: a set from before
+  /// 01-12, not known). A table outside it cannot be rebuilt from changes.
+  Set<String>? tables;
+
   Map<String, dynamic> toJson() => {
         'x': hasExtras,
         'id': backupId, 's0': s0, 'last': lastSeq, 'deltas': deltas, 'media': media.toList(),
         'created': createdAt, 'done': doneSeq, 'ok': lastOkAt, 'cp': checkpoint,
         'sp': snapshot, 'mp': mediaParts,
+        if (tables != null) 'tb': tables!.toList(),
       };
 
   static BackupState fromJson(Map? j) {
@@ -154,6 +159,7 @@ class BackupState {
       checkpoint: (j['cp'] as Map?)?.cast<String, dynamic>(),
       snapshot: [for (final n in (j['sp'] as List? ?? const ['s.fybk'])) '$n'],
       mediaParts: {for (final e in (j['mp'] as Map? ?? const {}).entries) '${e.key}': (e.value as num).toInt()},
+      tables: j['tb'] is List ? {for (final t in j['tb'] as List) '$t'} : null,
     )..hasExtras = j['x'] == true;
   }
 }
@@ -246,9 +252,25 @@ class BackupService {
   ///
   /// [extras]: small app data kept outside the database (e.g. Personal
   /// preferences), stored encrypted as `x.fybk` with every run.
-  Future<BackupRun> run(Database db, BackupState state, {Map<String, dynamic>? extras}) async {
+  Future<BackupRun> run(Database db, BackupState state,
+      {Map<String, dynamic>? extras, Set<String> uncaptured = const {}}) async {
     final failed = <String, String>{};
+    // A table whose writes are not captured (made after capture was set
+    // up — the import's products / categories / invoice lines, the restore
+    // log — or recreated since), or that the set's snapshot does not hold,
+    // can never be rebuilt from changes: the cloud copy then failed its
+    // check («لم تجتز النسخة التحقق», owner 01-12) while the device file
+    // (a fresh snapshot) was fine. Capture is set up again and a new set
+    // starts from a full snapshot, so nothing written is ever left out.
+    final capture = await engine.captureState(db);
+    final gap = state.backupId != null &&
+        (capture.uncaptured.isNotEmpty ||
+            uncaptured.isNotEmpty ||
+            state.tables == null ||
+            !state.tables!.containsAll(capture.tables));
+    if (capture.uncaptured.isNotEmpty) await engine.install(db);
     final newSet = state.backupId == null ||
+        gap ||
         _now() - state.createdAt > setAge.inMilliseconds ||
         state.deltas.length >= maxDeltas;
     // Nothing written since the last run: no work at all (no table scan).
@@ -282,6 +304,7 @@ class BackupService {
     void collect(String line) => refs.addAll(BackupEngine.mediaRefsOf(line));
     if (newSet) {
       final w = BackupLineWriter(dir, 's', key, partBytes: partBytes, onLine: collect);
+      final held = (await engine.captureState(db)).tables;
       final s0 = await engine.snapshot(db, w.add);
       final names = await w.close();
       state
@@ -293,6 +316,7 @@ class BackupService {
         ..media.clear()
         ..mediaParts.clear()
         ..createdAt = _now()
+        ..tables = held
         ..doneSeq.clear();
       parts.addAll(names);
       await File('${dir.path}/key.json').writeAsString(jsonEncode(wrappedKey), flush: true);

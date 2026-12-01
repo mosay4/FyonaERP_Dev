@@ -215,6 +215,21 @@ class SQLAlchemySessionRepository(SessionRepository):
             .values(is_active=False)
         )
 
+    async def owner_fingerprint(self, user_id: UUID) -> Optional[str]:
+        """The account's own device: the primary session's device when it
+        has one, else the first device that ever signed in (any state)."""
+        result = await self.db.execute(
+            select(UserSession.fingerprint, UserSession.is_primary)
+            .where(UserSession.user_id == user_id, UserSession.fingerprint.isnot(None),
+                   UserSession.fingerprint != "")
+            .order_by(UserSession.created_at.asc())
+        )
+        rows = result.all()
+        for fp, primary in rows:
+            if primary:
+                return fp
+        return rows[0][0] if rows else None
+
     async def list_active_for_user(self, user_id: UUID) -> List[UserSession]:
         result = await self.db.execute(
             select(UserSession)

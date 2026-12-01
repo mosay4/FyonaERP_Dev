@@ -513,7 +513,10 @@ class BranchApi {
   Future<void> restoreDeviceBranches(List<Map<String, dynamic>> branches) async {
     if (branches.isEmpty) return;
     await _client.post('/branches/restore-device-branches', data: {
-      'branches': [for (final b in branches.take(2)) {'id': b['id'], 'name': b['name']}],
+      // Every branch of the backup (owner, 01-12: only two were sent, so
+      // the third branch «الصافيه» never came back); the server brings back
+      // the missing ones and leaves the others as they are.
+      'branches': [for (final b in branches) {'id': b['id'], 'name': b['name']}],
     });
   }
 

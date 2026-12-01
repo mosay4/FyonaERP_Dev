@@ -367,7 +367,9 @@ class RestoredBranch(BaseModel):
 
 
 class RestoreBranchesIn(BaseModel):
-    branches: List[RestoredBranch] = Field(max_length=2)
+    # Every branch the backup knew (owner, 01-12: the third one, «الصافيه»,
+    # was cut off when only two were sent).
+    branches: List[RestoredBranch] = Field(max_length=200)
 
 
 @router.post("/restore-device-branches", summary="إرجاع فروع الجهاز من نسخة احتياطية")
@@ -391,6 +393,7 @@ async def restore_device_branches(
         branch = (await db.execute(select(Branch).where(Branch.id == b.id))).scalar_one_or_none()
         if branch is not None and branch.organization_id != org:
             raise HTTPException(403, detail="غير مصرح")
+        existed = branch is not None
         if branch is None:
             branch = Branch(id=b.id, organization_id=org, name=clean_branch_name(b.name) or b.name,
                             is_default=False, is_active=True, is_archived=False)
@@ -401,6 +404,10 @@ async def restore_device_branches(
         ), {"o": org})).all()
         if any(r.branch_id == b.id for r in slots):
             restored.append(str(b.id))
+            continue
+        if existed:
+            # A branch the reset kept (the account's main branch): it stays
+            # as it is and never takes a device branch's place.
             continue
         free = next((n for n in (1, 2) if n not in {r.slot for r in slots}), None)
         if free is None:

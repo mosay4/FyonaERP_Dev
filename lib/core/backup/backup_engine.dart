@@ -160,6 +160,28 @@ class BackupEngine {
     });
   }
 
+  /// The data tables now, and those of them whose changes are NOT being
+  /// captured (no capture trigger: made after [install] ran, or recreated
+  /// since). One query, cheap enough for every run.
+  Future<({Set<String> tables, Set<String> uncaptured})> captureState(DatabaseExecutor db) async {
+    final rows = await db.rawQuery("SELECT type, name FROM sqlite_schema WHERE type IN ('table', 'trigger')");
+    final triggers = {for (final r in rows) if (r['type'] == 'trigger') '${r['name']}'};
+    final tables = {
+      for (final r in rows)
+        if (r['type'] == 'table')
+          if ('${r['name']}' case final n
+              when !n.startsWith('sqlite_') && !n.startsWith('_bk_') && n != 'android_metadata' && !_exclude.contains(n))
+            n,
+    };
+    return (
+      tables: tables,
+      uncaptured: {
+        for (final t in tables)
+          if (!triggers.contains('_bk_${t.replaceAll(RegExp(r'[^A-Za-z0-9_]'), '_')}_i')) t,
+      },
+    );
+  }
+
   Future<int> lastSeq(DatabaseExecutor db) async {
     final has = await db.rawQuery("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = '$changes'");
     if (has.isEmpty) return 0; // capture not installed yet

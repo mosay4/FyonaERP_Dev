@@ -222,3 +222,47 @@ def test_parse_app_agent():
     assert parse_app_agent("FyonaERP/1.0") == ("1.0", None)
     assert parse_app_agent("Dart/3.5 (dart:io)") == (None, None)
     assert parse_app_agent(None) == (None, None)
+
+
+class TestOwnerDevice:
+    """Owner, 01-12: «the account's own device can always get in»."""
+
+    async def _db(self):
+        gen = app.dependency_overrides[get_db]()
+        return gen, await gen.__anext__()
+
+    async def test_the_owner_device_gets_in_when_every_slot_is_taken(self, client):
+        await _ok(client, "Galaxy S22", fp="fp-owner")
+        # The owner is signed out on this phone (a reset, a sign-out)...
+        gen, db = await self._db()
+        await db.execute(update(UserSession).where(UserSession.fingerprint == "fp-owner")
+                         .values(is_active=False))
+        await db.commit()
+        await gen.aclose()
+        await _ok(client, "iPhone 15", fp="fp-2")
+        await _ok(client, "Pixel 8", fp="fp-3")
+        await _ok(client, "Nokia X", fp="fp-4")
+        # ...and a stranger is still refused, but the owner's phone gets in:
+        assert (await _login(client, "Stranger", fp="fp-9")).status_code == 409
+        a, rt = await _ok(client, "Galaxy S22", fp="fp-owner")
+        rows = await _list(client, a, rt)
+        assert len(rows) == 3
+        assert "fp-owner" in {s["fingerprint"] for s in rows}
+        # The least recently used other device made room (fp-2 became the
+        # primary while the owner was out, so fp-3 went).
+        assert {s["fingerprint"] for s in rows} == {"fp-owner", "fp-2", "fp-4"}
+
+    async def test_sign_ins_that_never_became_a_device_hold_no_slot(self, client):
+        await _ok(client, "Galaxy S22", fp="fp-1")
+        for _ in range(2):
+            await _ok(client, "script", fp=None)
+        gen, db = await self._db()
+        old = datetime.now(timezone.utc) - timedelta(days=3)
+        await db.execute(update(UserSession).where(UserSession.fingerprint.is_(None))
+                         .values(created_at=old, last_activity=old))
+        await db.commit()
+        await gen.aclose()
+        a, rt = await _ok(client, "iPhone 15", fp="fp-2")
+        await _ok(client, "Pixel 8", fp="fp-3")
+        rows = await _list(client, a, rt)
+        assert {s["fingerprint"] for s in rows} == {"fp-1", "fp-2", "fp-3"}
