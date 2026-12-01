@@ -138,6 +138,13 @@ String formatAmount(num amount, String currencyCode, {String? locale}) {
   return '$symbol $formatted';
 }
 
+/// An amount inside a SENTENCE (notifications, Sara): the number first,
+/// then the currency — «300 دولار أمريكي», «300 US Dollar» — the way it is
+/// read aloud. [formatAmount] keeps the table order for tight layouts
+/// (owner, 01-12: «(دولار أمريكي 300)» read backwards in a notification).
+String formatAmountProse(num amount, String currencyCode, {String? locale}) =>
+    '${fmtNum(amount)} ${currencySymbol(currencyCode, locale: locale)}';
+
 /// The token written next to amounts in tight layouts. Returns the compact
 /// ISO code ([currencyShort]) so every small-space display is identical.
 String currencySymbol(String code, {String? locale}) =>

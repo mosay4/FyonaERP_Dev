@@ -118,7 +118,7 @@ class SaraSmartCoordinator {
       AppLocalizations.t(key, params);
 
   String _money(double amount, String currency) =>
-      formatAmount(amount, currency);
+      formatAmountProse(amount, currency);
 
   Future<void> run() async {
     if (_disposed) return;

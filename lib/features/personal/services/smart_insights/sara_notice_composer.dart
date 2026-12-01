@@ -106,10 +106,13 @@ class SaraNoticeComposer {
         final o = risk.obligation;
         final k = 'bill:${o.kind}:${o.id}:${SaraDailyKeys.day(o.due)}';
         if (allowed(k)) {
+          // Say what it is: «دين «يحيى»…» for a debt, «فاتورة …» for a
+          // recurring bill (owner, 01-12).
+          final debt = o.kind != 'recurring';
           primary = SaraNotice(
             kind: 'bill',
-            title: tr('saraNotifBillTitle'),
-            body: tr('saraNotifBillShort', {
+            title: tr(debt ? 'saraNotifDebtTitle' : 'saraNotifBillTitle'),
+            body: tr(debt ? 'saraNotifBillShortDebt' : 'saraNotifBillShortRecurring', {
               'name': o.name,
               'amount': money(o.amountNative, o.currency),
               'when': _when(o.due, a.now, tr),

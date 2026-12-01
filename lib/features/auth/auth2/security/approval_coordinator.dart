@@ -7,7 +7,7 @@ import '../../../../core/network/session_timeout_provider.dart';
 import '../../../../core/router/shell_keys.dart';
 import '../../../../core/security/device_identity.dart';
 import '../../di/auth_providers.dart';
-import '../auth2_api.dart';
+import '../auth2_service.dart';
 import '../auth2_models.dart';
 import 'approval_dialog.dart';
 
@@ -76,7 +76,7 @@ class ApprovalCoordinator with WidgetsBindingObserver {
       try {
         await _ref.read(deviceKeyIdentityProvider).deviceId();
       } catch (_) {}
-      list = await _ref.read(auth2ApiProvider).pendingApprovals();
+      list = await _ref.read(auth2ServiceProvider).pendingApprovals();
     } catch (_) {
       _checking = false;
       return;

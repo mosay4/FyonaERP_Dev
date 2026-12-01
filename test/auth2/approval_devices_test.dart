@@ -209,11 +209,16 @@ void main() {
       final bY = tester.getTopLeft(find.byKey(const Key('device_b'))).dy;
       expect(aY, lessThan(bY));
 
-      await tester.tap(find.byKey(const Key('device_menu_c')));
+      // Not primary here → no «make primary»; the primary is protected.
+      expect(find.byKey(const Key('device_primary_c')), findsNothing);
+      expect(find.byKey(const Key('device_revoke_a')), findsNothing);
+      expect(find.byKey(const Key('device_protected_a')), findsOneWidget);
+      // Details in clear rows.
+      expect(find.text('M-a'), findsOneWidget);
+      expect(find.text('Android 15'), findsNWidgets(3));
+      await tester.ensureVisible(find.byKey(const Key('device_revoke_c')));
       await pumpFor(tester);
-      // Not primary here → no «make primary».
-      expect(find.byKey(const Key('menu_primary')), findsNothing);
-      await tester.tap(find.byKey(const Key('menu_revoke')));
+      await tester.tap(find.byKey(const Key('device_revoke_c')));
       await pumpFor(tester);
       expect(find.text('Remove this device?'), findsOneWidget);
       await tester.tap(find.byKey(const Key('confirm_ok')));
@@ -226,10 +231,8 @@ void main() {
       final api = FakeAuth2Api()..deviceList = [_device('a', primary: true, current: true)];
       await _pumpPage(tester, const DevicesPage(), api);
       await pumpFor(tester);
-      await tester.tap(find.byKey(const Key('device_menu_a')));
-      await pumpFor(tester);
-      expect(find.byKey(const Key('menu_revoke')), findsNothing);
-      await tester.tap(find.byKey(const Key('menu_rename')));
+      expect(find.byKey(const Key('device_revoke_a')), findsNothing);
+      await tester.tap(find.byKey(const Key('device_rename_a')));
       await pumpFor(tester);
       await tester.enterText(find.byKey(const Key('rename_input')), 'My phone');
       await tester.tap(find.byKey(const Key('rename_save')));
@@ -243,14 +246,39 @@ void main() {
         ..deviceList = [_device('a', primary: true, current: true), _device('b')];
       await _pumpPage(tester, const DevicesPage(), api);
       await pumpFor(tester);
-      await tester.tap(find.byKey(const Key('device_menu_b')));
-      await pumpFor(tester);
-      await tester.tap(find.byKey(const Key('menu_primary')));
+      await tester.tap(find.byKey(const Key('device_primary_b')));
       await pumpFor(tester);
       await tester.tap(find.byKey(const Key('confirm_ok')));
       await pumpFor(tester);
       expect(api.last('makePrimary').args['id'], 'b');
       expect(api.last('makePrimary').args['nonce'], startsWith('nonce-'));
+    });
+
+    testWidgets('a password-login session binds this device and lists it (owner, 01-12)',
+        (tester) async {
+      final api = FakeAuth2Api()
+        ..unbound = true
+        ..deviceList = [_device('a', primary: true, current: true)];
+      await _pumpPage(tester, const DevicesPage(), api);
+      await pumpFor(tester);
+      expect(api.names(), containsAllInOrder(['devices', 'enrollDevice', 'devices']));
+      expect(api.last('enrollDevice').args['nonce'], startsWith('nonce-'));
+      expect(find.byKey(const Key('devices_error')), findsNothing);
+      expect(find.byKey(const Key('badge_primary_a')), findsOneWidget);
+      expect(find.text('Trusted'), findsOneWidget);
+    });
+
+    testWidgets('a load failure is a clear card with a retry button', (tester) async {
+      final api = _FailingDevicesApi();
+      await _pumpPage(tester, const DevicesPage(), api);
+      await pumpFor(tester);
+      expect(find.byKey(const Key('devices_error')), findsOneWidget);
+      expect(find.text('Could not show the devices'), findsOneWidget);
+      api.fail = false;
+      await tester.tap(find.byKey(const Key('devices_retry')));
+      await pumpFor(tester);
+      expect(find.byKey(const Key('devices_error')), findsNothing);
+      expect(find.byKey(const Key('device_a')), findsOneWidget);
     });
 
     testWidgets('«I lost my primary device» starts a cancellable 48 h claim', (tester) async {
@@ -302,6 +330,18 @@ void main() {
       expect(container.read(authStateProvider).user?.phone, '+966501234567');
     });
 
+    testWidgets('the primary device signed in by password changes the number (owner, 01-12)',
+        (tester) async {
+      final api = FakeAuth2Api()..unbound = true;
+      await _pumpPage(tester, const ChangePhonePage(), api);
+      await tester.enterText(find.byKey(const Key('phone_input')), '+966501234567');
+      await tester.tap(find.byKey(const Key('change_phone_send')));
+      await pumpFor(tester);
+      expect(api.names(), contains('enrollDevice'));
+      expect(api.names().where((n) => n == 'phoneChangeStart').length, 2);
+      expect(find.byKey(const Key('otp_input')), findsOneWidget);
+    });
+
     testWidgets('a taken number shows the server message and stays', (tester) async {
       final api = FakeAuth2Api()
         ..startError = const Auth2Exception(
@@ -314,4 +354,14 @@ void main() {
       expect(find.byKey(const Key('otp_input')), findsNothing);
     });
   });
+}
+
+class _FailingDevicesApi extends FakeAuth2Api {
+  bool fail = true;
+
+  @override
+  Future<List<TrustedDevice>> devices() async {
+    if (fail) throw const Auth2Exception(code: 'network');
+    return [_device('a', primary: true, current: true)];
+  }
 }

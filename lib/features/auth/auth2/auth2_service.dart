@@ -16,6 +16,13 @@ abstract final class ProofPurpose {
   static const approvalCode = 'approval_code';
   static const makePrimary = 'make_primary';
   static const phoneChange = 'phone_change';
+  static const enroll = 'enroll';
+}
+
+class EnrolledDevice {
+  final bool trusted;
+  final bool primary;
+  const EnrolledDevice({required this.trusted, required this.primary});
 }
 
 class DeviceProof {
@@ -139,19 +146,53 @@ class Auth2Service {
     await api.makePrimary(deviceId, nonce: p.nonce, signature: p.signature);
   }
 
+  /// Binds this signed-in session to this install's device key. A session
+  /// opened by the password login has no device key on the server, so even
+  /// the account's own primary device was «غير موثوق» (owner, 01-12). The
+  /// server makes it the trusted primary device when the account has none.
+  Future<EnrolledDevice> enroll() async {
+    final p = await proof(ProofPurpose.enroll);
+    final j = await api.enrollDevice(
+        device: await identity.descriptor(), nonce: p.nonce, signature: p.signature);
+    return EnrolledDevice(trusted: j['trusted'] == true, primary: j['is_primary'] == true);
+  }
+
+  /// Runs [call]; when the server does not know this device yet
+  /// (`device_not_trusted`), binds it once and runs [call] again.
+  /// Once per app run: a device the server keeps «not trusted» after binding
+  /// (a second device awaiting approval) is not re-bound on every poll.
+  Future<T> bound<T>(Future<T> Function() call) async {
+    try {
+      return await call();
+    } on Auth2Exception catch (e) {
+      if (e.code != 'device_not_trusted' || _enrolled) rethrow;
+      _enrolled = true;
+      await enroll();
+      return call();
+    }
+  }
+
+  bool _enrolled = false;
+
+  Future<List<TrustedDevice>> devices() => bound(api.devices);
+
+  Future<List<PendingApproval>> pendingApprovals() => bound(api.pendingApprovals);
+
   Future<OtpChallenge> phoneChangeStart({
     required String newPhoneE164,
     String? password,
     required String idempotencyKey,
   }) async {
-    final p = await proof(ProofPurpose.phoneChange);
-    return api.phoneChangeStart(
-      newPhoneE164: newPhoneE164,
-      password: password,
-      nonce: p.nonce,
-      signature: p.signature,
-      idempotencyKey: idempotencyKey,
-    );
+    return bound(() async {
+      final p = await proof(ProofPurpose.phoneChange);
+      return api.phoneChangeStart(
+        newPhoneE164: newPhoneE164,
+        password: password,
+        nonce: p.nonce,
+        signature: p.signature,
+        idempotencyKey: idempotencyKey,
+      );
+    });
   }
 
   Future<OtpChallenge> passwordForgot(String phoneE164) async =>

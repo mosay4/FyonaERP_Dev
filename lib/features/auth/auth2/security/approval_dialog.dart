@@ -121,7 +121,7 @@ class _ApprovalDialogState extends ConsumerState<ApprovalDialog> {
   Future<void> _checkStillPending() async {
     if (_done || _expired) return;
     try {
-      final list = await ref.read(auth2ApiProvider).pendingApprovals();
+      final list = await ref.read(auth2ServiceProvider).pendingApprovals();
       if (!mounted) return;
       final still = list.any((a) => a.approvalId == widget.approval.approvalId);
       if (!still) {

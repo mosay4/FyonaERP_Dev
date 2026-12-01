@@ -80,6 +80,17 @@ class FakeAuth2Api implements Auth2Api {
   List<TrustedDevice> deviceList = [];
   Auth2Authenticated? resetResult;
 
+  /// Calls refused with `device_not_trusted` until [enrollDevice] runs (a
+  /// session opened by the password login, owner 01-12).
+  bool unbound = false;
+  Map<String, dynamic> enrollResult = {'device_id': 'dev-1', 'is_primary': true, 'trusted': true};
+
+  void _bound() {
+    if (unbound) {
+      throw const Auth2Exception(code: 'device_not_trusted', statusCode: 403);
+    }
+  }
+
   List<String> names() => calls.map((c) => c.name).toList();
   ApiCall last(String name) => calls.lastWhere((c) => c.name == name);
 
@@ -225,6 +236,7 @@ class FakeAuth2Api implements Auth2Api {
   @override
   Future<List<PendingApproval>> pendingApprovals() async {
     calls.add(ApiCall('pendingApprovals', {}));
+    _bound();
     return pending;
   }
 
@@ -249,6 +261,7 @@ class FakeAuth2Api implements Auth2Api {
   @override
   Future<List<TrustedDevice>> devices() async {
     calls.add(ApiCall('devices', {}));
+    _bound();
     return List.of(deviceList);
   }
 
@@ -303,6 +316,17 @@ class FakeAuth2Api implements Auth2Api {
   }
 
   @override
+  Future<Map<String, dynamic>> enrollDevice({
+    required DeviceDescriptor device,
+    required String nonce,
+    required String signature,
+  }) async {
+    calls.add(ApiCall('enrollDevice', {'device': device.toJson(), 'nonce': nonce, 'signature': signature}));
+    unbound = false;
+    return enrollResult;
+  }
+
+  @override
   Future<OtpChallenge> phoneChangeStart({
     required String newPhoneE164,
     String? password,
@@ -312,6 +336,7 @@ class FakeAuth2Api implements Auth2Api {
   }) async {
     calls.add(ApiCall('phoneChangeStart',
         {'phone': newPhoneE164, 'password': password, 'nonce': nonce, 'signature': signature}));
+    _bound();
     if (startError != null) throw startError!;
     return fakeChallenge(id: 'ch-phone');
   }

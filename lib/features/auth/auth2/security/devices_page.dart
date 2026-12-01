@@ -34,7 +34,7 @@ class _DevicesPageState extends ConsumerState<DevicesPage> {
 
   Future<void> _load() async {
     try {
-      final list = await _api.devices();
+      final list = await ref.read(auth2ServiceProvider).devices();
       list.sort((a, b) {
         if (a.isPrimary != b.isPrimary) return a.isPrimary ? -1 : 1;
         if (a.current != b.current) return a.current ? -1 : 1;
@@ -154,46 +154,156 @@ class _DevicesPageState extends ConsumerState<DevicesPage> {
             style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.w700)),
         leading: BackButton(onPressed: () => context.canPop() ? context.pop() : null),
       ),
-      body: devices == null
-          ? Center(
-              child: _error != null
-                  ? Column(mainAxisSize: MainAxisSize.min, children: [
-                      Text(_error!, style: const TextStyle(fontFamily: 'Cairo')),
-                      TextButton(onPressed: _load, child: Text(a2(context, 'retry'))),
-                    ])
-                  : const CircularProgressIndicator(),
-            )
-          : RefreshIndicator(
-              onRefresh: _load,
-              child: ListView(
-                padding: const EdgeInsets.all(16),
-                children: [
-                  Text(
-                    a2(context, 'devicesSubtitle'),
-                    style: TextStyle(
-                        fontFamily: 'Cairo', fontSize: 12.5, color: AppColors.textSecondary),
-                  ),
-                  const SizedBox(height: 12),
-                  if (claimer != null) _claimBanner(claimer, mine: claimer.current, iAmPrimary: iAmPrimary),
-                  if (devices.isEmpty)
-                    Padding(
-                      padding: const EdgeInsets.all(24),
-                      child: Center(child: Text(a2(context, 'devicesEmpty'))),
-                    ),
-                  for (final d in devices) _card(d, iAmPrimary: iAmPrimary),
-                  if (me != null && !me.isPrimary && claimer == null) ...[
-                    const SizedBox(height: 8),
-                    OutlinedButton.icon(
-                      key: const Key('lost_primary'),
-                      onPressed: _busy ? null : _claim,
-                      icon: const Icon(Icons.phonelink_erase_rounded),
-                      label: Text(a2(context, 'lostPrimary'),
-                          style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.w700)),
-                    ),
+      body: AnimatedSwitcher(
+        duration: const Duration(milliseconds: 220),
+        child: devices == null
+            ? (_error != null ? _errorState() : const Center(child: CircularProgressIndicator()))
+            : RefreshIndicator(
+                key: const Key('devices_list'),
+                onRefresh: _load,
+                child: ListView(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+                  children: [
+                    _summary(devices, me),
+                    const SizedBox(height: 14),
+                    if (claimer != null)
+                      _claimBanner(claimer, mine: claimer.current, iAmPrimary: iAmPrimary),
+                    if (devices.isEmpty)
+                      Padding(
+                        padding: const EdgeInsets.all(24),
+                        child: Center(child: Text(a2(context, 'devicesEmpty'))),
+                      ),
+                    for (final d in devices) _card(d, iAmPrimary: iAmPrimary),
+                    if (me != null && !me.isPrimary && claimer == null) ...[
+                      const SizedBox(height: 4),
+                      OutlinedButton.icon(
+                        key: const Key('lost_primary'),
+                        onPressed: _busy ? null : _claim,
+                        style: OutlinedButton.styleFrom(
+                          minimumSize: const Size.fromHeight(46),
+                          side: BorderSide(color: AppColors.border),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                        ),
+                        icon: const Icon(Icons.phonelink_erase_rounded),
+                        label: Text(a2(context, 'lostPrimary'),
+                            style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.w700)),
+                      ),
+                    ],
                   ],
-                ],
+                ),
               ),
+      ),
+    );
+  }
+
+  /// A clear failure card: what happened, why, and one button to try again.
+  Widget _errorState() {
+    return Center(
+      key: const Key('devices_error'),
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(20, 24, 20, 18),
+          decoration: BoxDecoration(
+            color: AppColors.surface,
+            borderRadius: BorderRadius.circular(18),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 64,
+                height: 64,
+                decoration: BoxDecoration(
+                  color: AppColors.warning.withAlpha(28),
+                  shape: BoxShape.circle,
+                ),
+                child: const Icon(Icons.shield_outlined, color: AppColors.warning, size: 32),
+              ),
+              const SizedBox(height: 14),
+              Text(a2(context, 'devicesLoadTitle'),
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                      fontFamily: 'Cairo',
+                      fontSize: 16,
+                      fontWeight: FontWeight.w800,
+                      color: AppColors.textPrimary)),
+              const SizedBox(height: 6),
+              Text(_error!,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                      fontFamily: 'Cairo', fontSize: 13, height: 1.5, color: AppColors.textSecondary)),
+              const SizedBox(height: 18),
+              FilledButton.icon(
+                key: const Key('devices_retry'),
+                onPressed: () {
+                  setState(() => _error = null);
+                  _load();
+                },
+                style: FilledButton.styleFrom(
+                  backgroundColor: AppColors.primary,
+                  minimumSize: const Size(180, 46),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                ),
+                icon: const Icon(Icons.refresh_rounded, size: 18),
+                label: Text(a2(context, 'retry'),
+                    style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.w700)),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _summary(List<TrustedDevice> devices, TrustedDevice? me) {
+    final trusted = devices.where((d) => d.trusted).length;
+    final waiting = me != null && !me.trusted;
+    return Container(
+      key: const Key('devices_summary'),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 44,
+            height: 44,
+            decoration: BoxDecoration(
+              color: (waiting ? AppColors.warning : AppColors.primary).withAlpha(25),
+              borderRadius: BorderRadius.circular(12),
             ),
+            child: Icon(waiting ? Icons.hourglass_top_rounded : Icons.verified_user_rounded,
+                color: waiting ? AppColors.warning : AppColors.primary, size: 22),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                    trusted == 1
+                        ? a2(context, 'devicesCountOne')
+                        : a2(context, 'devicesCount', {'n': trusted}),
+                    style: TextStyle(
+                        fontFamily: 'Cairo',
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w800,
+                        color: AppColors.textPrimary)),
+                const SizedBox(height: 2),
+                Text(a2(context, waiting ? 'devicesWaitingNote' : 'devicesNote'),
+                    style: TextStyle(
+                        fontFamily: 'Cairo',
+                        fontSize: 11.5,
+                        height: 1.45,
+                        color: waiting ? AppColors.warning : AppColors.textTertiary)),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -232,10 +342,9 @@ class _DevicesPageState extends ConsumerState<DevicesPage> {
 
   Widget _badge(String text, Color color, {Key? key}) => Container(
         key: key,
-        margin: const EdgeInsetsDirectional.only(end: 6),
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1),
         decoration: BoxDecoration(
-          color: color.withAlpha(30),
+          color: color.withAlpha(28),
           borderRadius: BorderRadius.circular(20),
         ),
         child: Text(text,
@@ -243,108 +352,210 @@ class _DevicesPageState extends ConsumerState<DevicesPage> {
                 fontFamily: 'Cairo', fontSize: 10.5, fontWeight: FontWeight.w800, color: color)),
       );
 
-  Widget _card(TrustedDevice d, {required bool iAmPrimary}) {
-    final sub = [d.model != d.name ? d.model : '', [d.os, d.osVersion].where((s) => s.isNotEmpty).join(' ')]
-        .where((s) => s.isNotEmpty)
-        .join(' · ');
-    final canMakePrimary = iAmPrimary && !d.isPrimary && d.trusted;
-    return Card(
-      key: Key('device_${d.deviceId}'),
-      color: AppColors.surface,
-      margin: const EdgeInsets.only(bottom: 10),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(14),
-        side: d.isPrimary
-            ? const BorderSide(color: AppColors.primary, width: 1.2)
-            : BorderSide.none,
-      ),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(14, 12, 4, 12),
+  Widget _detail(IconData icon, String label, String value) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 3),
         child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Icon(d.os.toLowerCase().contains('ios') ? Icons.phone_iphone : Icons.phone_android,
-                color: d.isPrimary ? AppColors.primary : AppColors.textSecondary),
-            const SizedBox(width: 10),
+            Icon(icon, size: 14, color: AppColors.textTertiary),
+            const SizedBox(width: 6),
+            Text(label,
+                style: TextStyle(fontFamily: 'Cairo', fontSize: 11.5, color: AppColors.textTertiary)),
+            const SizedBox(width: 8),
             Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(_label(d),
-                      style: TextStyle(
-                          fontFamily: 'Cairo',
-                          fontSize: 14,
-                          fontWeight: FontWeight.w800,
-                          color: AppColors.textPrimary)),
-                  if (sub.isNotEmpty)
-                    Text(sub,
-                        style: TextStyle(
-                            fontFamily: 'Cairo', fontSize: 12, color: AppColors.textSecondary)),
-                  const SizedBox(height: 4),
-                  Wrap(
-                    runSpacing: 4,
-                    children: [
-                      if (d.isPrimary)
-                        _badge(a2(context, 'devicePrimary'), AppColors.primary,
-                            key: Key('badge_primary_${d.deviceId}')),
-                      if (d.current)
-                        _badge(a2(context, 'deviceCurrent'), AppColors.info,
-                            key: Key('badge_current_${d.deviceId}')),
-                      _badge(
-                        a2(context, d.trusted ? 'deviceTrusted' : 'deviceUntrusted'),
-                        d.trusted ? AppColors.success : AppColors.warning,
-                      ),
-                    ],
-                  ),
-                  if (d.lastSeen != null)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 4),
-                      child: Text(
-                        a2(context, 'deviceLastSeen', {'t': formatApprovalTime(d.lastSeen!)}),
-                        style: TextStyle(
-                            fontFamily: 'Cairo', fontSize: 11, color: AppColors.textTertiary),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-            PopupMenuButton<String>(
-              key: Key('device_menu_${d.deviceId}'),
-              enabled: !_busy,
-              onSelected: (v) {
-                switch (v) {
-                  case 'rename':
-                    _rename(d);
-                  case 'revoke':
-                    _revoke(d);
-                  case 'primary':
-                    _makePrimary(d);
-                }
-              },
-              itemBuilder: (ctx) => [
-                PopupMenuItem(
-                  key: const Key('menu_rename'),
-                  value: 'rename',
-                  child: Text(a2(ctx, 'deviceRename'), style: const TextStyle(fontFamily: 'Cairo')),
-                ),
-                if (canMakePrimary)
-                  PopupMenuItem(
-                    key: const Key('menu_primary'),
-                    value: 'primary',
-                    child: Text(a2(ctx, 'deviceMakePrimary'),
-                        style: const TextStyle(fontFamily: 'Cairo')),
-                  ),
-                if (!d.current)
-                  PopupMenuItem(
-                    key: const Key('menu_revoke'),
-                    value: 'revoke',
-                    child: Text(a2(ctx, 'deviceRevoke'),
-                        style: const TextStyle(fontFamily: 'Cairo', color: AppColors.danger)),
-                  ),
-              ],
+              child: Text(value,
+                  textAlign: TextAlign.end,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                      fontFamily: 'Cairo',
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.textSecondary)),
             ),
           ],
         ),
+      );
+
+  Widget _action({
+    required Key key,
+    required IconData icon,
+    required String label,
+    required VoidCallback? onTap,
+    Color? color,
+  }) {
+    final c = color ?? AppColors.textPrimary;
+    return OutlinedButton.icon(
+      key: key,
+      onPressed: _busy ? null : onTap,
+      icon: Icon(icon, size: 16),
+      label: Text(label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(fontFamily: 'Cairo', fontSize: 12, fontWeight: FontWeight.w700)),
+      style: OutlinedButton.styleFrom(
+        foregroundColor: c,
+        minimumSize: const Size.fromHeight(40),
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        side: BorderSide(color: color == null ? AppColors.border : c.withAlpha(110)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+      ),
+    );
+  }
+
+  Widget _card(TrustedDevice d, {required bool iAmPrimary}) {
+    final system = [d.os, d.osVersion].where((s) => s.isNotEmpty).join(' ');
+    final canMakePrimary = iAmPrimary && !d.isPrimary && d.trusted;
+    final accent = d.isPrimary ? AppColors.primary : (d.trusted ? AppColors.success : AppColors.warning);
+    final ios = d.os.toLowerCase().contains('ios');
+    final actions = <Widget>[
+      _action(
+        key: Key('device_rename_${d.deviceId}'),
+        icon: Icons.edit_outlined,
+        label: a2(context, 'deviceRename'),
+        onTap: () => _rename(d),
+      ),
+      if (canMakePrimary)
+        _action(
+          key: Key('device_primary_${d.deviceId}'),
+          icon: Icons.star_outline_rounded,
+          label: a2(context, 'deviceMakePrimary'),
+          onTap: () => _makePrimary(d),
+        ),
+      if (!d.current && !d.isPrimary)
+        _action(
+          key: Key('device_revoke_${d.deviceId}'),
+          icon: Icons.logout_rounded,
+          label: a2(context, 'deviceRevoke'),
+          color: AppColors.danger,
+          onTap: () => _revoke(d),
+        ),
+    ];
+    return Container(
+      key: Key('device_${d.deviceId}'),
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+            color: d.current ? AppColors.primary.withAlpha(160) : AppColors.border.withAlpha(90),
+            width: d.current ? 1.4 : 1),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 46,
+                height: 46,
+                decoration: BoxDecoration(
+                  color: accent.withAlpha(25),
+                  borderRadius: BorderRadius.circular(13),
+                ),
+                child: Icon(ios ? Icons.phone_iphone_rounded : Icons.phone_android_rounded,
+                    color: accent, size: 24),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(_label(d),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                            fontFamily: 'Cairo',
+                            fontSize: 14.5,
+                            fontWeight: FontWeight.w800,
+                            color: AppColors.textPrimary)),
+                    const SizedBox(height: 4),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 4,
+                      children: [
+                        if (d.isPrimary)
+                          _badge(a2(context, 'devicePrimary'), AppColors.primary,
+                              key: Key('badge_primary_${d.deviceId}')),
+                        if (d.current)
+                          _badge(a2(context, 'deviceCurrent'), AppColors.info,
+                              key: Key('badge_current_${d.deviceId}')),
+                        _badge(
+                          a2(context, d.trusted ? 'deviceTrusted' : 'deviceUntrusted'),
+                          d.trusted ? AppColors.success : AppColors.warning,
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            decoration: BoxDecoration(
+              color: AppColors.surfaceVariant.withAlpha(110),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Column(
+              children: [
+                if (d.model.isNotEmpty)
+                  _detail(Icons.smartphone_rounded, a2(context, 'deviceDetailModel'), d.model),
+                if (system.isNotEmpty)
+                  _detail(Icons.settings_suggest_outlined, a2(context, 'deviceDetailSystem'), system),
+                if (d.appVersion.isNotEmpty)
+                  _detail(Icons.apps_rounded, a2(context, 'deviceDetailApp'), d.appVersion),
+                if (d.lastSeen != null)
+                  _detail(Icons.access_time_rounded, a2(context, 'deviceDetailLastSeen'),
+                      formatApprovalTime(d.lastSeen!)),
+                if (d.trusted && d.createdAt != null)
+                  _detail(Icons.verified_outlined, a2(context, 'deviceDetailSince'),
+                      formatApprovalTime(d.createdAt!)),
+              ],
+            ),
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              for (var i = 0; i < actions.length; i++) ...[
+                if (i > 0) const SizedBox(width: 8),
+                Expanded(child: actions[i]),
+              ],
+              if (d.isPrimary) ...[
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Container(
+                    key: Key('device_protected_${d.deviceId}'),
+                    height: 40,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: AppColors.primary.withAlpha(15),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        const Icon(Icons.verified_user_outlined, size: 15, color: AppColors.primary),
+                        const SizedBox(width: 4),
+                        Flexible(
+                          child: Text(a2(context, 'deviceProtected'),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                  fontFamily: 'Cairo',
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  color: AppColors.primary)),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ],
       ),
     );
   }

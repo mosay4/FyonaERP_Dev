@@ -731,6 +731,7 @@ void main() {
           firstSlot: true, allowed: (_) => true, tr: tr, money: money)!;
       expect(n.kind, 'bill');
       expect(n.title, 'saraNotifBillTitle');
+      expect(n.body, startsWith('saraNotifBillShortRecurring'));
       expect(n.body, contains('when=saraNotifWhenTwoDays'));
       expect(n.route, '/personal/recurring/detail?id=r1');
       expect(n.cooldownKey, 'bill:recurring:r1:20261127');
@@ -741,6 +742,17 @@ void main() {
           tr: tr,
           money: money)!;
       expect(again.kind, isNot('bill'));
+    });
+
+    test('a debt the balance cannot cover says «دين» (owner, 01-12)', () {
+      final a = SaraInsightEngine.analyze(withExtras(
+          liquid: 20, obligations: [bill('d9', 300, 0, kind: 'debt')]));
+      expect(a.billRisk, isNotNull);
+      final n = SaraNoticeComposer.digest(a,
+          firstSlot: true, allowed: (_) => true, tr: tr, money: money)!;
+      expect(n.title, 'saraNotifDebtTitle');
+      expect(n.body, startsWith('saraNotifBillShortDebt'));
+      expect(n.route, '/personal/debts?debtId=d9');
     });
 
     test('debt due tomorrow without a reminder → nudge opens the debt', () {

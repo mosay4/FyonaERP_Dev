@@ -382,6 +382,12 @@ class AuthNotifier extends StateNotifier<AuthState> {
         password: password,
       );
       await _applyAuthResponse(response, password: password);
+      // The password login opens a session without this install's device
+      // key: bind it now, so the account's primary device is trusted (phone
+      // change, trusted devices — owner, 01-12). Never blocks the sign-in.
+      try {
+        await _ref.read(auth2ServiceProvider).enroll();
+      } catch (_) {}
       return true;
     } catch (e) {
       state = state.copyWith(

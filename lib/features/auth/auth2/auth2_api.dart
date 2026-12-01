@@ -97,6 +97,14 @@ abstract class Auth2Api {
   Future<DateTime?> claimPrimary();
   Future<void> cancelClaimPrimary();
 
+  /// Binds this signed-in session to the device key (`/devices/enroll`).
+  /// Returns `{device_id, is_primary, trusted}`.
+  Future<Map<String, dynamic>> enrollDevice({
+    required DeviceDescriptor device,
+    required String nonce,
+    required String signature,
+  });
+
   Future<OtpChallenge> phoneChangeStart({
     required String newPhoneE164,
     String? password,
@@ -410,6 +418,15 @@ class DioAuth2Api implements Auth2Api {
   Future<void> cancelClaimPrimary() async {
     await _post('$_p/devices/claim-primary/cancel');
   }
+
+  @override
+  Future<Map<String, dynamic>> enrollDevice({
+    required DeviceDescriptor device,
+    required String nonce,
+    required String signature,
+  }) =>
+      _post('$_p/devices/enroll',
+          {'device': device.toJson(), 'nonce': nonce, 'signature': signature});
 
   @override
   Future<OtpChallenge> phoneChangeStart({

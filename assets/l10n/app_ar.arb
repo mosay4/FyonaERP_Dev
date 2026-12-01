@@ -6542,6 +6542,8 @@
   "saraNotifWhenDays": "بعد {n} أيام",
   "saraNotifBillTitle": "سارة · فاتورة قريبة",
   "saraNotifBillShort": "«{name}» ({amount}) موعدها {when}، ورصيدك ما يغطيها — ناقصك تقريباً {short}.",
+  "saraNotifBillShortDebt": "دين «{name}» ({amount}) موعدها {when}، ورصيدك ما يغطيها — ناقصك تقريباً {short}.",
+  "saraNotifBillShortRecurring": "فاتورة «{name}» ({amount}) موعدها {when}، ورصيدك ما يغطيها — ناقصك تقريباً {short}.",
   "saraNotifDebtTitle": "سارة · موعد سداد",
   "saraNotifDebtDue": "دينك لـ«{name}» ({amount}) موعده {when}. جهّز المبلغ من الحين.",
   "saraNotifDebtOverdue": "دينك لـ«{name}» ({amount}) متأخر {n} يوم. سدّده أو حدّث موعده.",

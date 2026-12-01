@@ -3,7 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../../core/theme/app_colors.dart';
-import '../auth2_api.dart';
+import '../auth2_service.dart';
 import '../auth2_models.dart';
 import '../auth2_strings.dart';
 import 'approval_dialog.dart';
@@ -32,7 +32,7 @@ class _ApprovalsPageState extends ConsumerState<ApprovalsPage> {
 
   Future<void> _load() async {
     try {
-      final list = await ref.read(auth2ApiProvider).pendingApprovals();
+      final list = await ref.read(auth2ServiceProvider).pendingApprovals();
       if (!mounted) return;
       final open = list.where((a) => !a.isExpired()).toList();
       setState(() {

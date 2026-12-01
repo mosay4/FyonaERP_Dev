@@ -6439,6 +6439,8 @@
   "saraNotifWhenDays": "in {n} days",
   "saraNotifBillTitle": "Sara · Bill coming up",
   "saraNotifBillShort": "«{name}» ({amount}) is due {when}, and your balance won't cover it — about {short} short.",
+  "saraNotifBillShortDebt": "Your debt to «{name}» ({amount}) is due {when}, and your balance won't cover it — about {short} short.",
+  "saraNotifBillShortRecurring": "The «{name}» bill ({amount}) is due {when}, and your balance won't cover it — about {short} short.",
   "saraNotifDebtTitle": "Sara · Payment due",
   "saraNotifDebtDue": "Your debt to «{name}» ({amount}) is due {when}. Set it aside now.",
   "saraNotifDebtOverdue": "Your debt to «{name}» ({amount}) is {n} days overdue. Pay it or update the date.",

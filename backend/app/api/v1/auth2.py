@@ -33,6 +33,7 @@ from app.core.security import (
     verify_password,
 )
 from app.domain.entities.auth2_entities import (
+    AuthDevice,
     AuthIdentity,
     OtpChallenge,
     OtpDelivery,
@@ -868,6 +869,77 @@ async def devices(request: Request, user_id: UUID = Depends(get_current_user_uui
         _raise(err)
 
 
+@router.post("/devices/enroll")
+async def device_enroll(body: EnrollIn, request: Request,
+                        user_id: UUID = Depends(get_current_user_uuid),
+                        sid: Optional[UUID] = Depends(get_current_session_id),
+                        db: AsyncSession = Depends(get_db)):
+    """Binds the calling session to this install's device key.
+
+    A session opened through the password login (`/auth/login`) carries the
+    build id as its fingerprint and no device key, so the account had NO
+    trusted device at all: «هذا الجهاز غير موثوق» on the primary device itself
+    (owner, 01-12). The device proves it holds the key; then:
+      * the account has no trusted device and this is its primary session →
+        this device becomes the trusted primary device (the owner's device is
+        always trusted);
+      * the device is already trusted with the same key → just bound;
+      * otherwise it is listed as NOT trusted (approval from the primary).
+    """
+    try:
+        dev = a2.parse_device(body.device.model_dump())
+        header_id = (request.headers.get("X-Device-Id") or "").strip()
+        if sid is None or (header_id and header_id != dev["id"]):
+            raise AuthError("device_not_trusted", 403)
+        session = await db.get(UserSession, sid)
+        if session is None or session.user_id != user_id or not session.is_active:
+            raise AuthError("device_not_trusted", 403)
+        if session.fingerprint and session.fingerprint != dev["id"]:
+            # Only an unbound (password-login) session may be bound here.
+            if await a2.get_device(db, user_id, session.fingerprint) is not None:
+                raise AuthError("device_not_trusted", 403)
+        await _proof(db, public_key=dev["public_key"], device_id=dev["id"],
+                     purpose="enroll", nonce=body.nonce, signature=body.signature)
+        existing = await a2.get_device(db, user_id, dev["id"])
+        if existing is not None and existing.revoked_at is not None:
+            raise AuthError("device_revoked", 403)
+        if (existing is not None and a2.device_is_trusted(existing)
+                and existing.key_fingerprint != dev["key_fp"]):
+            raise AuthError("device_not_trusted", 403)
+        session.fingerprint = dev["id"]
+        trusted_others = [d for d in await a2.trusted_devices(db, user_id)
+                          if d.device_id != dev["id"]]
+        if a2.device_is_trusted(existing):
+            out_dev = existing
+            out_dev.last_seen = a2.utcnow()
+            out_dev.last_ip = _ip(request)
+        elif not trusted_others and session.is_primary:
+            out_dev = await a2.trust_device(db, user_id, dev, ip=_ip(request))
+        else:
+            if existing is None:
+                existing = AuthDevice(user_id=user_id, device_id=dev["id"],
+                                      created_at=a2.utcnow())
+                db.add(existing)
+            existing.public_key = dev["public_key"]
+            existing.key_fingerprint = dev["key_fp"]
+            for field in ("name", "model", "os", "os_version", "app_version"):
+                if dev.get(field):
+                    setattr(existing, field, dev[field])
+            existing.trusted = False
+            existing.last_seen = a2.utcnow()
+            existing.last_ip = _ip(request)
+            out_dev = existing
+        await db.flush()
+        await a2.sync_session_primary(db, user_id)
+        await db.commit()
+        logger.info("auth2_device_enrolled", user_id=str(user_id),
+                    trusted=a2.device_is_trusted(out_dev), primary=bool(out_dev.is_primary))
+        return {"device_id": out_dev.device_id, "is_primary": bool(out_dev.is_primary),
+                "trusted": a2.device_is_trusted(out_dev)}
+    except (AuthError, OtpError) as err:
+        _raise(err)
+
+
 async def _target(db: AsyncSession, user_id: UUID, device_id: str):
     dev = await a2.get_device(db, user_id, device_id)
     if dev is None:
@@ -1024,6 +1096,12 @@ async def claim_primary_cancel(request: Request, user_id: UUID = Depends(get_cur
 
 
 # ── Phone change ──
+class EnrollIn(BaseModel):
+    device: DeviceIn
+    nonce: Optional[str] = None
+    signature: Optional[str] = None
+
+
 class ReauthIn(BaseModel):
     password: str = Field(min_length=1, max_length=200)
 
