@@ -324,9 +324,15 @@ class PlatformControls {
   static bool isFeatureInList(String key, dynamic list) {
     if (list is! List) return false;
     final norm = maintenanceFeatureFor(key);
+    bool sectioned(String s) => s == 'personal' || s == 'business';
+    final nSec = norm.split('/').first;
     for (final raw in list) {
       final k = raw.toString();
       if (k == norm) return true;
+      // A Business key never blocks its Personal twin (and vice versa):
+      // 'business/transactions' ≠ 'personal/transactions'.
+      final kSec = maintenanceFeatureFor(k).split('/').first;
+      if (sectioned(kSec) && sectioned(nSec) && kSec != nSec) continue;
       // canonical parent blocks the whole tree:
       // 'personal/transactions' blocks 'personal/transactions/add-income'
       if (norm.startsWith('$k/')) return true;
@@ -349,7 +355,12 @@ class PlatformControls {
     final mode = _routeModeFor(route);
     if (mode == 'personal' && isPersonalMaintenance) return true;
     if (mode == 'business' && isBusinessMaintenance) return true;
-    // feature-level via disabled_buttons
+    // feature-level via disabled_buttons; a Business route without its
+    // section prefix ('/customers') is matched as 'business/customers'.
+    final norm = route.startsWith('/') ? route.substring(1) : route;
+    if (mode == 'business' && !norm.startsWith('business')) {
+      return isFeatureDisabled('business/$norm');
+    }
     return isFeatureDisabled(route);
   }
 
@@ -366,7 +377,7 @@ class PlatformControls {
 
   String? _routeModeFor(String route) {
     if (route.startsWith('/personal') || route.startsWith('/settings') || route.startsWith('/profile') || route.startsWith('/suggestions')) return 'personal';
-    if (route.startsWith('/dashboard') || route.startsWith('/business') || route.startsWith('/customers') || route.startsWith('/suppliers') || route.startsWith('/products') || route.startsWith('/inventory') || route.startsWith('/sales') || route.startsWith('/purchases') || route.startsWith('/finance') || route.startsWith('/payments') || route.startsWith('/expenses') || route.startsWith('/cheques') || route.startsWith('/debts') || route.startsWith('/banks') || route.startsWith('/accounts') || route.startsWith('/journal') || route.startsWith('/reports') || route.startsWith('/employees') || route.startsWith('/payroll') || route.startsWith('/pos') || route.startsWith('/projects') || route.startsWith('/contracts') || route.startsWith('/users')) return 'business';
+    if (route.startsWith('/dashboard') || route.startsWith('/business') || route.startsWith('/customers') || route.startsWith('/suppliers') || route.startsWith('/products') || route.startsWith('/inventory') || route.startsWith('/sales') || route.startsWith('/purchases') || route.startsWith('/finance') || route.startsWith('/payments') || route.startsWith('/expenses') || route.startsWith('/cheques') || route.startsWith('/debts') || route.startsWith('/banks') || route.startsWith('/accounts') || route.startsWith('/journal') || route.startsWith('/reports') || route.startsWith('/employees') || route.startsWith('/payroll') || route.startsWith('/pos') || route.startsWith('/projects') || route.startsWith('/contracts') || route.startsWith('/users') || route.startsWith('/returns') || route.startsWith('/invoices') || route.startsWith('/reconciliation') || route.startsWith('/branches') || route.startsWith('/data-import') || route.startsWith('/job-requests')) return 'business';
     return null;
   }
 
@@ -419,4 +430,4 @@ class PlatformControlsNotifier extends AsyncNotifier<PlatformControls> {
 
 final platformControlsProvider =
     AsyncNotifierProvider<PlatformControlsNotifier, PlatformControls>(
-        PlatformControlsNotifier.new);
+        PlatformControlsNotifier.new);

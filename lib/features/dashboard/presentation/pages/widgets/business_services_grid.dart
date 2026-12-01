@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import '../../../../core_business/data/local_directory/directory_pilot.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
+import '../../../../../shared/providers/platform_controls_provider.dart';
+import '../../../../../shared/widgets/maintenance_motion.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../providers/business_dashboard_providers.dart';
 import '../../../../../core/localization/app_localizations.dart';
@@ -285,6 +287,14 @@ class _BusinessActionCardState extends State<_BusinessActionCard>
     });
     // Live buttons navigate; the rest stay shells until their step lands.
     final key = widget.labelKey;
+    // A button the admin stopped plays the maintenance motion instead.
+    final maintenanceKey = kBusinessTileMaintenanceKey[key];
+    if (maintenanceKey != null &&
+        await blockIfMaintenance(context, maintenanceKey,
+            label: AppLocalizations.of(context).translate(key))) {
+      return;
+    }
+    if (!context.mounted) return;
     // Sara always needs the internet. Employees work on the device when
     // the branch is local; only linking an account needs the internet.
     final local = ProviderScope.containerOf(context, listen: false)
@@ -464,6 +474,11 @@ class _BusinessActionCardState extends State<_BusinessActionCard>
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
+    return Consumer(builder: (context, ref, _) {
+    final stopped = isUnderMaintenance(
+      ref.watch(platformControlsProvider).valueOrNull,
+      kBusinessTileMaintenanceKey[widget.labelKey] ?? '',
+    );
     return GestureDetector(
       onTap: () => _tap(context),
       child: AnimatedScale(
@@ -472,16 +487,32 @@ class _BusinessActionCardState extends State<_BusinessActionCard>
         child: Container(
           padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 4),
           decoration: BoxDecoration(
-            color: AppColors.surface,
-            // Every business tile carries the same burgundy border as Sara.
-            border: Border.all(color: AppColors.primary.withAlpha(80)),
+            color: stopped ? AppColors.danger.withAlpha(15) : AppColors.surface,
+            // Every business tile carries the same burgundy border as Sara;
+            // a stopped tile turns red, exactly like the Personal section.
+            border: Border.all(
+              color: stopped
+                  ? AppColors.danger.withAlpha(80)
+                  : AppColors.primary.withAlpha(80),
+            ),
             borderRadius: BorderRadius.circular(12),
           ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
               // The icon floats directly (no chip) — identical to Personal.
-              BusinessServicesGrid._glyph(context, widget.labelKey),
+              Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  BusinessServicesGrid._glyph(context, widget.labelKey),
+                  if (stopped)
+                    const Positioned(
+                      top: -4,
+                      right: -4,
+                      child: MaintenanceBadge(),
+                    ),
+                ],
+              ),
               const SizedBox(height: 8),
               // Fixed label slot → every tile is the same height, and the
               // FULL name always fits (scaled down, never cut or wrapped).
@@ -498,7 +529,9 @@ class _BusinessActionCardState extends State<_BusinessActionCard>
                         fontWeight: FontWeight.w600,
                         // Label follows the theme (black on light, white on
                         // dark) on every tile — only the border stays burgundy.
-                        color: AppColors.textPrimary,
+                        color: stopped
+                            ? AppColors.danger
+                            : AppColors.textPrimary,
                       ),
                       maxLines: 1,
                     ),
@@ -510,5 +543,6 @@ class _BusinessActionCardState extends State<_BusinessActionCard>
         ),
       ),
     );
+    });
   }
 }

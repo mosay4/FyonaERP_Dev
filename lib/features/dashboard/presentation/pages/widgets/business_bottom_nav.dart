@@ -4,6 +4,7 @@ import '../../../../employees/presentation/providers/employee_navigation_guard.d
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import '../../../../../shared/widgets/maintenance_motion.dart';
 import '../../../../../core/localization/app_localizations.dart';
 import '../../../../../shared/widgets/liquid_glass_nav_bar.dart';
 import '../../../../../core/router/route_names.dart';
@@ -47,6 +48,18 @@ class _BusinessBottomNavState extends ConsumerState<BusinessBottomNav> {
     if (!await _leaveInvoiceIfNeeded(context, ref)) return;
     if (!context.mounted) return;
     final item = _items[i];
+    const keys = {
+      'bizBanks': 'business/banks',
+      'bizDebts': 'business/debts',
+      'bizReports': 'business/reports',
+    };
+    final mk = keys[item.labelKey];
+    if (mk != null &&
+        await blockIfMaintenance(context, mk,
+            label: AppLocalizations.of(context).translate(item.labelKey))) {
+      return;
+    }
+    if (!context.mounted) return;
     if (item.route != null) {
       // Reports section is LIVE — open it (same shell, consistent with /banks).
       context.push(item.route!);

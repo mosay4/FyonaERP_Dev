@@ -1963,6 +1963,9 @@ async def update_admin_controls(
         }
 
         def _feat_label(key: str, lang: str) -> str:
+            from ...domain.services import maintenance_catalog as _mc
+            if (key or "").strip("/").startswith("business/") or (key or "").count("/") >= 2:
+                return _mc.label(key, lang)
             suffix = (key or "").strip("/").split("/")[-1].split("-")[0]
             table = _FEATURE_NAMES_EN if lang == "en" else _FEATURE_NAMES
             return table.get((key or "").strip("/"), table.get(suffix, (key or "")))
@@ -2750,6 +2753,7 @@ class BannerCreate(BaseModel):
     media_w: Optional[float] = None
     media_h: Optional[float] = None
     media_fit: Optional[str] = None
+    audience: Optional[str] = "personal"   # personal | business | both
 
 class BannerUpdate(BaseModel):
     title_key: Optional[str] = None
@@ -2774,6 +2778,7 @@ class BannerUpdate(BaseModel):
     media_w: Optional[float] = None
     media_h: Optional[float] = None
     media_fit: Optional[str] = None
+    audience: Optional[str] = None
 
 class BannerLinkUpdate(BaseModel):
     click_url: str
@@ -2789,9 +2794,16 @@ async def list_banners(db: AsyncSession = Depends(get_db), _=Depends(require_adm
 
 
 @router.get("/banners")
-async def list_active_banners(db: AsyncSession = Depends(get_db)):
-    """Public endpoint — returns active banners for the home screen."""
-    active = [b for b in await _settings_svc(db).list_banners() if b.get("is_active")]
+async def list_active_banners(section: Optional[str] = None, db: AsyncSession = Depends(get_db)):
+    """Public endpoint — returns active banners for the home screen.
+
+    `section` (personal | business) keeps only the banners the admin aimed at
+    that home (or at both). Older apps send no section and get the Personal
+    set, which is what they always showed.
+    """
+    sec = section if section in ("personal", "business") else "personal"
+    active = [b for b in await _settings_svc(db).list_banners()
+              if b.get("is_active") and (b.get("audience") or "personal") in (sec, "both")]
     active.sort(key=lambda b: b.get("sort_order", 0))
     return ok({"banners": [banner_with_image_status(b) for b in active]})
 
@@ -3017,30 +3029,42 @@ async def get_banner_stats(banner_id: str, db: AsyncSession = Depends(get_db), _
 
 
 @router.post("/banners/{banner_id}/click")
-async def record_banner_click(banner_id: str, db: AsyncSession = Depends(get_db)):
-    """Public endpoint — record a click on a banner."""
+async def record_banner_click(banner_id: str, section: Optional[str] = None,
+                              platform: Optional[str] = None, db: AsyncSession = Depends(get_db)):
+    """Public endpoint — record a click (lifetime counter + daily per section/platform)."""
     count = await _settings_svc(db).record_banner_click(banner_id)
     if count is None:
         raise HTTPException(status_code=404, detail="اللافتة غير موجودة")
+    from .admin_center import record_banner_daily
+    await record_banner_daily(db, banner_id, "click", section, platform)
     return ok({"id": banner_id, "click_count": count})
 
 
 @router.post("/banners/{banner_id}/view")
-async def record_banner_view(banner_id: str, db: AsyncSession = Depends(get_db)):
-    """Public endpoint — record a view of a banner."""
+async def record_banner_view(banner_id: str, section: Optional[str] = None,
+                              platform: Optional[str] = None, db: AsyncSession = Depends(get_db)):
+    """Public endpoint — record a view (lifetime counter + daily per section/platform)."""
     count = await _settings_svc(db).record_banner_view(banner_id)
     if count is None:
         raise HTTPException(status_code=404, detail="اللافتة غير موجودة")
+    from .admin_center import record_banner_daily
+    await record_banner_daily(db, banner_id, "view", section, platform)
     return ok({"id": banner_id, "view_count": count})
 
 
 @router.post("/banners/{banner_id}/watch")
-async def record_banner_watch(banner_id: str, body: dict = {}, db: AsyncSession = Depends(get_db)):
+async def record_banner_watch(banner_id: str, body: Optional[dict] = None, section: Optional[str] = None,
+                              platform: Optional[str] = None, db: AsyncSession = Depends(get_db)):
     """Public endpoint — the app reports how long a banner stayed visible (seconds)."""
-    seconds = int((body or {}).get("seconds") or 0)
+    try:
+        seconds = max(min(int((body or {}).get("seconds") or 0), 3600), 0)
+    except (TypeError, ValueError):
+        seconds = 0
     total = await _settings_svc(db).record_banner_watch(banner_id, seconds)
     if total is None:
         raise HTTPException(status_code=404, detail="اللافتة غير موجودة")
+    from .admin_center import record_banner_daily
+    await record_banner_daily(db, banner_id, "watch", section, platform, seconds)
     return ok({"id": banner_id, "watch_seconds": total})
 
 

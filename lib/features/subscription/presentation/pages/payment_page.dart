@@ -376,8 +376,7 @@ class _PaymentPageState extends ConsumerState<PaymentPage> {
 
   List<Widget> _buildCountrySections() {
     return [
-      _countrySection(0, '🇾🇪', 'اليمن', _yeAccounts,
-          showHolderBanner: true),
+      _countrySection(0, '🇾🇪', 'اليمن', _yeAccounts),
       SizedBox(height: R.spacing(context, AppSpacing.sm)),
       _countrySection(1, '🇸🇾', 'سوريا', _syAccounts),
       SizedBox(height: R.spacing(context, AppSpacing.sm)),
@@ -391,16 +390,14 @@ class _PaymentPageState extends ConsumerState<PaymentPage> {
     ];
   }
 
-  /// Account-holder banner shown at the top of the Yemen section only:
-  /// single-line text with a small dot, both tinted by the current plan
-  /// identity color (personal=blue, business=red, premium=gold), plus a
-  /// small arrow pointing down toward the bank account buttons (which keep
-  /// their exact order).
-  Widget _yemenHolderBanner() {
+  /// Account-holder note shown inside a payment method (Al-Qutaibi, Kuraimi,
+  /// Jeeb): a small dot and one line, both tinted by the plan identity color.
+  Widget _holderNote(String text) {
     final accent = subscriptionIdentityColor(
       widget.planId.isNotEmpty ? widget.planId : widget.planName,
     );
     return Container(
+      margin: const EdgeInsets.only(bottom: 6),
       padding: EdgeInsets.symmetric(
         horizontal: R.spacing(context, 12),
         vertical: R.spacing(context, 8),
@@ -410,41 +407,25 @@ class _PaymentPageState extends ConsumerState<PaymentPage> {
         borderRadius: BorderRadius.circular(AppRadius.sm),
         border: Border.all(color: accent.withAlpha(70), width: 1),
       ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
+      child: Row(
         children: [
-          Row(
-            children: [
-              Container(
-                width: 9,
-                height: 9,
-                decoration: BoxDecoration(
-                  color: accent,
-                  shape: BoxShape.circle,
-                ),
-              ),
-              SizedBox(width: R.spacing(context, AppSpacing.sm)),
-              Expanded(
-                child: Text(
-                  'جميع الحسابات بإسم : عبدالرحمن عادل عبده مجاهد القرشي',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontFamily: 'Cairo',
-                    fontSize: R.fontSize(context, 11),
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.textPrimary,
-                    height: 1.5,
-                  ),
-                ),
-              ),
-            ],
+          Container(
+            width: 8,
+            height: 8,
+            decoration: BoxDecoration(color: accent, shape: BoxShape.circle),
           ),
-          SizedBox(height: R.spacing(context, 2)),
-          Icon(
-            Icons.keyboard_arrow_down_rounded,
-            size: 18,
-            color: accent,
+          SizedBox(width: R.spacing(context, AppSpacing.sm)),
+          Expanded(
+            child: Text(
+              text,
+              style: TextStyle(
+                fontFamily: 'Cairo',
+                fontSize: R.fontSize(context, 12),
+                fontWeight: FontWeight.w700,
+                color: AppColors.textPrimary,
+                height: 1.5,
+              ),
+            ),
           ),
         ],
       ),
@@ -1039,7 +1020,7 @@ class _PaymentPageState extends ConsumerState<PaymentPage> {
         AppLocalizations.t('subPayCouldNot');
   }
 
-  Widget _countrySection(int idx, String flag, String name, List<Widget> accounts, {String? titleOverride, bool showHolderBanner = false}) {
+  Widget _countrySection(int idx, String flag, String name, List<Widget> accounts, {String? titleOverride}) {
     final open = _expandedCountry == idx;
     final title = titleOverride ??
         AppLocalizations.of(context).translate('subPayMethodsIn', params: {'country': name});
@@ -1094,16 +1075,6 @@ class _PaymentPageState extends ConsumerState<PaymentPage> {
                 ? Column(
                     children: [
                       Divider(color: AppColors.border, height: 1, indent: R.spacing(context, 14), endIndent: R.spacing(context, 14)),
-                      if (showHolderBanner)
-                        Padding(
-                          padding: EdgeInsets.fromLTRB(
-                            R.spacing(context, 12),
-                            R.spacing(context, 10),
-                            R.spacing(context, 12),
-                            R.spacing(context, 2),
-                          ),
-                          child: _yemenHolderBanner(),
-                        ),
                       Padding(
                         padding: EdgeInsets.fromLTRB(
                           R.spacing(context, 12),
@@ -1342,6 +1313,7 @@ class _PaymentPageState extends ConsumerState<PaymentPage> {
     _paymentMethodAccordion(
       AppLocalizations.of(context).translate('subPayProviderAlQatibi'),
       [
+        _holderNote('جميع الحسابات بإسم : عبدالرحمن عادل عبده مجاهد القرشي'),
         _methodCard(
           AppLocalizations.of(context).translate('subPayProviderAlQatibi'),
           '487876714',
@@ -1353,23 +1325,19 @@ class _PaymentPageState extends ConsumerState<PaymentPage> {
     ),
     SizedBox(height: R.spacing(context, AppSpacing.sm)),
     _paymentMethodAccordion(
-      AppLocalizations.of(context).translate('subPayProviderKuraimi'),
+      'بنك الكريمي ( حاسب )',
       [
-        _methodCard(AppLocalizations.of(context).translate('subPayProviderKuraimi'), '3097238889', currency: 'يمني', imageAsset: 'assets/images/banks/kuraimi.jpg'),
-        _methodCard(AppLocalizations.of(context).translate('subPayProviderKuraimi'), '3097223822', currency: 'سعودي', imageAsset: 'assets/images/banks/kuraimi.jpg'),
-        _methodCard(AppLocalizations.of(context).translate('subPayProviderKuraimi'), '3097467829', currency: 'دولار', imageAsset: 'assets/images/banks/kuraimi.jpg'),
+        _holderNote('الحساب بإسم : فيونا | FYONA'),
+        _methodCard('نقطة حاسب :', '1312423', imageAsset: 'assets/images/banks/kuraimi.jpg'),
       ],
       logos: const ['assets/images/banks/kuraimi.jpg'],
     ),
     SizedBox(height: R.spacing(context, AppSpacing.sm)),
     _paymentMethodAccordion(
-      AppLocalizations.of(context).translate('subPayJeebWalletShared'),
+      'جيب ( مشتريات )',
       [
-        _methodCard(
-          AppLocalizations.of(context).translate('subPayProviderJeeb'),
-          '706370',
-          imageAsset: 'assets/images/banks/jeep.jpg',
-        ),
+        _holderNote('الحساب بإسم : فيونا | FYONA'),
+        _methodCard('نقطة مشتريات :', '945576', imageAsset: 'assets/images/banks/jeep.jpg'),
       ],
       logos: const ['assets/images/banks/jeep.jpg'],
     ),

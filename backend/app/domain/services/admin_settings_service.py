@@ -51,6 +51,9 @@ ENV_SECRET_KEYS: tuple = (
 )
 
 
+from . import maintenance_catalog as _mcat
+
+
 class AdminSettingsService:
     """Persistent key/value admin store backed by the encrypted app_config table."""
 
@@ -354,6 +357,9 @@ class AdminSettingsService:
             "media_w": getattr(payload, "media_w", None),
             "media_h": getattr(payload, "media_h", None),
             "media_fit": getattr(payload, "media_fit", None),
+            "audience": (getattr(payload, "audience", None) or "personal")
+            if (getattr(payload, "audience", None) or "personal") in ("personal", "business", "both")
+            else "personal",
             "created_at": _now_iso(),
         }
         banners.append(banner)
@@ -365,6 +371,8 @@ class AdminSettingsService:
         for b in banners:
             if b["id"] == banner_id:
                 for k, v in body.model_dump(exclude_none=True).items():
+                    if k == "audience" and v not in ("personal", "business", "both"):
+                        continue
                     b[k] = v
                 b["updated_at"] = _now_iso()
                 await self.save_banners(banners)
@@ -429,17 +437,11 @@ class AdminSettingsService:
     # ── Platform controls (sections/buttons/trial/force-paywall) ──
     # Canonical maintenance feature keys (single source of truth shared with
     # the mobile app and any admin console reading /controls).
+    # Built from the shared maintenance catalog: every button of both
+    # sections and the inner features under them (see maintenance_catalog).
     FEATURES_CATALOG: dict = {
-        "personal": [
-            "personal/debts",
-            "personal/savings",
-            "personal/banks",
-            "personal/budget",
-            "personal/transactions",
-            "personal/ai",
-            "personal/suggestions",
-        ],
-        "business": [],
+        "personal": _mcat.flat("personal"),
+        "business": _mcat.flat("business"),
     }
 
     @staticmethod

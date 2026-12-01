@@ -141,7 +141,7 @@ async def _fanout_platform_notification(notif_id, is_system: bool = True, send_e
             target = str(notif.target or "all").strip().lower()
         except Exception:
             target = "all"
-        if target not in ("all", "users", "admins"):
+        if target not in ("all", "users", "admins", "personal", "business"):
             target = "all"
 
         all_orgs = (await session.execute(
@@ -178,6 +178,11 @@ async def _fanout_platform_notification(notif_id, is_system: bool = True, send_e
                 logger.warning("fanout_user_orgs_lookup_failed", error=str(exc))
                 wanted = set()
             orgs = [o for o in all_orgs if o.id in wanted]
+        elif target in ("personal", "business"):
+            # Section broadcast: organizations holding an active package for
+            # that section (Premium covers both).
+            from app.domain.services.section_audience import in_section
+            orgs = [o for o in all_orgs if in_section(o, target)]
         else:
             orgs = list(all_orgs)
 

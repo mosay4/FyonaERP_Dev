@@ -30,6 +30,13 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         )
 
         path = request.url.path
+        if path == "/fyona-admin" or path.startswith("/fyona-admin/"):
+            # The admin panel page sends its own policy; voice replies in the
+            # support chat need the microphone on the panel's own origin.
+            response.headers["Permissions-Policy"] = "camera=(), microphone=(self), geolocation=()"
+            if "content-security-policy" not in response.headers:
+                response.headers["Content-Security-Policy"] = API_CSP
+            return response
         if path.startswith("/docs") or path.startswith("/redoc") or path.startswith("/openapi.json"):
             response.headers["Content-Security-Policy"] = DOCS_CSP
         else:

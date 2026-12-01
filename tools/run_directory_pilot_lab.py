@@ -135,6 +135,11 @@ if managed:
     # Health caches version information at import.
     version.get_version_info = qa_version_info
 from app import main
+if os.environ.get('FYONA_ADMIN_PANEL_HASH'):
+    # Admin panel on /fyona-admin (owner's decision 01-12-2026): its own
+    # sign-in; the admin API is reached only in-process (see app.admin_web).
+    from app.admin_web import mount_admin_web
+    mount_admin_web(main.app)
 from app.core import mdns, qa_business_ledger, qa_directory
 from app.core.database import async_session_factory, engine
 from app.api.v1 import auth
@@ -162,6 +167,10 @@ if qa_directory.INVITES:
         # Auth v2 tables/columns (init_db is skipped on a kept sandbox).
         from app.core import auth2_schema
         await auth2_schema.install(engine)
+        # Banner statistics (daily aggregate counters only, no customer data).
+        from app.domain.entities.banner_stat_entities import BannerDailyStat
+        async with engine.begin() as connection:
+            await connection.run_sync(lambda c: BannerDailyStat.__table__.create(c, checkfirst=True))
         if os.environ.get('FYONA_QA_CASH_RELAY') == '1':
             from app.domain.services.qa_cash_admission import orders
             async with engine.begin() as connection:
@@ -217,6 +226,10 @@ async def qa_private_accounts_only(request, call_next):
             '/api/v1/payments/stripe/confirm',
             '/api/v1/payments/stripe/return',
             '/api/v1/payments/stripe/cancel'):
+        return await call_next(request)
+    if os.environ.get('FYONA_ADMIN_PANEL_HASH') and (
+            path == '/fyona-admin' or path.startswith('/fyona-admin/') or (
+                path.startswith('/api/v1/admin') and request.scope.get('fyona_admin_internal'))):
         return await call_next(request)
     if path.startswith(('/api/v1/admin', '/fyona-admin', '/docs', '/redoc', '/metrics',
                         '/openapi.json', '/api/v1/auth/register', '/api/v1/payments',
@@ -491,6 +504,9 @@ def main():
         env["APPLE_PRIVATE_KEY_PATH"] = str(apple_key)
     # Seeded fake users keep signing in by email for the QA scripts; every
     # other email route answers 410 (auth v2 is phone-first).
+    for name in ("FYONA_ADMIN_PANEL_USER", "FYONA_ADMIN_PANEL_HASH"):
+        if os.environ.get(name):
+            env[name] = os.environ[name]
     env["AUTH_LEGACY_EMAIL_ROUTES"] = "login"
     # Voice messages are turned into text on this server (Whisper, offline
     # model folder; no download at run time).

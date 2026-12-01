@@ -1,5 +1,6 @@
 ﻿import 'dart:convert';
 import 'package:flutter/material.dart';
+import '../../../../../shared/widgets/maintenance_motion.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -289,6 +290,10 @@ class _SaraActionCard extends ConsumerWidget {
         // صيانة الميزة تُدار مركزيًا في الـ router guard: التنقل يفتح صفحة
         // الصيانة تلقائيًا (لا حجب هنا حتى لا تتعارض الضوابط).
         ref.read(saraBadgeCountProvider.notifier).state = 0;
+        if (_isFeatureUnderMaintenance(ref, item)) {
+          showMaintenanceMotion(context, label: l10n.translate(item.key));
+          return;
+        }
         HapticFeedback.lightImpact();
         // Sara (AI) requires a network connection to talk to the cloud.
         final connectivity = ref.read(connectivityServiceProvider);
@@ -421,6 +426,10 @@ class _ActionCardState extends State<_ActionCard>
         onTapUp: (_) {
         _ctrl.reverse();
         final item = widget.item;
+        if (isMaintenance) {
+          showMaintenanceMotion(context, label: l10n.translate(item.key));
+          return;
+        }
         HapticFeedback.lightImpact();
         if (item.initialType != null) {
           showAddTransactionSheet(context, initialType: item.initialType!);

@@ -22,6 +22,7 @@ from app.domain.entities.admin_entities import (
 )
 from app.domain.entities.suggestions_entities import Suggestion, SuggestionReply
 from app.domain.entities import auth2_entities as _auth2_entities  # noqa: F401  (auth v2 tables)
+from app.domain.entities import banner_stat_entities as _banner_stat_entities  # noqa: F401  (banner daily counters)
 from app.domain.entities.employee_workspace_entities import (EmployeeWorkspace, EmployeeInvitation, EmployeeSalaryPayment, EmployeeDebt)
 
 __all__ = [

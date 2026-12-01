@@ -1,5 +1,6 @@
 ﻿import 'dart:async';
 import 'dart:convert';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -26,7 +27,11 @@ String bannerImageUrl(String? url, dynamic updatedAt) {
 String get _apiBase => AppConfig.apiHostUrl;
 
 class HomePromoBanners extends ConsumerStatefulWidget {
-  const HomePromoBanners({super.key});
+  /// Which home shows the strip: 'personal' or 'business'. The server sends
+  /// only the banners the admin aimed at this section (or at both), and the
+  /// statistics are counted per section.
+  final String section;
+  const HomePromoBanners({super.key, this.section = 'personal'});
 
   @override
   ConsumerState<HomePromoBanners> createState() => _HomePromoBannersState();
@@ -41,7 +46,9 @@ class _HomePromoBannersState extends ConsumerState<HomePromoBanners> with Widget
 
   /// Internal-storage mirror of the last banners received while online, so a
   /// cold offline launch still shows them.
-  static const _cacheKey = 'home_promo_banners_v1';
+  String get _cacheKey => widget.section == 'personal'
+      ? 'home_promo_banners_v1'
+      : 'home_promo_banners_${widget.section}_v1';
 
   @override
   void initState() {
@@ -123,7 +130,10 @@ class _HomePromoBannersState extends ConsumerState<HomePromoBanners> with Widget
   Future<void> _loadBanners() async {
     try {
       final client = ref.read(apiClientProvider);
-      final resp = await client.getSafe<Map<String, dynamic>>(ApiEndpoints.banners);
+      final resp = await client.getSafe<Map<String, dynamic>>(
+        ApiEndpoints.banners,
+        queryParameters: {'section': widget.section},
+      );
       final raw = resp.data?['banners'];
       final banners = raw is List
           ? raw.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList()
@@ -183,6 +193,7 @@ class _HomePromoBannersState extends ConsumerState<HomePromoBanners> with Widget
             itemBuilder: (_, i) => Padding(
               padding: EdgeInsets.symmetric(horizontal: 6),
               child: _ApiBannerCard(
+                section: widget.section,
                 banner: _apiBanners[i],
                 colorStart: _parseColor(_apiBanners[i]['color_start']),
                 colorEnd: _parseColor(_apiBanners[i]['color_end']),
@@ -202,7 +213,10 @@ class _ApiBannerCard extends ConsumerStatefulWidget {
   final Color colorStart;
   final Color colorEnd;
 
+  final String section;
+
   const _ApiBannerCard({
+    required this.section,
     required this.banner,
     required this.colorStart,
     required this.colorEnd,
@@ -213,22 +227,39 @@ class _ApiBannerCard extends ConsumerStatefulWidget {
 }
 
 class _ApiBannerCardState extends ConsumerState<_ApiBannerCard> {
-  bool _reportedView = false;
 
   String get _id => (widget.banner['id'] ?? '').toString();
 
   void _report(String kind) {
     try {
       final client = ref.read(apiClientProvider);
-      final path = ApiEndpoints.bannerClick(_id);
+      // Section + platform let the admin price ad space per audience.
+      final q = '?section=${widget.section}&platform=${_platform()}';
       if (kind == 'click') {
-        client.postSafe<Map<String, dynamic>>(path);
+        client.postSafe<Map<String, dynamic>>('${ApiEndpoints.bannerClick(_id)}$q').ignore();
       } else if (kind == 'view') {
-        client.postSafe<Map<String, dynamic>>(ApiEndpoints.bannerView(_id));
+        client.postSafe<Map<String, dynamic>>('${ApiEndpoints.bannerView(_id)}$q').ignore();
       } else if (kind == 'watch') {
-        client.postSafe<Map<String, dynamic>>(ApiEndpoints.bannerWatch(_id));
+        client
+            .postSafe<Map<String, dynamic>>('${ApiEndpoints.bannerWatch(_id)}$q',
+                data: {'seconds': 4})
+            .ignore();
       }
     } catch (_) {}
+  }
+
+  static String _platform() {
+    if (kIsWeb) return 'web';
+    switch (defaultTargetPlatform) {
+      case TargetPlatform.android:
+        return 'android';
+      case TargetPlatform.iOS:
+        return 'ios';
+      case TargetPlatform.windows:
+        return 'windows';
+      default:
+        return 'other';
+    }
   }
 
   @override

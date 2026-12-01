@@ -956,6 +956,37 @@ async def notify_non_admin_users(
     return None
 
 
+async def notify_users_in_section(
+    db: AsyncSession,
+    section: str,
+    *,
+    title: str,
+    body: str,
+    action: str = "open_screen",
+    action_payload: str = "notifications",
+):
+    """Push to regular users subscribed to the ``personal`` or ``business``
+    section (Premium counts for both) — a section broadcast from the panel."""
+    try:
+        from app.domain.services.section_audience import section_user_ids
+        user_ids = await section_user_ids(db, section)
+        tokens = await tokens_for_users(db, user_ids)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("fcm_section_lookup_failed", error=str(exc), type="push_section", at=_utc_ts())
+        return None
+    if not tokens:
+        return None
+    try:
+        return asyncio.create_task(_push_visible_split_detached(
+            tokens, title=title, body=body,
+            data=_data_payload(action=action, action_payload=action_payload),
+            log_ctx={"type": "push_section"},
+        ))
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("fcm_notify_schedule_failed", error=str(exc), type="push_section", at=_utc_ts())
+        return None
+
+
 async def notify_by_target(
     db: AsyncSession,
     target: str,
@@ -978,6 +1009,10 @@ async def notify_by_target(
     if t == "users":
         return await notify_non_admin_users(
             db, title=title, body=body, action=action, action_payload=action_payload
+        )
+    if t in ("personal", "business"):
+        return await notify_users_in_section(
+            db, t, title=title, body=body, action=action, action_payload=action_payload
         )
     return await notify_all_users(
         db, title=title, body=body, action=action,

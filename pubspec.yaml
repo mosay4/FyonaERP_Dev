@@ -108,6 +108,7 @@ flutter:
     - assets/l10n/
     - assets/audio/sound_2.wav
     - assets/audio/barcode_capture.wav
+    - assets/audio/maintenance_lock.wav
     - assets/audio/product_alert.wav
     - assets/audio/product_select.wav
     - assets/audio/invoice_done.wav

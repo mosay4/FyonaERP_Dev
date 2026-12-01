@@ -96,7 +96,7 @@ class BusinessDashboardPage extends ConsumerWidget {
                     error: (_, _) => const HomeAccountCard(accounts: []),
                   ),
                 if (accountsAsync != null) const SizedBox(height: 12),
-                const HomePromoBanners(),
+                const HomePromoBanners(section: 'business'),
                 const SizedBox(height: 20),
                 const BusinessServicesGrid(),
                 const SizedBox(height: 20),
