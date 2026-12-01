@@ -213,7 +213,6 @@ class _BankEditSheetState extends ConsumerState<BankEditSheet> {
                       size: 92,
                       radius: 26,
                       auto: false,
-                      border: const Border(),
                       fallback: Transform.scale(scale: 1.5, child: widget.defaultIcon),
                     ),
                   ),

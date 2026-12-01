@@ -346,7 +346,6 @@ class _BusinessBankDetailPageState
         bankName: _name,
         size: 54,
         radius: 17,
-        border: const Border(),
         auto: !isBizCashAccount(_name),
         currencies: currencies,
         fallback: kBankDetailDefaultIcon,

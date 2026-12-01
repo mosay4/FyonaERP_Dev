@@ -75,31 +75,55 @@ void main() {
   });
 
   group('questions', () {
-    test('a supermarket is asked only what its activity does not answer', () {
-      final qs = WorkspaceQuestionnaire.questionsFor('grocery', {}).map((q) => q.id);
-      expect(qs, ['credit', 'team', 'branches']);
-      final f = WorkspaceQuestionnaire.featuresFor('grocery', {'credit': true, 'team': false, 'branches': false});
-      expect(f, containsAll([WorkspaceFeature.inventory, WorkspaceFeature.sales, WorkspaceFeature.returns]));
-      expect(f, isNot(contains(WorkspaceFeature.employees)));
-      expect(f, isNot(contains(WorkspaceFeature.branches)));
+    final trade = kWorkspaceQuestions.firstWhere((q) => q.id == 'trade');
+    final team = kWorkspaceQuestions.firstWhere((q) => q.id == 'team');
+
+    test('nothing answered (all skipped / left) → every feature', () {
+      expect(WorkspaceQuestionnaire.featuresFor({}), isNull);
     });
 
-    test('branching: no stock → no «returns» question and no returns', () {
-      final asked = WorkspaceQuestionnaire.questionsFor('other', {'stock': false}).map((q) => q.id);
-      expect(asked, isNot(contains('returns')));
-      final f = WorkspaceQuestionnaire.featuresFor('other', {'stock': false});
+    test('a skipped question keeps all its features; answers decide the rest', () {
+      final f = WorkspaceQuestionnaire.featuresFor({
+        'trade': {WorkspaceFeature.sales},
+        'team': {},
+      })!;
+      expect(f, contains(WorkspaceFeature.sales));
+      expect(f, isNot(contains(WorkspaceFeature.purchases)));
       expect(f, isNot(contains(WorkspaceFeature.inventory)));
-      expect(f, isNot(contains(WorkspaceFeature.returns)));
+      expect(f, isNot(contains(WorkspaceFeature.employees)));
+      // «money» skipped → all of it.
+      expect(f, containsAll([WorkspaceFeature.debts, WorkspaceFeature.incomeExpense,
+          WorkspaceFeature.reconciliation]));
     });
 
-    test('a home business starts small; a clinic has no stock unless it says so', () {
-      final home = WorkspaceQuestionnaire.featuresFor('home', {});
-      expect(home, {WorkspaceFeature.sales, WorkspaceFeature.incomeExpense});
-      expect(WorkspaceQuestionnaire.featuresFor('clinic', {}), isNot(contains(WorkspaceFeature.inventory)));
-      expect(WorkspaceQuestionnaire.featuresFor('clinic', {'stock': true}), contains(WorkspaceFeature.inventory));
+    test('«كل ما سبق» in every question → everything', () {
+      expect(WorkspaceQuestionnaire.featuresFor({for (final q in kWorkspaceQuestions) q.id: q.options.toSet()}),
+          isNull);
     });
 
-    test('every activity and question has its texts in both languages', () {
+    test('the activity only preselects', () {
+      expect(WorkspaceQuestionnaire.suggested('restaurant', trade),
+          {WorkspaceFeature.sales, WorkspaceFeature.purchases, WorkspaceFeature.inventory});
+      expect(WorkspaceQuestionnaire.suggested(null, trade), trade.options.toSet());
+      expect(WorkspaceQuestionnaire.suggested('home', team), isEmpty);
+    });
+
+    test('answers are stored as small booleans (server validated)', () {
+      final e = WorkspaceQuestionnaire.encode({'team': {WorkspaceFeature.employees}});
+      expect(e, {'team.employees': true, 'team.branches': false});
+    });
+
+    test('suppliers follow purchases (owner, 01-12)', () {
+      final p = only(WorkspaceFeature.values.toSet()..remove(WorkspaceFeature.purchases));
+      expect(WorkspaceRules.allows(p, 'suppliers'), isFalse);
+      expect(WorkspaceRules.allows(p, 'suppliers.details'), isFalse);
+      expect(WorkspaceRules.allows(p, 'customers'), isTrue);
+      expect(WorkspaceVisibility.hiddenFeatureOf('/suppliers', p), WorkspaceFeature.purchases);
+      expect(WorkspaceVisibility.hiddenFeatureOf('/debts/suppliers', p), WorkspaceFeature.purchases);
+      expect(WorkspaceVisibility.hiddenFeatureOf('/debts/customers', p), isNull);
+    });
+
+    test('every activity, question and option has its texts in both languages', () {
       for (final arabic in [true, false]) {
         for (final a in kWorkspaceActivities) {
           for (final k in ['act_${a.id}', 'act_${a.id}_help']) {
@@ -112,7 +136,7 @@ void main() {
           }
         }
         for (final f in WorkspaceFeature.values) {
-          for (final k in ['f_${f.name}', 'f_${f.name}_help']) {
+          for (final k in ['f_${f.name}', 'f_${f.name}_help', 'o_${f.name}']) {
             expect(wsText(k, arabic: arabic), isNot(k), reason: k);
           }
         }

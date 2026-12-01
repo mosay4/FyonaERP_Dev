@@ -1,4 +1,5 @@
-﻿import 'package:flutter/material.dart';
+﻿import '../../../../core/bank_logos/bank_logo_widgets.dart';
+import 'package:flutter/material.dart';
 import '../../../../shared/widgets/premium_switch_transition.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -258,6 +259,7 @@ class _PersonalDashboardPageState extends ConsumerState<PersonalDashboardPage>
                         const SizedBox(height: 16),
                         HomeAccountCard(
                           accounts: accounts,
+                          logoScope: BankLogoScope.personal(ref.watch(currentUserIdProvider)),
                           // The same bank screen as the Banks section,
                           // opened on this card's currency.
                           onAccountTap: (account) => context.push(

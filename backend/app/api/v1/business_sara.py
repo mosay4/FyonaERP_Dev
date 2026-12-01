@@ -662,17 +662,18 @@ async def check_enabled(request, path, body, method='POST'):
 
 # FYONA Smart Workspace (owner, 01-12): features the merchant hid.
 WORKSPACE_ROUTES = {
-    'sales': ('/sales',), 'purchases': ('/purchases',), 'returns': ('/returns',),
+    'sales': ('/sales',), 'purchases': ('/purchases', '/suppliers', '/debts/suppliers'),
+    'returns': ('/returns',),
     'inventory': ('/inventory', '/reconciliation/inventory'),
-    'debts': ('/debts', '/customers', '/suppliers'),
+    'debts': ('/debts', '/customers'),
     'incomeExpense': ('/business/income-expense',),
     'reconciliation': ('/reconciliation/bank',),
     'employees': ('/employees',), 'branches': ('/branches',),
 }
 WORKSPACE_NAMES = {
-    'sales': ('المبيعات', 'Sales'), 'purchases': ('المشتريات', 'Purchases'),
+    'sales': ('المبيعات', 'Sales'), 'purchases': ('المشتريات والموردون', 'Purchases & suppliers'),
     'returns': ('المرتجعات', 'Returns'), 'inventory': ('المخزون والصقر', 'Inventory & Falcon'),
-    'debts': ('العملاء والموردون والديون', 'Customers, suppliers & debts'),
+    'debts': ('العملاء والديون', 'Customers & debts'),
     'incomeExpense': ('الدخل والمصروفات', 'Income & expenses'),
     'reconciliation': ('مطابقة البنوك', 'Bank reconciliation'),
     'employees': ('الموظفون', 'Employees'), 'branches': ('الفروع', 'Branches'),

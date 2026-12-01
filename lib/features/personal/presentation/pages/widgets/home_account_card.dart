@@ -1,4 +1,5 @@
-﻿import 'package:flutter/material.dart';
+﻿import '../../../../../core/bank_logos/bank_logo_widgets.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import '../../../../../core/theme/app_colors.dart';
@@ -33,11 +34,16 @@ class HomeAccountCard extends StatefulWidget {
   /// false → Personal behavior is byte-for-byte unchanged.
   final bool distinctAccountTypes;
 
+  /// Bank Logo Engine scope (personal user / business branch): each card
+  /// shows its bank's logo (owner, 01-12). Null → the default icon.
+  final String? logoScope;
+
   const HomeAccountCard({
     super.key,
     required this.accounts,
     this.onAccountTap,
     this.distinctAccountTypes = false,
+    this.logoScope,
   });
 
   @override
@@ -187,6 +193,7 @@ class _HomeAccountCardState extends State<HomeAccountCard> {
       return Padding(
         padding: const EdgeInsets.symmetric(horizontal: 20),
         child: _WalletCard(
+          logoScope: widget.logoScope,
           group: groups[0],
           isActive: true,
           currencyPage: _getCurrencyNotifier(groups[0].name),
@@ -239,6 +246,7 @@ class _HomeAccountCardState extends State<HomeAccountCard> {
                       ..setEntry(0, 0, scale)
                       ..setEntry(1, 1, scale),
                     child: _WalletCard(
+                      logoScope: widget.logoScope,
                       group: groups[i],
                       isActive: i == _activeIndex,
                       currencyPage: _getCurrencyNotifier(bn),
@@ -285,13 +293,39 @@ class _WalletCard extends StatelessWidget {
   final bool isActive;
   final ValueNotifier<int> currencyPage;
   final VoidCallback? onTap;
+  final String? logoScope;
 
   const _WalletCard({
+    this.logoScope,
     required this.group,
     required this.isActive,
     required this.currencyPage,
     this.onTap,
   });
+
+  /// The bank's logo when it has one; the default icon in white (the red
+  /// icon did not show on the red card).
+  Widget _bankIcon() {
+    final fallback = AppIconBadge(
+      icon: TwoToneIcons.bank.outline,
+      size: 32,
+      iconSize: 15,
+      backgroundColor: Colors.white.withAlpha(20),
+      borderColor: Colors.white.withAlpha(30),
+      accentColor: Colors.white,
+    );
+    final scope = logoScope;
+    if (scope == null) return fallback;
+    return BankLogo(
+      scope: scope,
+      bankName: group.name,
+      size: 32,
+      radius: 10,
+      auto: !isCashAccount(group.name),
+      currencies: [for (final a in group.accounts) a.currency],
+      fallback: fallback,
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -351,13 +385,7 @@ class _WalletCard extends StatelessWidget {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      AppIconBadge(
-                        icon: TwoToneIcons.bank.outline,
-                        size: 32,
-                        iconSize: 15,
-                        backgroundColor: Colors.white.withAlpha(20),
-                        borderColor: Colors.white.withAlpha(30),
-                      ),
+                      _bankIcon(),
                       const SizedBox(width: 8),
                       Flexible(
                         child: Text(

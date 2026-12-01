@@ -1109,8 +1109,8 @@ class _BankGroupCard extends StatelessWidget {
                 radius: 12,
                 auto: !isCashAccount(bankName),
                 currencies: [for (final a in accounts) a.currency],
-                border: Border.all(color: Colors.white.withAlpha(60)),
-                fallback: AppIconBadge(icon: TwoToneIcons.bank.outline, size: 42, iconSize: 20, backgroundColor: Colors.white.withAlpha(20), borderColor: Colors.white.withAlpha(30)),
+                // White on the red card (the red icon did not show).
+                fallback: AppIconBadge(icon: TwoToneIcons.bank.outline, size: 42, iconSize: 20, backgroundColor: Colors.white.withAlpha(20), borderColor: Colors.white.withAlpha(30), accentColor: Colors.white),
               ),
               SizedBox(width: 14),
               Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [

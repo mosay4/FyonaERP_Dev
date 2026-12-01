@@ -1,3 +1,4 @@
+import '../../../../core/bank_logos/bank_logo_widgets.dart';
 import 'package:flutter/material.dart';
 import '../../../../shared/widgets/premium_switch_transition.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -69,6 +70,7 @@ class BusinessDashboardPage extends ConsumerWidget {
                     data: (accounts) => HomeAccountCard(
                       accounts: accounts,
                       distinctAccountTypes: true,
+                      logoScope: BankLogoScope.business(),
                       onAccountTap: (account) {
                         // Riverpod may keep previous data while refreshing. A
                         // stale card must not turn into a URL for the next scope.

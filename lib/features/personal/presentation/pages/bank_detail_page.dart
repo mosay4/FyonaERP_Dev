@@ -168,7 +168,6 @@ class _BankDetailPageState extends ConsumerState<BankDetailPage> {
         bankName: _name,
         size: 54,
         radius: 17,
-        border: const Border(),
         auto: !isCashAccount(_name),
         currencies: currencies,
         fallback: kBankDetailDefaultIcon,

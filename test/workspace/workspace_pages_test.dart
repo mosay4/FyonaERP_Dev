@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fyona_flutter/core/localization/app_localizations.dart';
 import 'package:fyona_flutter/core/network/api_client.dart';
+import 'package:fyona_flutter/core/theme/app_theme.dart';
 import 'package:fyona_flutter/features/branches/data/branch_scope.dart';
 import 'package:fyona_flutter/features/core_business/data/project_settings_api.dart';
 import 'package:fyona_flutter/features/dashboard/presentation/pages/business_setup_page.dart';
@@ -67,6 +68,7 @@ void main() {
     await tester.pumpWidget(UncontrolledProviderScope(
       container: container,
       child: MaterialApp(
+        theme: AppTheme.lightTheme,
         locale: const Locale('ar'),
         supportedLocales: AppLocalizations.supportedLocales,
         localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -84,14 +86,12 @@ void main() {
     }
   }
 
-  testWidgets('questions: restaurant → only its questions → review → saved', (tester) async {
+  testWidgets('questions: activity → several choices → «كل ما سبق» → saved', (tester) async {
     final c = await pump(tester, const BusinessSetupPage(redo: true));
-    expect(find.text('خلّنا نجهّز فيونا على مقاس شغلك'), findsOneWidget);
-    expect(find.byKey(const Key('ws-all-features')), findsOneWidget);
-    expect(find.byKey(const Key('ws-skip')), findsOneWidget);
-    await tester.tap(find.byKey(const Key('ws-next')));
-    await settle(tester);
+    // Straight into the questions: no «جميع المميزات» first.
     expect(find.text('وش نوع نشاطك؟'), findsOneWidget);
+    expect(find.byKey(const Key('ws-all-features')), findsNothing);
+    expect(find.byKey(const Key('ws-exit')), findsOneWidget);
     // Long-press explains an option.
     await tester.longPress(find.byKey(const Key('ws-act-restaurant')));
     await settle(tester);
@@ -100,37 +100,68 @@ void main() {
     await settle(tester);
     await tester.tap(find.byKey(const Key('ws-act-restaurant')));
     await settle(tester);
-    // A restaurant is asked about stock first.
-    expect(find.byKey(const Key('ws-q-stock')), findsOneWidget);
-    await tester.tap(find.byKey(const Key('ws-stock-no')));
-    await settle(tester);
-    expect(find.byKey(const Key('ws-q-credit')), findsOneWidget);
-    await tester.tap(find.byKey(const Key('ws-credit-no')));
-    await settle(tester);
-    await tester.tap(find.byKey(const Key('ws-team-yes')));
-    await settle(tester);
-    await tester.tap(find.byKey(const Key('ws-branches-no')));
-    await settle(tester);
-    expect(find.text('هذي المميزات اللي بتظهر لك'), findsOneWidget);
-    final next = tester.getRect(find.byKey(const Key('ws-next')));
-    expect(next.bottom, lessThanOrEqualTo(640));
+    // Trade: the restaurant preselects sales, purchases, inventory.
+    expect(find.text('وش تحتاج في البيع والشراء؟'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('ws-opt-inventory'))); // not for me
+    await tester.pump();
     await tester.tap(find.byKey(const Key('ws-next')));
+    await settle(tester);
+    // Money: «كل ما سبق».
+    await tester.tap(find.byKey(const Key('ws-money-all')));
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('ws-next')));
+    await settle(tester);
+    // Team: skipped → it keeps both features.
+    await tester.tap(find.byKey(const Key('ws-skip')));
     await settle(tester);
     final p = c.read(workspaceProfileProvider);
     expect(p.activity, 'restaurant');
-    expect(p.enabled, containsAll([WorkspaceFeature.sales, WorkspaceFeature.employees]));
+    expect(p.enabled, containsAll([WorkspaceFeature.sales, WorkspaceFeature.purchases,
+        WorkspaceFeature.debts, WorkspaceFeature.reconciliation,
+        WorkspaceFeature.employees, WorkspaceFeature.branches]));
     expect(p.enabled, isNot(contains(WorkspaceFeature.inventory)));
-    expect(p.enabled, isNot(contains(WorkspaceFeature.debts)));
+    expect(p.enabled, isNot(contains(WorkspaceFeature.returns)));
     expect(api.saved.single['workspace_profile']['activity'], 'restaurant');
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('skip → every feature', (tester) async {
-    final c = await pump(tester, const BusinessSetupPage(redo: true),
-        profile: const WorkspaceProfile(features: {WorkspaceFeature.sales}, at: 1));
+  testWidgets('«تخطي» skips one question, never the whole customization', (tester) async {
+    final c = await pump(tester, const BusinessSetupPage(redo: true));
+    await tester.tap(find.byKey(const Key('ws-skip'))); // activity
+    await settle(tester);
+    expect(find.text('وش تحتاج في البيع والشراء؟'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('ws-skip'))); // trade
+    await settle(tester);
+    expect(find.text('كيف تتعامل مع الفلوس والعملاء؟'), findsOneWidget);
+    expect(api.saved, isEmpty);
     await tester.tap(find.byKey(const Key('ws-skip')));
     await settle(tester);
+    await tester.tap(find.byKey(const Key('ws-skip')));
+    await settle(tester);
+    // Nothing answered → every feature.
     expect(c.read(workspaceProfileProvider).showsEverything, isTrue);
+  });
+
+  testWidgets('✕ leaves the questions with every feature', (tester) async {
+    final c = await pump(tester, const BusinessSetupPage(redo: true),
+        profile: const WorkspaceProfile(features: {WorkspaceFeature.sales}, at: 1));
+    await tester.tap(find.byKey(const Key('ws-exit')));
+    await settle(tester);
+    await tester.tap(find.byKey(const Key('ws-exit-ok')));
+    await settle(tester);
+    expect(c.read(workspaceProfileProvider).showsEverything, isTrue);
+  });
+
+  testWidgets('the bottom buttons are whole (app theme, small phone)', (tester) async {
+    await pump(tester, const BusinessSetupPage(redo: true));
+    await tester.tap(find.byKey(const Key('ws-act-grocery')));
+    await settle(tester);
+    for (final k in ['ws-back', 'ws-skip', 'ws-next']) {
+      final r = tester.getRect(find.byKey(Key(k)));
+      expect(r.height, greaterThanOrEqualTo(52), reason: k);
+      expect(r.bottom, lessThanOrEqualTo(640), reason: k);
+    }
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('customization from Sara: the switch is highlighted and works', (tester) async {
@@ -140,6 +171,9 @@ void main() {
     await settle(tester);
     expect(c.read(workspaceProfileProvider).has(WorkspaceFeature.inventory), isFalse);
     expect(find.byKey(const Key('ws-feature-inventory')), findsOneWidget);
+    // Opened from Sara: that row shows its details; others stay short.
+    expect(find.byKey(const Key('ws-details-inventory')), findsOneWidget);
+    expect(find.byKey(const Key('ws-details-sales')), findsNothing);
     await tester.tap(find.byKey(const Key('ws-switch-inventory')));
     await settle(tester);
     expect(c.read(workspaceProfileProvider).has(WorkspaceFeature.inventory), isTrue);
@@ -154,6 +188,14 @@ void main() {
         profile: const WorkspaceProfile(features: {WorkspaceFeature.sales}, at: 5));
     await settle(tester);
     expect(find.text('صاحب الحساب فقط يقدر يغيّر التخصيص.'), findsOneWidget);
+    // The summary is one short line with its content (no empty block).
+    expect(tester.getSize(find.byKey(const Key('ws-summary'))).height, lessThan(80));
+    expect(find.text('1 / 9 ظاهرة'), findsOneWidget);
+    // Details only when a row is tapped.
+    expect(find.byKey(const Key('ws-details-sales')), findsNothing);
+    await tester.tap(find.byKey(const Key('ws-feature-sales')));
+    await settle(tester);
+    expect(find.byKey(const Key('ws-details-sales')), findsOneWidget);
     await tapSwitch(tester, 'employees');
     await settle(tester);
     expect(c.read(workspaceProfileProvider).has(WorkspaceFeature.employees), isFalse);

@@ -141,9 +141,12 @@ abstract final class WorkspaceRules {
       case 'inventory_profit':
         return on(WorkspaceFeature.inventory);
       case 'customers':
-      case 'suppliers':
       case 'debts':
         return on(WorkspaceFeature.debts);
+      case 'suppliers':
+        // Suppliers live with purchases (owner, 01-12): what a business owes
+        // its suppliers comes from what it buys from them.
+        return on(WorkspaceFeature.debts) && on(WorkspaceFeature.purchases);
       case 'income':
       case 'expenses':
         return on(WorkspaceFeature.incomeExpense);
@@ -172,7 +175,8 @@ abstract final class WorkspaceRules {
       'returns' => WorkspaceFeature.returns,
       'invoices' => WorkspaceFeature.sales,
       'inventory' || 'falcon' || 'inventory_cost' || 'inventory_profit' => WorkspaceFeature.inventory,
-      'customers' || 'suppliers' || 'debts' => WorkspaceFeature.debts,
+      'customers' || 'debts' => WorkspaceFeature.debts,
+      'suppliers' => WorkspaceFeature.purchases,
       'income' || 'expenses' => WorkspaceFeature.incomeExpense,
       'reconciliation' => key == 'reconciliation.inventory'
           ? WorkspaceFeature.inventory
@@ -186,17 +190,14 @@ abstract final class WorkspaceRules {
 
 // ─────────────────────────── activities & questions ───────────────────────────
 
-/// A kind of business, with the features it usually needs. The questions
-/// that follow only ask what the activity does not already answer.
+/// A kind of business, with the features it usually needs: they come
+/// preselected in the questions (the merchant still decides).
 class WorkspaceActivity {
   final String id;
   final String icon; // Material icon name (resolved in the UI)
   final Set<WorkspaceFeature> preset;
 
-  /// Questions worth asking for this activity (others take the preset).
-  final List<String> ask;
-
-  const WorkspaceActivity(this.id, this.icon, this.preset, this.ask);
+  const WorkspaceActivity(this.id, this.icon, this.preset);
 }
 
 const _f = WorkspaceFeature.values;
@@ -212,30 +213,18 @@ const _s = WorkspaceFeature.sales,
 /// Every activity: retail of all kinds, food, health, industry, online,
 /// services, home projects — mapped onto features FYONA really has.
 const kWorkspaceActivities = <WorkspaceActivity>[
-  WorkspaceActivity('grocery', 'local_grocery_store', {_s, _p, _r, _i, _d, _ie, _rc, _e},
-      ['credit', 'team', 'branches']),
-  WorkspaceActivity('retail', 'storefront', {_s, _p, _r, _i, _d, _ie, _rc, _e},
-      ['credit', 'team', 'branches']),
-  WorkspaceActivity('restaurant', 'restaurant', {_s, _p, _i, _ie, _e},
-      ['stock', 'credit', 'team', 'branches']),
-  WorkspaceActivity('pharmacy', 'local_pharmacy', {_s, _p, _r, _i, _d, _ie, _rc, _e},
-      ['credit', 'team', 'branches']),
-  WorkspaceActivity('clinic', 'local_hospital', {_s, _p, _d, _ie, _rc, _e},
-      ['stock', 'purchases', 'team', 'branches']),
-  WorkspaceActivity('factory', 'precision_manufacturing', {_s, _p, _r, _i, _d, _ie, _rc, _e},
-      ['returns', 'team', 'branches']),
-  WorkspaceActivity('online', 'shopping_bag', {_s, _p, _r, _i, _d, _ie, _rc},
-      ['credit', 'team', 'branches']),
-  WorkspaceActivity('print', 'print', {_s, _p, _i, _d, _ie, _e},
-      ['stock', 'returns', 'team', 'branches']),
-  WorkspaceActivity('wholesale', 'local_shipping', {_s, _p, _r, _i, _d, _ie, _rc, _e},
-      ['team', 'branches']),
-  WorkspaceActivity('services', 'business_center', {_s, _d, _ie, _rc, _e},
-      ['stock', 'purchases', 'team', 'branches']),
-  WorkspaceActivity('home', 'cottage', {_s, _ie},
-      ['stock', 'purchases', 'credit']),
-  WorkspaceActivity('other', 'category', {..._f},
-      ['stock', 'purchases', 'credit', 'returns', 'team', 'branches']),
+  WorkspaceActivity('grocery', 'local_grocery_store', {_s, _p, _r, _i, _d, _ie, _rc, _e}),
+  WorkspaceActivity('retail', 'storefront', {_s, _p, _r, _i, _d, _ie, _rc, _e}),
+  WorkspaceActivity('restaurant', 'restaurant', {_s, _p, _i, _ie, _e}),
+  WorkspaceActivity('pharmacy', 'local_pharmacy', {_s, _p, _r, _i, _d, _ie, _rc, _e}),
+  WorkspaceActivity('clinic', 'local_hospital', {_s, _p, _d, _ie, _rc, _e}),
+  WorkspaceActivity('factory', 'precision_manufacturing', {_s, _p, _r, _i, _d, _ie, _rc, _e}),
+  WorkspaceActivity('online', 'shopping_bag', {_s, _p, _r, _i, _d, _ie, _rc}),
+  WorkspaceActivity('print', 'print', {_s, _p, _i, _d, _ie, _e}),
+  WorkspaceActivity('wholesale', 'local_shipping', {_s, _p, _r, _i, _d, _ie, _rc, _e}),
+  WorkspaceActivity('services', 'business_center', {_s, _d, _ie, _rc, _e}),
+  WorkspaceActivity('home', 'cottage', {_s, _ie}),
+  WorkspaceActivity('other', 'category', {..._f}),
 ];
 
 WorkspaceActivity? workspaceActivity(String? id) {
@@ -245,57 +234,56 @@ WorkspaceActivity? workspaceActivity(String? id) {
   return null;
 }
 
-/// One yes/no question and the features it turns on (yes) or off (no).
+/// One question: a few features to pick from (several at once), with
+/// «كل ما سبق». Skipped → every option stays (owner, 01-12: only answers
+/// customize the section).
 class WorkspaceQuestion {
   final String id;
-  final Set<WorkspaceFeature> features;
-  const WorkspaceQuestion(this.id, this.features);
+  final List<WorkspaceFeature> options;
+  const WorkspaceQuestion(this.id, this.options);
 }
 
 const kWorkspaceQuestions = <WorkspaceQuestion>[
-  WorkspaceQuestion('stock', {WorkspaceFeature.inventory}),
-  WorkspaceQuestion('purchases', {WorkspaceFeature.purchases}),
-  WorkspaceQuestion('credit', {WorkspaceFeature.debts}),
-  WorkspaceQuestion('returns', {WorkspaceFeature.returns}),
-  WorkspaceQuestion('team', {WorkspaceFeature.employees}),
-  WorkspaceQuestion('branches', {WorkspaceFeature.branches}),
+  WorkspaceQuestion('trade', [
+    WorkspaceFeature.sales,
+    WorkspaceFeature.purchases,
+    WorkspaceFeature.returns,
+    WorkspaceFeature.inventory,
+  ]),
+  WorkspaceQuestion('money', [
+    WorkspaceFeature.debts,
+    WorkspaceFeature.incomeExpense,
+    WorkspaceFeature.reconciliation,
+  ]),
+  WorkspaceQuestion('team', [WorkspaceFeature.employees, WorkspaceFeature.branches]),
 ];
 
 abstract final class WorkspaceQuestionnaire {
-  /// The questions to ask after [activity], in order, given the answers so
-  /// far (branching: «returns» only makes sense when something is sold
-  /// from stock).
-  static List<WorkspaceQuestion> questionsFor(String activity, Map<String, bool> answers) {
-    final a = workspaceActivity(activity) ?? kWorkspaceActivities.last;
-    final out = <WorkspaceQuestion>[];
-    for (final q in kWorkspaceQuestions) {
-      if (!a.ask.contains(q.id)) continue;
-      if (q.id == 'returns') {
-        final stock = answers['stock'] ?? a.preset.contains(WorkspaceFeature.inventory);
-        if (!stock) continue;
-      }
-      out.add(q);
-    }
-    return out;
+  /// What a question suggests for [activity] (everything when none / skipped).
+  static Set<WorkspaceFeature> suggested(String? activity, WorkspaceQuestion q) {
+    final a = workspaceActivity(activity);
+    if (a == null) return q.options.toSet();
+    return q.options.where(a.preset.contains).toSet();
   }
 
-  /// The features from the activity and the answers.
-  static Set<WorkspaceFeature> featuresFor(String activity, Map<String, bool> answers) {
-    final a = workspaceActivity(activity) ?? kWorkspaceActivities.last;
-    final out = {...a.preset};
+  /// The features from the answers: an answered question gives its picks,
+  /// a skipped one all its options. Nothing answered → everything (null).
+  static Set<WorkspaceFeature>? featuresFor(Map<String, Set<WorkspaceFeature>> answers) {
+    if (answers.isEmpty) return null;
+    final out = <WorkspaceFeature>{};
     for (final q in kWorkspaceQuestions) {
-      final yes = answers[q.id];
-      if (yes == null) continue;
-      if (yes) {
-        out.addAll(q.features);
-      } else {
-        out.removeAll(q.features);
-      }
+      out.addAll(answers[q.id] ?? q.options);
     }
-    // No stock → nothing to return from stock (unless asked and said yes).
-    if (answers['stock'] == false && answers['returns'] != true) out.remove(WorkspaceFeature.returns);
-    return WorkspaceRules.normalize(out);
+    final n = WorkspaceRules.normalize(out);
+    return n.length == WorkspaceFeature.values.length ? null : n;
   }
+
+  /// Answers as stored in the profile (`question.feature: picked`).
+  static Map<String, bool> encode(Map<String, Set<WorkspaceFeature>> answers) => {
+        for (final q in kWorkspaceQuestions)
+          if (answers.containsKey(q.id))
+            for (final f in q.options) '${q.id}.${f.name}': answers[q.id]!.contains(f),
+      };
 }
 
 /// The current customization for code without a Riverpod ref (Sara's screen
@@ -306,10 +294,10 @@ abstract final class WorkspaceVisibility {
   /// Business route prefixes of each hideable feature.
   static const routes = <WorkspaceFeature, List<String>>{
     WorkspaceFeature.sales: ['/sales'],
-    WorkspaceFeature.purchases: ['/purchases'],
+    WorkspaceFeature.purchases: ['/purchases', '/suppliers', '/debts/suppliers'],
     WorkspaceFeature.returns: ['/returns'],
     WorkspaceFeature.inventory: ['/inventory', '/reconciliation/inventory'],
-    WorkspaceFeature.debts: ['/debts', '/customers', '/suppliers'],
+    WorkspaceFeature.debts: ['/debts', '/customers'],
     WorkspaceFeature.incomeExpense: ['/business/income-expense'],
     WorkspaceFeature.reconciliation: ['/reconciliation/bank'],
     WorkspaceFeature.employees: ['/employees'],

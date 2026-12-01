@@ -95,7 +95,6 @@ class BankLogo extends ConsumerStatefulWidget {
     this.radius,
     this.currencies = const [],
     this.auto = true,
-    this.border,
   });
 
   final String scope;
@@ -107,7 +106,6 @@ class BankLogo extends ConsumerStatefulWidget {
 
   /// Look the logo up automatically (off for cash / non-bank places).
   final bool auto;
-  final BoxBorder? border;
 
   @override
   ConsumerState<BankLogo> createState() => _BankLogoState();
@@ -145,29 +143,30 @@ class _BankLogoState extends ConsumerState<BankLogo> {
       listenable: _engine,
       builder: (context, _) {
         final image = _engine.imageOf(widget.scope, widget.bankName);
+        // The logo fills the icon frame exactly: same size, same corners,
+        // no white rim and no border (owner, 01-12).
+        final radius = BorderRadius.circular(widget.radius ?? widget.size * 0.28);
+        final cache = (widget.size * MediaQuery.devicePixelRatioOf(context)).round();
         final child = image == null
             ? widget.fallback
-            : Container(
+            : ClipRRect(
                 key: ValueKey('bank-logo-${widget.bankName}'),
-                width: widget.size,
-                height: widget.size,
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(widget.radius ?? widget.size * 0.28),
-                  border: widget.border ?? Border.all(color: Colors.black.withAlpha(14)),
+                borderRadius: radius,
+                child: SizedBox(
+                  width: widget.size,
+                  height: widget.size,
+                  child: image.file != null
+                      ? Image.file(image.file!,
+                          fit: BoxFit.cover,
+                          gaplessPlayback: true,
+                          cacheWidth: cache,
+                          errorBuilder: (_, _, _) => widget.fallback)
+                      : Image.asset(image.asset!,
+                          fit: BoxFit.cover,
+                          gaplessPlayback: true,
+                          cacheWidth: cache,
+                          errorBuilder: (_, _, _) => widget.fallback),
                 ),
-                clipBehavior: Clip.antiAlias,
-                child: image.file != null
-                    ? Image.file(image.file!,
-                        fit: BoxFit.cover,
-                        gaplessPlayback: true,
-                        cacheWidth: (widget.size * MediaQuery.devicePixelRatioOf(context)).round(),
-                        errorBuilder: (_, _, _) => widget.fallback)
-                    : Image.asset(image.asset!,
-                        fit: BoxFit.cover,
-                        gaplessPlayback: true,
-                        cacheWidth: (widget.size * MediaQuery.devicePixelRatioOf(context)).round(),
-                        errorBuilder: (_, _, _) => widget.fallback),
               );
         return AnimatedSwitcher(duration: const Duration(milliseconds: 250), child: child);
       },
