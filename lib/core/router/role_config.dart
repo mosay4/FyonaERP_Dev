@@ -167,6 +167,8 @@ const businessAllowedRoutes = <String>{
   // this the route guard bounces the page straight back to the dashboard.
   '/business/transactions',
   '/business/income-expense',
+  // FYONA Smart Workspace: «تخصيص الأعمال».
+  '/business/workspace',
   '/banks', '/banks/detail', '/banks/account',
   '/sales', '/sales/add', '/sales/view',
   '/purchases', '/purchases/add', '/purchases/view',

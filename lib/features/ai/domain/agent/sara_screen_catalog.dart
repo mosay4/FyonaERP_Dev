@@ -1,3 +1,4 @@
+import '../../../workspace/domain/workspace_features.dart';
 import '../../../../core/help/help_content.dart';
 
 /// Live screen catalog streamed to Sara with every query: every route the
@@ -16,9 +17,12 @@ class SaraScreenCatalog {
       // as a button: it opens its replacement, or is left out.
       if (_removed.contains(route)) continue;
       final live = _replaced[route] ?? route;
+      // A feature the merchant hid is never offered (owner, 01-12).
+      if (WorkspaceVisibility.hiddenFeatureOf(live) != null) continue;
       if (seen.add(live)) out.add({...entry, 'route': live});
     }
     for (final extra in (arabic ? _extrasAr : _extrasEn)) {
+      if (WorkspaceVisibility.hiddenFeatureOf(extra['route']!) != null) continue;
       if (seen.add(extra['route']!)) out.add(extra);
     }
     return out;
@@ -97,6 +101,11 @@ class SaraScreenCatalog {
   }
 
   static const List<Map<String, String>> _extrasAr = [
+    {
+      'route': '/business/workspace',
+      'title': 'تخصيص الأعمال',
+      'summary': 'إظهار وإخفاء مميزات قسم الأعمال حسب نشاطك (المخزون، المبيعات، الموظفين...).',
+    },
     // Business screens the help catalog does not describe yet: Sara must
     // be able to open them (business_sara only allows catalog routes).
     {
@@ -242,6 +251,11 @@ class SaraScreenCatalog {
   ];
 
   static const List<Map<String, String>> _extrasEn = [
+    {
+      'route': '/business/workspace',
+      'title': 'Business customization',
+      'summary': 'Show or hide business features for your activity (inventory, sales, employees...).',
+    },
     {
       'route': '/invoices',
       'title': 'Invoices',

@@ -1,3 +1,4 @@
+import '../../../../workspace/presentation/workspace_providers.dart';
 import 'package:flutter/material.dart';
 import '../../../../employees/presentation/providers/employee_navigation_guard.dart';
 import 'package:flutter/services.dart';
@@ -171,7 +172,7 @@ class _BusinessBottomNavState extends ConsumerState<BusinessBottomNav> {
     final allowed = [
       ref.watch(employeeCanProvider('dashboard')),
       ref.watch(employeeCanProvider('banks')),
-      ref.watch(employeeCanProvider('debts')),
+      ref.watch(businessVisibleProvider('debts')),
       ref.watch(employeeCanProvider('reports.view')),
     ];
     final visible = <(int, _BizNavItem)>[

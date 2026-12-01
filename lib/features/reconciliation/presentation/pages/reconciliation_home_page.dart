@@ -1,3 +1,4 @@
+import '../../../workspace/presentation/workspace_providers.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -48,7 +49,7 @@ class ReconciliationHomePage extends ConsumerWidget {
                     fontSize: R.fontSize(context, 13),
                     color: AppColors.textSecondary)),
             const SizedBox(height: 26),
-            if (ref.watch(employeeCanProvider('reconciliation.bank')) &&
+            if (ref.watch(businessVisibleProvider('reconciliation.bank')) &&
                 ref.watch(employeeCanProvider('banks.balances'))) _MainCard(
               title: l10n.translate('reconBankTitle'),
               subtitle: l10n.translate('reconBankSubtitle'),
@@ -57,7 +58,7 @@ class ReconciliationHomePage extends ConsumerWidget {
               onTap: () => context.push(RouteNames.reconciliationBank),
             ),
             const SizedBox(height: 18),
-            if (ref.watch(employeeCanProvider('reconciliation.inventory')) && ref.watch(employeeCanProvider('inventory.count'))) _MainCard(
+            if (ref.watch(businessVisibleProvider('reconciliation.inventory')) && ref.watch(employeeCanProvider('inventory.count'))) _MainCard(
               title: l10n.translate('reconInventoryTitle'),
               subtitle: l10n.translate('reconInventorySubtitle'),
               art: ReconArtKind.inventory,

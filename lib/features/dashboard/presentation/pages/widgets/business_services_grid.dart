@@ -1,3 +1,4 @@
+import '../../../../workspace/presentation/workspace_providers.dart';
 import '../../../../core_business/presentation/providers/business_all_branches_provider.dart';
 import 'package:flutter/material.dart';
 import '../../../../core_business/data/local_directory/directory_pilot.dart';
@@ -5,7 +6,6 @@ import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../providers/business_dashboard_providers.dart';
-import '../../../../employees/presentation/providers/employee_providers.dart';
 import '../../../../../core/localization/app_localizations.dart';
 import '../../../../../core/responsive/r_api.dart';
 import '../../../../../core/router/route_names.dart';
@@ -224,12 +224,14 @@ class BusinessServicesGrid extends ConsumerWidget {
               }.contains(key),
         )
         .where(
+          // Employee rights AND the merchant's customization (hidden
+          // features leave no gap: the rows are rebuilt below).
           (k) => k == 'bizReturns'
-              ? ref.watch(employeeCanProvider('returns')) && (ref.watch(employeeCanProvider('sales.returns')) || ref.watch(employeeCanProvider('purchases.returns')))
+              ? ref.watch(businessVisibleProvider('returns')) && (ref.watch(businessVisibleProvider('sales.returns')) || ref.watch(businessVisibleProvider('purchases.returns')))
               : k == 'bizExpenses'
-              ? ref.watch(employeeCanProvider('income')) ||
-                  ref.watch(employeeCanProvider('expenses'))
-              : ref.watch(employeeCanProvider(permissionKeys[k] ?? 'dashboard')),
+              ? ref.watch(businessVisibleProvider('income')) ||
+                  ref.watch(businessVisibleProvider('expenses'))
+              : ref.watch(businessVisibleProvider(permissionKeys[k] ?? 'dashboard')),
         )
         .toList();
     final rows = <List<String>>[];

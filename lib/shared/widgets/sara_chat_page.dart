@@ -1,3 +1,6 @@
+import '../../features/workspace/domain/workspace_sara.dart';
+import '../../features/workspace/presentation/workspace_providers.dart';
+import '../../features/workspace/presentation/workspace_strings.dart';
 import '../../features/ai/domain/agent/business_device_router.dart';
 import '../../features/ai/domain/agent/business_device_loop.dart';
 import '../../features/ai/domain/agent/personal_device_router.dart';
@@ -1397,6 +1400,9 @@ class _SaraChatPageState extends ConsumerState<SaraChatPage> with TickerProvider
       ));
       return;
     }
+    // FYONA Smart Workspace: hidden features and «show / hide …» are answered
+    // here, on the device (works offline; changes need confirmation).
+    if (widget.accountType == 'business' && _workspaceReply(msg)) return;
     if (_blockedOffline()) return;
     _autoFollow = true;
     _ambient.send();
@@ -1933,6 +1939,45 @@ class _SaraChatPageState extends ConsumerState<SaraChatPage> with TickerProvider
   List<SaraAction> _withScreenLink(String userQuery, String reply, List<SaraAction> actions) {
     return saraEnsureScreenAction(userQuery: userQuery, reply: reply, actions: actions,
         arabic: _chatLang() != 'en', business: widget.accountType == 'business');
+  }
+
+  /// Sara's own answer about the business customization, or false.
+  bool _workspaceReply(String msg) {
+    if (msg.isEmpty || _pendingImage != null || _pendingFileName != null || _audioPath != null) {
+      return false;
+    }
+    final arabic = _chatLang() != 'en';
+    final reply = WorkspaceSara.reply(
+      msg,
+      ref.read(workspaceProfileProvider),
+      arabic: arabic,
+      canCustomize: ref.read(canCustomizeWorkspaceProvider),
+      text: (k, {params}) => wsText(k, arabic: arabic, params: params),
+      name: (f, ar) => wsFeatureName(f, arabic: ar),
+    );
+    if (reply == null) return false;
+    final focus = reply.focus;
+    setState(() {
+      _messages.add(_ChatMessage(text: msg, role: MessageRole.user));
+      _inputCtrl.clear();
+      _addAssistantMessage(
+        reply.text,
+        routeLink: reply.change == null && focus != null
+            ? '/business/workspace?focus=${focus.name}'
+            : null,
+        actions: [
+          if (reply.change != null)
+            SaraAction(type: SaraActionType.applyWorkspace, params: reply.change!.toParams(),
+                label: wsText('saraConfirm', arabic: arabic)),
+          if (reply.change != null && focus != null)
+            SaraAction(type: SaraActionType.openScreen,
+                params: {'route': '/business/workspace?focus=${focus.name}'},
+                label: wsText('openCustomize', arabic: arabic)),
+        ],
+      );
+    });
+    unawaited(_saveMessages());
+    return true;
   }
 
   void _addAssistantMessage(String text, {String? routeLink, List<SaraAction> actions = const [], int? visualGeneration}) {
@@ -4737,6 +4782,7 @@ class _AssistantBubble extends StatelessWidget {
       case SaraActionType.openUrl: return l10n.translate('actionOpenLink');
       case SaraActionType.showDialog: return l10n.translate('actionShow');
       case SaraActionType.openEntity: return l10n.translate('actionOpen');
+      case SaraActionType.applyWorkspace: return wsText('saraConfirm', arabic: l10n.locale.languageCode != 'en');
     }
   }
 
@@ -4753,6 +4799,7 @@ class _AssistantBubble extends StatelessWidget {
       case SaraActionType.openUrl: return Icons.link_rounded;
       case SaraActionType.showDialog: return Icons.info_outline_rounded;
       case SaraActionType.openEntity: return Icons.open_in_new_rounded;
+      case SaraActionType.applyWorkspace: return Icons.verified_user_rounded;
     }
   }
 }

@@ -6,6 +6,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:fyona_flutter/core/router/route_names.dart';
 import 'package:fyona_flutter/features/ai/domain/agent/sara_screen_catalog.dart';
 import 'package:fyona_flutter/features/core_business/presentation/providers/local_commerce_navigation.dart';
+import 'package:fyona_flutter/features/workspace/presentation/workspace_sara_apply.dart';
 
 /// Supported action types that Sara can execute.
 enum SaraActionType {
@@ -20,6 +21,9 @@ enum SaraActionType {
   openUrl,
   showDialog,
   openEntity,
+
+  /// FYONA Smart Workspace: apply a confirmed business customization.
+  applyWorkspace,
 }
 
 /// A single action parsed from the AI agent response.
@@ -53,6 +57,7 @@ class SaraAction {
       case 'open_url': return SaraActionType.openUrl;
       case 'show_dialog': return SaraActionType.showDialog;
       case 'open_entity': return SaraActionType.openEntity;
+      case 'apply_workspace': return SaraActionType.applyWorkspace;
       default: return SaraActionType.openScreen;
     }
   }
@@ -260,6 +265,8 @@ class SaraActionDispatcher {
         _showDialog(action.params);
       case SaraActionType.openEntity:
         _openEntity(action.params);
+      case SaraActionType.applyWorkspace:
+        await applyWorkspaceFromSara(context, ref, action.params);
     }
   }
 

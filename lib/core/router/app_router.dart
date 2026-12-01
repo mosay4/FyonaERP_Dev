@@ -1,3 +1,7 @@
+import '../bank_logos/bank_logo_widgets.dart';
+import '../../features/workspace/presentation/workspace_providers.dart';
+import '../../features/workspace/domain/workspace_features.dart';
+import '../../features/workspace/presentation/workspace_customize_page.dart';
 import '../import/presentation/smart_import_page.dart';
 import 'dart:convert';
 import 'dart:async';
@@ -783,7 +787,8 @@ final goRouterProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: '/business-setup',
-        builder: (_, _) => const BusinessSetupPage(),
+        builder: (_, state) =>
+            BusinessSetupPage(redo: state.uri.queryParameters['redo'] == '1'),
       ),
       GoRoute(
         path: RouteNames.onboarding,
@@ -983,6 +988,13 @@ final goRouterProvider = Provider<GoRouter>((ref) {
             path: RouteNames.businessIncomeExpense,
             name: 'businessIncomeExpense',
             builder: (_, _) => const BusinessIncomeExpensePage(),
+          ),
+          GoRoute(
+            path: WorkspaceCustomizePage.route,
+            name: 'businessWorkspace',
+            builder: (_, state) => WorkspaceCustomizePage(
+              focus: WorkspaceFeature.byName(state.uri.queryParameters['focus']),
+            ),
           ),
           GoRoute(
             path: RouteNames.businessTransactionDetails,
@@ -2170,6 +2182,11 @@ class _MainShellState extends ConsumerState<MainShell>
     Future<void> check() async {
       if (!mounted) return;
       final path = GoRouter.of(context).routeInformationProvider.value.uri.path;
+      // Bank Logo Engine: what the screens asked of the server (both
+      // sections), only in the background and only online.
+      if (ref.read(connectivityServiceProvider).isOnline) {
+        unawaited(ref.read(bankLogoEngineProvider).drainRemote().catchError((_) {}));
+      }
       if (path.startsWith('/personal') || checking) return;
       checking = true;
       try {
@@ -2192,6 +2209,12 @@ class _MainShellState extends ConsumerState<MainShell>
         if (!mounted || org != BranchScope.organizationId) return;
         if (!workspaceDataEqual(settings, ref.read(projectSettingsProvider).valueOrNull)) {
           ref.invalidate(projectSettingsProvider);
+        }
+        // Smart Workspace: the customization chosen on another device.
+        await ref.read(workspaceProfileProvider.notifier).adoptSettings(settings);
+        // Business bank pictures chosen on the branch's other devices.
+        if (!BranchScope.readOnly) {
+          unawaited(ref.read(bankAppearanceRelayProvider).sync().catchError((_) {}));
         }
         if (org != null) {
           final profile = await ref.read(employeeApiProvider).myProfile(organizationId: org);

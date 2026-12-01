@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:hugeicons/hugeicons.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../data/employee_permissions.dart';
+import '../../../workspace/domain/workspace_features.dart';
 
 class EmployeePermissionsEditor extends StatefulWidget {
   const EmployeePermissionsEditor({
@@ -52,7 +53,9 @@ class _EmployeePermissionsEditorState extends State<EmployeePermissionsEditor> {
   Widget build(BuildContext context) => Column(
     children: [
       for (final key in employeePermissionOrder)
-        if (employeePermissionGroups.containsKey(key))
+        // A feature the merchant hid is not offered (its saved value stays).
+        if (employeePermissionGroups.containsKey(key) &&
+            WorkspaceRules.allows(WorkspaceVisibility.current, key))
           _groupCard(key, employeePermissionGroups[key]!),
     ],
   );

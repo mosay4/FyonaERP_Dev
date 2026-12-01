@@ -33,7 +33,17 @@ transit = Table(
 )
 
 MAX_PAYLOAD = 3 * 1024 * 1024
-KINDS = ("branch_update",)
+KINDS = ("branch_update", "bank_appearance")
+_installed = False
+
+
+async def install(conn: AsyncConnection) -> None:
+    """The road's own table. It was never created on the QA server, so every
+    branch picture / name sent to the other devices failed there (01-12)."""
+    global _installed
+    if not _installed:
+        await conn.run_sync(metadata.create_all)
+        _installed = True
 
 
 class MediaAccessDenied(Exception):
@@ -76,6 +86,7 @@ async def destinations(conn, *, workspace_id: UUID, branch_id: UUID,
 async def submit(conn: AsyncConnection, *, workspace_id: UUID, branch_id: UUID,
                  actor_id: UUID, session_id: UUID, kind: str,
                  target_id: str, payload: bytes) -> dict:
+    await install(conn)
     if kind not in KINDS or not payload or len(payload) > MAX_PAYLOAD:
         raise ValueError("Invalid transit payload")
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", target_id):
@@ -97,9 +108,13 @@ async def submit(conn: AsyncConnection, *, workspace_id: UUID, branch_id: UUID,
 
 
 async def poll(conn: AsyncConnection, *, workspace_id: UUID,
-               session_id: UUID) -> list[dict]:
+               session_id: UUID, kind: str = "branch_update") -> list[dict]:
+    """Only the asked kind. An app that does not ask (older builds) gets
+    branch updates only: it would read anything else as a branch."""
+    await install(conn)
     rows = (await conn.execute(select(transit).where(
         transit.c.organization_id == workspace_id,
+        transit.c.kind == kind,
     ))).mappings().all()
     out = []
     for row in rows:
@@ -115,6 +130,7 @@ async def poll(conn: AsyncConnection, *, workspace_id: UUID,
 
 async def ack(conn: AsyncConnection, *, workspace_id: UUID, session_id: UUID,
               payload_id: UUID) -> bool:
+    await install(conn)
     row = (await conn.execute(select(transit).where(
         transit.c.id == payload_id,
         transit.c.organization_id == workspace_id,

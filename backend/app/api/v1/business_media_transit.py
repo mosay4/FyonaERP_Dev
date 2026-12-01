@@ -6,7 +6,7 @@ destination device has stored it locally and acknowledged it.
 
 from uuid import UUID
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -28,7 +28,7 @@ def ok(data, message=None):
 class SubmitBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     branch_id: UUID
-    kind: str = Field(pattern=r"^branch_update$")
+    kind: str = Field(pattern=r"^(branch_update|bank_appearance)$")
     target_id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,64}$")
     payload: str = Field(min_length=1)
 
@@ -70,6 +70,7 @@ async def submit(
 
 @router.get("", summary="الحمولات الموجّهة لهذا الجهاز")
 async def poll(
+    kind: str = Query(default="branch_update", pattern=r"^(branch_update|bank_appearance)$"),
     org_id: str = Depends(get_current_org_id),
     session_id: UUID | None = Depends(get_current_session_id),
     db: AsyncSession = Depends(get_db),
@@ -78,6 +79,7 @@ async def poll(
         return ok({"items": []})
     items = await transit.poll(
         await db.connection(), workspace_id=UUID(org_id), session_id=session_id,
+        kind=kind,
     )
     await db.commit()
     return ok({"items": items})

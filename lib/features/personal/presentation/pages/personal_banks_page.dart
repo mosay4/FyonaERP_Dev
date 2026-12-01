@@ -9,6 +9,8 @@ import '../../../../shared/widgets/dots_loader.dart';
 import '../../../../shared/widgets/currency_selector.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../shared/widgets/account_type_bar.dart';
+import '../../../../core/bank_logos/bank_logo_widgets.dart';
+import '../../../../shared/providers/current_user_provider.dart';
 import '../../../../core/localization/app_localizations.dart';
 import '../../../../core/theme/bank_gradients.dart';
 import '../../../../core/utils/currency_formatter.dart';
@@ -1100,7 +1102,16 @@ class _BankGroupCard extends StatelessWidget {
               borderRadius: expanded ? BorderRadius.vertical(top: Radius.circular(16)) : BorderRadius.circular(16),
             ),
             child: Row(children: [
-              AppIconBadge(icon: TwoToneIcons.bank.outline, size: 42, iconSize: 20, backgroundColor: Colors.white.withAlpha(20), borderColor: Colors.white.withAlpha(30)),
+              BankLogo(
+                scope: BankLogoScope.personal(ProviderScope.containerOf(context).read(currentUserIdProvider)),
+                bankName: bankName,
+                size: 42,
+                radius: 12,
+                auto: !isCashAccount(bankName),
+                currencies: [for (final a in accounts) a.currency],
+                border: Border.all(color: Colors.white.withAlpha(60)),
+                fallback: AppIconBadge(icon: TwoToneIcons.bank.outline, size: 42, iconSize: 20, backgroundColor: Colors.white.withAlpha(20), borderColor: Colors.white.withAlpha(30)),
+              ),
               SizedBox(width: 14),
               Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Text(isCashAccount(bankName) ? cashDisplayName() : bankName, style: TextStyle(fontFamily: 'Cairo', fontSize: R.fontSize(context, 14), fontWeight: FontWeight.w700, color: Colors.white)),

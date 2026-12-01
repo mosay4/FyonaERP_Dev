@@ -101,6 +101,7 @@ flutter:
     - assets/fonts/phosphor/
     - assets/images/
     - assets/images/banks/
+    - assets/banks/
     - assets/images/transfers/
     - assets/images/international/
     - assets/images/connect/

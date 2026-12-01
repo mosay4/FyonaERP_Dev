@@ -1,3 +1,4 @@
+import '../../features/workspace/presentation/workspace_providers.dart';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'shrink_to_fit_text.dart';
@@ -771,6 +772,8 @@ class _AppDrawerState extends ConsumerState<AppDrawer> {
         (user?.role ?? '').toLowerCase() == 'owner' ||
         (user?.isPlatformAdmin ?? false);
     if (!isOwner) return const SizedBox.shrink();
+    // Hidden by the business customization (the branch switcher stays).
+    if (!ref.watch(workspaceAllowsProvider('branches'))) return const SizedBox.shrink();
     return _drawerItem(
       icon: TwoToneIcons.building,
       label: l10n.translate('branchManagement'),

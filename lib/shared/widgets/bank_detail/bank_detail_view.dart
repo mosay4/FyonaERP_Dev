@@ -58,8 +58,17 @@ class BankDetailView extends StatefulWidget {
   /// screen); the user can switch freely.
   final String? initialCurrency;
 
+  /// The bank's logo in the header frame (Bank Logo Engine); null → the
+  /// default bank icon.
+  final Widget? logo;
+
+  /// Pencil beside the report button: edit the bank's name / picture.
+  final VoidCallback? onEdit;
+
   const BankDetailView({
     super.key,
+    this.logo,
+    this.onEdit,
     required this.bankName,
     required this.accounts,
     required this.movements,
@@ -195,8 +204,16 @@ class _BankDetailViewState extends State<BankDetailView> {
                 currencyCount: currencies.length,
                 figures: figures,
                 showBalance: widget.showBalances,
+                logo: widget.logo,
                 actions: [
                   ...widget.headerActions,
+                  if (widget.onEdit != null)
+                    IconButton(
+                      key: const Key('bank-edit'),
+                      tooltip: l10n.translate('bankEditTitle'),
+                      icon: const Icon(Icons.edit_outlined, color: Colors.white),
+                      onPressed: widget.onEdit,
+                    ),
                   if (widget.canExport && widget.onExport != null)
                     IconButton(
                       tooltip: l10n.translate('exportReport'),
@@ -531,6 +548,10 @@ String _currencyCaption(String code) {
   return flag.isEmpty ? currencyShort(code) : '$flag  ${currencyShort(code)}';
 }
 
+/// The bank's default icon in the header (also the logo's fallback).
+const Widget kBankDetailDefaultIcon =
+    TwoToneIcon(data: TwoToneIcons.bank, size: 28, outlineColor: Color(0xFFB00020));
+
 // ════════════════════════════════════════════════════════════
 //  Hero header
 // ════════════════════════════════════════════════════════════
@@ -541,8 +562,10 @@ class _HeroCard extends StatelessWidget {
   final BankCurrencyFigures figures;
   final bool showBalance;
   final List<Widget> actions;
+  final Widget? logo;
 
   const _HeroCard({
+    this.logo,
     required this.bankName,
     required this.accountCount,
     required this.currencyCount,
@@ -621,10 +644,8 @@ class _HeroCard extends StatelessWidget {
                     ],
                   ),
                   alignment: Alignment.center,
-                  child: const TwoToneIcon(
-                      data: TwoToneIcons.bank,
-                      size: 28,
-                      outlineColor: Color(0xFFB00020)),
+                  clipBehavior: Clip.antiAlias,
+                  child: logo ?? kBankDetailDefaultIcon,
                 ),
                 const SizedBox(width: 14),
                 Expanded(

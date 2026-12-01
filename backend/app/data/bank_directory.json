@@ -1,0 +1,1988 @@
+{
+ "version": 1,
+ "built": "2026-12-01",
+ "institutions": [
+  {
+   "id": "ye-central-bank-of-yemen",
+   "country": "YE",
+   "type": "central",
+   "en": "Central Bank of Yemen",
+   "ar": "البنك المركزي اليمني",
+   "aliases": [
+    "CBY",
+    "المركزي"
+   ]
+  },
+  {
+   "id": "ye-al-kuraimi-islamic-microfinance-bank",
+   "country": "YE",
+   "type": "microfinance",
+   "en": "Al-Kuraimi Islamic Microfinance Bank",
+   "ar": "بنك الكريمي للتمويل الأصغر الإسلامي",
+   "aliases": [
+    "Al Kuraimi Bank",
+    "Alkuraimi",
+    "Kuraimi",
+    "Kuraimi Express",
+    "الكريمى",
+    "الكريمي",
+    "الكريمي اكسبرس",
+    "بنك الكريمي",
+    "كريمي"
+   ],
+   "domains": [
+    "kuraimibank.com"
+   ],
+   "publishers": [
+    "Alkuraimi Islamic Microfinance Bank"
+   ]
+  },
+  {
+   "id": "ye-tadhamon-bank",
+   "country": "YE",
+   "type": "islamic_bank",
+   "en": "Tadhamon Bank",
+   "ar": "بنك التضامن",
+   "aliases": [
+    "TIIB",
+    "Tadhamon International Islamic Bank",
+    "التضامن",
+    "التضامن الإسلامي",
+    "بنك التضامن الاسلامي الدولي"
+   ],
+   "domains": [
+    "tadhamonbank.com"
+   ],
+   "publishers": [
+    "Tadhamon International Islamic Bank"
+   ]
+  },
+  {
+   "id": "ye-yemen-kuwait-bank",
+   "country": "YE",
+   "type": "bank",
+   "en": "Yemen Kuwait Bank",
+   "ar": "بنك اليمن والكويت",
+   "aliases": [
+    "YKB",
+    "اليمن والكويت",
+    "بنك اليمن و الكويت"
+   ],
+   "domains": [
+    "yk-bank.com"
+   ],
+   "publishers": [
+    "Yemen Kuwait Bank For Trade and Investment"
+   ]
+  },
+  {
+   "id": "ye-cac-bank",
+   "country": "YE",
+   "type": "bank",
+   "en": "CAC Bank",
+   "ar": "كاك بنك",
+   "aliases": [
+    "Cooperative and Agricultural Credit Bank",
+    "بنك التسليف التعاوني والزراعي",
+    "كاك",
+    "كاك بنك الإسلامي"
+   ],
+   "domains": [
+    "cacbankye.com"
+   ]
+  },
+  {
+   "id": "ye-yemen-bank-for-reconstruction-and-development",
+   "country": "YE",
+   "type": "bank",
+   "en": "Yemen Bank for Reconstruction and Development",
+   "ar": "البنك اليمني للإنشاء والتعمير",
+   "aliases": [
+    "YBRD",
+    "الإنشاء والتعمير",
+    "اليمني للانشاء والتعمير",
+    "بنك الانشاء والتعمير"
+   ]
+  },
+  {
+   "id": "ye-national-bank-of-yemen",
+   "country": "YE",
+   "type": "bank",
+   "en": "National Bank of Yemen",
+   "ar": "البنك الأهلي اليمني",
+   "aliases": [
+    "NBY",
+    "الأهلي اليمني",
+    "البنك الاهلي اليمني"
+   ],
+   "domains": [
+    "nbyemen.com"
+   ]
+  },
+  {
+   "id": "ye-saba-islamic-bank",
+   "country": "YE",
+   "type": "islamic_bank",
+   "en": "Saba Islamic Bank",
+   "ar": "بنك سبأ الإسلامي",
+   "aliases": [
+    "SIB",
+    "Saba Bank",
+    "بنك سبا",
+    "سبأ"
+   ]
+  },
+  {
+   "id": "ye-shamil-bank-of-yemen-and-bahrain",
+   "country": "YE",
+   "type": "islamic_bank",
+   "en": "Shamil Bank of Yemen and Bahrain",
+   "ar": "بنك اليمن والبحرين الشامل",
+   "aliases": [
+    "SBYB",
+    "Shamil Bank",
+    "الشامل",
+    "اليمن والبحرين",
+    "بنك الشامل"
+   ],
+   "domains": [
+    "sbyb.net"
+   ]
+  },
+  {
+   "id": "ye-international-bank-of-yemen",
+   "country": "YE",
+   "type": "bank",
+   "en": "International Bank of Yemen",
+   "ar": "بنك اليمن الدولي",
+   "aliases": [
+    "IBY",
+    "البنك الدولي اليمني",
+    "اليمن الدولي"
+   ],
+   "domains": [
+    "ibyemen.com"
+   ]
+  },
+  {
+   "id": "ye-yemen-commercial-bank",
+   "country": "YE",
+   "type": "bank",
+   "en": "Yemen Commercial Bank",
+   "ar": "البنك التجاري اليمني",
+   "aliases": [
+    "YCB",
+    "التجاري اليمني"
+   ],
+   "domains": [
+    "ycb.bank"
+   ]
+  },
+  {
+   "id": "ye-islamic-bank-of-yemen-for-finance-and-investment",
+   "country": "YE",
+   "type": "islamic_bank",
+   "en": "Islamic Bank of Yemen for Finance and Investment",
+   "ar": "البنك الإسلامي اليمني للتمويل والاستثمار",
+   "aliases": [
+    "الإسلامي اليمني",
+    "البنك الاسلامي اليمني"
+   ]
+  },
+  {
+   "id": "ye-al-amal-microfinance-bank",
+   "country": "YE",
+   "type": "microfinance",
+   "en": "Al-Amal Microfinance Bank",
+   "ar": "بنك الأمل للتمويل الأصغر",
+   "aliases": [
+    "Al Amal Bank",
+    "الأمل",
+    "بنك الأمل"
+   ],
+   "domains": [
+    "alamalbank.com"
+   ]
+  },
+  {
+   "id": "ye-qatar-national-bank-yemen",
+   "country": "YE",
+   "type": "bank",
+   "en": "Qatar National Bank Yemen",
+   "ar": "بنك قطر الوطني اليمن",
+   "aliases": [
+    "QNB Yemen"
+   ]
+  },
+  {
+   "id": "ye-al-rafidain-bank-yemen",
+   "country": "YE",
+   "type": "bank",
+   "en": "Al-Rafidain Bank Yemen",
+   "ar": "مصرف الرافدين اليمن",
+   "aliases": []
+  },
+  {
+   "id": "ye-united-bank-limited-yemen",
+   "country": "YE",
+   "type": "bank",
+   "en": "United Bank Limited Yemen",
+   "ar": "يونايتد بنك اليمن",
+   "aliases": [
+    "UBL Yemen"
+   ]
+  },
+  {
+   "id": "ye-yemen-and-gulf-bank",
+   "country": "YE",
+   "type": "bank",
+   "en": "Yemen and Gulf Bank",
+   "ar": "بنك اليمن والخليج",
+   "aliases": [
+    "YGB",
+    "اليمن والخليج"
+   ]
+  },
+  {
+   "id": "ye-bin-dowal-bank",
+   "country": "YE",
+   "type": "bank",
+   "en": "Bin Dowal Bank",
+   "ar": "بنك بن دول",
+   "aliases": [
+    "Bin Dowal",
+    "بن دول"
+   ]
+  },
+  {
+   "id": "ye-al-qutaibi-islamic-microfinance-bank",
+   "country": "YE",
+   "type": "microfinance",
+   "en": "Al-Qutaibi Islamic Microfinance Bank",
+   "ar": "بنك القطيبي الإسلامي للتمويل الأصغر",
+   "aliases": [
+    "Al Qutaibi",
+    "القطيبي"
+   ]
+  },
+  {
+   "id": "ye-aden-microfinance-bank",
+   "country": "YE",
+   "type": "microfinance",
+   "en": "Aden Microfinance Bank",
+   "ar": "بنك عدن للتمويل الأصغر",
+   "aliases": [
+    "بنك عدن"
+   ]
+  },
+  {
+   "id": "ye-al-busairi-microfinance-bank",
+   "country": "YE",
+   "type": "microfinance",
+   "en": "Al-Busairi Microfinance Bank",
+   "ar": "بنك البسيري للتمويل الأصغر",
+   "aliases": [
+    "البسيري"
+   ]
+  },
+  {
+   "id": "ye-tamkeen-microfinance",
+   "country": "YE",
+   "type": "microfinance",
+   "en": "Tamkeen Microfinance",
+   "ar": "تمكين للتمويل الأصغر",
+   "aliases": []
+  },
+  {
+   "id": "ye-jawali",
+   "country": "YE",
+   "type": "wallet",
+   "en": "Jawali",
+   "ar": "جوالي",
+   "aliases": [
+    "Jawaly",
+    "جوالى",
+    "محفظة جوالي"
+   ],
+   "domains": [
+    "jawali.com.ye"
+   ],
+   "publishers": [
+    "WeCash for Electronic Payment Services"
+   ]
+  },
+  {
+   "id": "ye-jaib",
+   "country": "YE",
+   "type": "wallet",
+   "en": "Jaib",
+   "ar": "جيب",
+   "aliases": [
+    "Jaib Wallet",
+    "Jeeb",
+    "محفظة جيب"
+   ],
+   "publishers": [
+    "AHD for Financial Services and Electronic Pay",
+    "AHD Financial"
+   ]
+  },
+  {
+   "id": "ye-floosak",
+   "country": "YE",
+   "type": "wallet",
+   "en": "Floosak",
+   "ar": "فلوسك",
+   "aliases": [
+    "Flousak",
+    "محفظة فلوسك"
+   ],
+   "publishers": [
+    "Quality Connect for IT Systems"
+   ]
+  },
+  {
+   "id": "ye-mobile-money-yemen",
+   "country": "YE",
+   "type": "wallet",
+   "en": "Mobile Money Yemen",
+   "ar": "موبايل موني",
+   "aliases": [
+    "M-Floos",
+    "mFloos",
+    "إم فلوس",
+    "ام فلوس"
+   ]
+  },
+  {
+   "id": "ye-one-cash",
+   "country": "YE",
+   "type": "wallet",
+   "en": "One Cash",
+   "ar": "ون كاش",
+   "aliases": [
+    "ONE Cash",
+    "محفظة ون كاش"
+   ]
+  },
+  {
+   "id": "ye-cash-e-wallet",
+   "country": "YE",
+   "type": "wallet",
+   "en": "Cash E-Wallet",
+   "ar": "محفظة كاش",
+   "aliases": [
+    "Cash Yemen",
+    "كاش للدفع الإلكتروني",
+    "كاش موبايل"
+   ],
+   "publishers": [
+    "Tamkeen Financial Company For Electronic Payment"
+   ]
+  },
+  {
+   "id": "ye-mahfathati",
+   "country": "YE",
+   "type": "wallet",
+   "en": "Mahfathati",
+   "ar": "محفظتي",
+   "aliases": [
+    "Mahfadhati",
+    "Mahfazati",
+    "محفظتي التضامن"
+   ],
+   "publishers": [
+    "Tadhamon International Islamic Bank"
+   ]
+  },
+  {
+   "id": "ye-pyes",
+   "country": "YE",
+   "type": "wallet",
+   "en": "PYES",
+   "ar": "بيس",
+   "aliases": [
+    "محفظة بيس"
+   ]
+  },
+  {
+   "id": "ye-al-najm-exchange",
+   "country": "YE",
+   "type": "exchange",
+   "en": "Al-Najm Exchange",
+   "ar": "النجم للصرافة",
+   "aliases": [
+    "Alnajm",
+    "النجم",
+    "النجم للحوالات"
+   ]
+  },
+  {
+   "id": "ye-al-omgy-exchange",
+   "country": "YE",
+   "type": "exchange",
+   "en": "Al-Omgy Exchange",
+   "ar": "العمقي للصرافة",
+   "aliases": [
+    "Al Omgy",
+    "Alomgy",
+    "العمقي"
+   ]
+  },
+  {
+   "id": "ye-al-imtiaz-exchange",
+   "country": "YE",
+   "type": "exchange",
+   "en": "Al-Imtiaz Exchange",
+   "ar": "الامتياز للصرافة",
+   "aliases": [
+    "Imtiaz",
+    "الامتياز"
+   ]
+  },
+  {
+   "id": "ye-al-akwaa-exchange",
+   "country": "YE",
+   "type": "exchange",
+   "en": "Al-Akwaa Exchange",
+   "ar": "الأكوع للصرافة",
+   "aliases": [
+    "الأكوع",
+    "الاكوع"
+   ]
+  },
+  {
+   "id": "ye-yemen-express",
+   "country": "YE",
+   "type": "exchange",
+   "en": "Yemen Express",
+   "ar": "اليمن إكسبرس",
+   "aliases": [
+    "اليمن اكسبرس"
+   ]
+  },
+  {
+   "id": "ye-hazmi-exchange",
+   "country": "YE",
+   "type": "exchange",
+   "en": "Hazmi Exchange",
+   "ar": "الحزمي للصرافة",
+   "aliases": [
+    "الحزمي"
+   ]
+  },
+  {
+   "id": "ye-saba-exchange",
+   "country": "YE",
+   "type": "exchange",
+   "en": "Saba Exchange",
+   "ar": "سبأ للصرافة",
+   "aliases": []
+  },
+  {
+   "id": "ye-al-saidi-exchange",
+   "country": "YE",
+   "type": "exchange",
+   "en": "Al-Saidi Exchange",
+   "ar": "السعيدي للصرافة",
+   "aliases": [
+    "السعيدي"
+   ]
+  },
+  {
+   "id": "sa-saudi-central-bank",
+   "country": "SA",
+   "type": "central",
+   "en": "Saudi Central Bank",
+   "ar": "البنك المركزي السعودي",
+   "aliases": [
+    "SAMA",
+    "ساما",
+    "مؤسسة النقد"
+   ]
+  },
+  {
+   "id": "sa-al-rajhi-bank",
+   "country": "SA",
+   "type": "islamic_bank",
+   "en": "Al Rajhi Bank",
+   "ar": "مصرف الراجحي",
+   "aliases": [
+    "Alrajhi",
+    "Rajhi",
+    "الراجحي",
+    "بنك الراجحي"
+   ],
+   "domains": [
+    "alrajhibank.com.sa"
+   ],
+   "publishers": [
+    "Al Rajhi Banking and Investment Corporation"
+   ]
+  },
+  {
+   "id": "sa-saudi-national-bank",
+   "country": "SA",
+   "type": "bank",
+   "en": "Saudi National Bank",
+   "ar": "البنك الأهلي السعودي",
+   "aliases": [
+    "NCB",
+    "SNB",
+    "الأهلي السعودي",
+    "البنك الأهلي التجاري"
+   ],
+   "domains": [
+    "alahli.com"
+   ]
+  },
+  {
+   "id": "sa-riyad-bank",
+   "country": "SA",
+   "type": "bank",
+   "en": "Riyad Bank",
+   "ar": "بنك الرياض",
+   "aliases": [
+    "الرياض"
+   ],
+   "domains": [
+    "riyadbank.com"
+   ]
+  },
+  {
+   "id": "sa-saudi-awwal-bank",
+   "country": "SA",
+   "type": "bank",
+   "en": "Saudi Awwal Bank",
+   "ar": "البنك السعودي الأول",
+   "aliases": [
+    "SAB",
+    "SABB",
+    "البنك السعودي البريطاني",
+    "ساب"
+   ],
+   "domains": [
+    "sab.com"
+   ]
+  },
+  {
+   "id": "sa-alinma-bank",
+   "country": "SA",
+   "type": "islamic_bank",
+   "en": "Alinma Bank",
+   "ar": "مصرف الإنماء",
+   "aliases": [
+    "Inma",
+    "الإنماء",
+    "الانماء",
+    "بنك الانماء"
+   ],
+   "domains": [
+    "alinma.com"
+   ]
+  },
+  {
+   "id": "sa-bank-albilad",
+   "country": "SA",
+   "type": "islamic_bank",
+   "en": "Bank Albilad",
+   "ar": "بنك البلاد",
+   "aliases": [
+    "Albilad",
+    "البلاد"
+   ],
+   "domains": [
+    "bankalbilad.com"
+   ]
+  },
+  {
+   "id": "sa-banque-saudi-fransi",
+   "country": "SA",
+   "type": "bank",
+   "en": "Banque Saudi Fransi",
+   "ar": "البنك السعودي الفرنسي",
+   "aliases": [
+    "BSF",
+    "السعودي الفرنسي",
+    "الفرنسي"
+   ],
+   "domains": [
+    "alfransi.com.sa"
+   ]
+  },
+  {
+   "id": "sa-arab-national-bank",
+   "country": "SA",
+   "type": "bank",
+   "en": "Arab National Bank",
+   "ar": "البنك العربي الوطني",
+   "aliases": [
+    "ANB",
+    "العربي الوطني"
+   ],
+   "domains": [
+    "anb.com.sa"
+   ]
+  },
+  {
+   "id": "sa-bank-aljazira",
+   "country": "SA",
+   "type": "islamic_bank",
+   "en": "Bank AlJazira",
+   "ar": "بنك الجزيرة",
+   "aliases": [
+    "BAJ",
+    "الجزيرة"
+   ],
+   "domains": [
+    "bankaljazira.com"
+   ]
+  },
+  {
+   "id": "sa-saudi-investment-bank",
+   "country": "SA",
+   "type": "bank",
+   "en": "Saudi Investment Bank",
+   "ar": "البنك السعودي للاستثمار",
+   "aliases": [
+    "SAIB",
+    "السعودي للاستثمار"
+   ],
+   "domains": [
+    "saib.com.sa"
+   ]
+  },
+  {
+   "id": "sa-gulf-international-bank-saudi-arabia",
+   "country": "SA",
+   "type": "bank",
+   "en": "Gulf International Bank Saudi Arabia",
+   "ar": "بنك الخليج الدولي السعودية",
+   "aliases": [
+    "GIB",
+    "meem",
+    "ميم"
+   ]
+  },
+  {
+   "id": "sa-stc-bank",
+   "country": "SA",
+   "type": "wallet",
+   "en": "STC Bank",
+   "ar": "بنك إس تي سي",
+   "aliases": [
+    "STC Pay",
+    "stc pay",
+    "stcpay",
+    "اس تي سي باي"
+   ],
+   "domains": [
+    "stcbank.com.sa"
+   ]
+  },
+  {
+   "id": "sa-urpay",
+   "country": "SA",
+   "type": "wallet",
+   "en": "urpay",
+   "ar": "يور باي",
+   "aliases": [
+    "يورباي"
+   ]
+  },
+  {
+   "id": "sa-d360-bank",
+   "country": "SA",
+   "type": "bank",
+   "en": "D360 Bank",
+   "ar": "بنك دال 360",
+   "aliases": [
+    "D360"
+   ]
+  },
+  {
+   "id": "sa-tamara",
+   "country": "SA",
+   "type": "wallet",
+   "en": "Tamara",
+   "ar": "تمارا",
+   "aliases": [],
+   "domains": [
+    "tamara.co"
+   ]
+  },
+  {
+   "id": "sa-tabby",
+   "country": "SA",
+   "type": "wallet",
+   "en": "Tabby",
+   "ar": "تابي",
+   "aliases": [],
+   "domains": [
+    "tabby.ai"
+   ]
+  },
+  {
+   "id": "sa-enjaz",
+   "country": "SA",
+   "type": "exchange",
+   "en": "Enjaz",
+   "ar": "إنجاز",
+   "aliases": [
+    "Enjaz Payment Services",
+    "انجاز"
+   ]
+  },
+  {
+   "id": "sa-tahweel-al-rajhi",
+   "country": "SA",
+   "type": "exchange",
+   "en": "Tahweel Al Rajhi",
+   "ar": "تحويل الراجحي",
+   "aliases": [
+    "Tahweel"
+   ]
+  },
+  {
+   "id": "ae-emirates-nbd",
+   "country": "AE",
+   "type": "bank",
+   "en": "Emirates NBD",
+   "ar": "بنك الإمارات دبي الوطني",
+   "aliases": [
+    "ENBD",
+    "الإمارات دبي الوطني"
+   ],
+   "domains": [
+    "emiratesnbd.com"
+   ]
+  },
+  {
+   "id": "ae-first-abu-dhabi-bank",
+   "country": "AE",
+   "type": "bank",
+   "en": "First Abu Dhabi Bank",
+   "ar": "بنك أبوظبي الأول",
+   "aliases": [
+    "FAB",
+    "أبوظبي الأول",
+    "ابوظبي الاول"
+   ],
+   "domains": [
+    "bankfab.com"
+   ]
+  },
+  {
+   "id": "ae-abu-dhabi-commercial-bank",
+   "country": "AE",
+   "type": "bank",
+   "en": "Abu Dhabi Commercial Bank",
+   "ar": "بنك أبوظبي التجاري",
+   "aliases": [
+    "ADCB",
+    "أبوظبي التجاري"
+   ],
+   "domains": [
+    "adcb.com"
+   ]
+  },
+  {
+   "id": "ae-dubai-islamic-bank",
+   "country": "AE",
+   "type": "islamic_bank",
+   "en": "Dubai Islamic Bank",
+   "ar": "بنك دبي الإسلامي",
+   "aliases": [
+    "DIB",
+    "دبي الإسلامي"
+   ],
+   "domains": [
+    "dib.ae"
+   ]
+  },
+  {
+   "id": "ae-mashreq",
+   "country": "AE",
+   "type": "bank",
+   "en": "Mashreq",
+   "ar": "بنك المشرق",
+   "aliases": [
+    "Mashreq Bank",
+    "Mashreqbank",
+    "المشرق"
+   ],
+   "domains": [
+    "mashreq.com"
+   ]
+  },
+  {
+   "id": "ae-abu-dhabi-islamic-bank",
+   "country": "AE",
+   "type": "islamic_bank",
+   "en": "Abu Dhabi Islamic Bank",
+   "ar": "مصرف أبوظبي الإسلامي",
+   "aliases": [
+    "ADIB",
+    "أبوظبي الإسلامي"
+   ],
+   "domains": [
+    "adib.ae"
+   ]
+  },
+  {
+   "id": "ae-commercial-bank-of-dubai",
+   "country": "AE",
+   "type": "bank",
+   "en": "Commercial Bank of Dubai",
+   "ar": "بنك دبي التجاري",
+   "aliases": [
+    "CBD"
+   ]
+  },
+  {
+   "id": "ae-emirates-islamic",
+   "country": "AE",
+   "type": "islamic_bank",
+   "en": "Emirates Islamic",
+   "ar": "الإمارات الإسلامي",
+   "aliases": [
+    "Emirates Islamic Bank"
+   ]
+  },
+  {
+   "id": "ae-rakbank",
+   "country": "AE",
+   "type": "bank",
+   "en": "RAKBANK",
+   "ar": "بنك رأس الخيمة الوطني",
+   "aliases": [
+    "National Bank of Ras Al Khaimah",
+    "راك بنك"
+   ]
+  },
+  {
+   "id": "ae-al-ansari-exchange",
+   "country": "AE",
+   "type": "exchange",
+   "en": "Al Ansari Exchange",
+   "ar": "الأنصاري للصرافة",
+   "aliases": [
+    "Alansari",
+    "الأنصاري"
+   ]
+  },
+  {
+   "id": "ae-al-fardan-exchange",
+   "country": "AE",
+   "type": "exchange",
+   "en": "Al Fardan Exchange",
+   "ar": "الفردان للصرافة",
+   "aliases": [
+    "الفردان"
+   ]
+  },
+  {
+   "id": "ae-lulu-exchange",
+   "country": "AE",
+   "type": "exchange",
+   "en": "LuLu Exchange",
+   "ar": "لولو للصرافة",
+   "aliases": [
+    "لولو"
+   ]
+  },
+  {
+   "id": "ae-wio-bank",
+   "country": "AE",
+   "type": "bank",
+   "en": "Wio Bank",
+   "ar": "ويو بنك",
+   "aliases": [
+    "Wio"
+   ]
+  },
+  {
+   "id": "kw-national-bank-of-kuwait",
+   "country": "KW",
+   "type": "bank",
+   "en": "National Bank of Kuwait",
+   "ar": "بنك الكويت الوطني",
+   "aliases": [
+    "NBK",
+    "الوطني الكويتي"
+   ],
+   "domains": [
+    "nbk.com"
+   ]
+  },
+  {
+   "id": "kw-kuwait-finance-house",
+   "country": "KW",
+   "type": "islamic_bank",
+   "en": "Kuwait Finance House",
+   "ar": "بيت التمويل الكويتي",
+   "aliases": [
+    "KFH",
+    "بيتك"
+   ],
+   "domains": [
+    "kfh.com"
+   ]
+  },
+  {
+   "id": "kw-boubyan-bank",
+   "country": "KW",
+   "type": "islamic_bank",
+   "en": "Boubyan Bank",
+   "ar": "بنك بوبيان",
+   "aliases": [
+    "بوبيان"
+   ],
+   "domains": [
+    "boubyan.com"
+   ]
+  },
+  {
+   "id": "kw-gulf-bank",
+   "country": "KW",
+   "type": "bank",
+   "en": "Gulf Bank",
+   "ar": "بنك الخليج",
+   "aliases": []
+  },
+  {
+   "id": "kw-warba-bank",
+   "country": "KW",
+   "type": "islamic_bank",
+   "en": "Warba Bank",
+   "ar": "بنك وربة",
+   "aliases": [
+    "وربة"
+   ]
+  },
+  {
+   "id": "kw-burgan-bank",
+   "country": "KW",
+   "type": "bank",
+   "en": "Burgan Bank",
+   "ar": "بنك برقان",
+   "aliases": [
+    "برقان"
+   ]
+  },
+  {
+   "id": "qa-qatar-national-bank",
+   "country": "QA",
+   "type": "bank",
+   "en": "Qatar National Bank",
+   "ar": "بنك قطر الوطني",
+   "aliases": [
+    "QNB",
+    "قطر الوطني"
+   ],
+   "domains": [
+    "qnb.com"
+   ]
+  },
+  {
+   "id": "qa-qatar-islamic-bank",
+   "country": "QA",
+   "type": "islamic_bank",
+   "en": "Qatar Islamic Bank",
+   "ar": "مصرف قطر الإسلامي",
+   "aliases": [
+    "QIB"
+   ],
+   "domains": [
+    "qib.com.qa"
+   ]
+  },
+  {
+   "id": "qa-commercial-bank-of-qatar",
+   "country": "QA",
+   "type": "bank",
+   "en": "Commercial Bank of Qatar",
+   "ar": "البنك التجاري القطري",
+   "aliases": [
+    "CBQ"
+   ]
+  },
+  {
+   "id": "qa-dukhan-bank",
+   "country": "QA",
+   "type": "islamic_bank",
+   "en": "Dukhan Bank",
+   "ar": "بنك دخان",
+   "aliases": [
+    "Barwa Bank",
+    "دخان"
+   ]
+  },
+  {
+   "id": "qa-doha-bank",
+   "country": "QA",
+   "type": "bank",
+   "en": "Doha Bank",
+   "ar": "بنك الدوحة",
+   "aliases": []
+  },
+  {
+   "id": "bh-bank-of-bahrain-and-kuwait",
+   "country": "BH",
+   "type": "bank",
+   "en": "Bank of Bahrain and Kuwait",
+   "ar": "بنك البحرين والكويت",
+   "aliases": [
+    "BBK"
+   ]
+  },
+  {
+   "id": "bh-national-bank-of-bahrain",
+   "country": "BH",
+   "type": "bank",
+   "en": "National Bank of Bahrain",
+   "ar": "بنك البحرين الوطني",
+   "aliases": [
+    "NBB"
+   ]
+  },
+  {
+   "id": "bh-ahli-united-bank",
+   "country": "BH",
+   "type": "bank",
+   "en": "Ahli United Bank",
+   "ar": "البنك الأهلي المتحد",
+   "aliases": [
+    "AUB"
+   ]
+  },
+  {
+   "id": "bh-kuwait-finance-house-bahrain",
+   "country": "BH",
+   "type": "islamic_bank",
+   "en": "Kuwait Finance House Bahrain",
+   "ar": "بيت التمويل الكويتي البحرين",
+   "aliases": [
+    "KFH Bahrain"
+   ]
+  },
+  {
+   "id": "bh-benefitpay",
+   "country": "BH",
+   "type": "wallet",
+   "en": "BenefitPay",
+   "ar": "بنفت باي",
+   "aliases": [
+    "Benefit",
+    "بنفت"
+   ]
+  },
+  {
+   "id": "om-bank-muscat",
+   "country": "OM",
+   "type": "bank",
+   "en": "Bank Muscat",
+   "ar": "بنك مسقط",
+   "aliases": [
+    "مسقط"
+   ],
+   "domains": [
+    "bankmuscat.com"
+   ]
+  },
+  {
+   "id": "om-bank-dhofar",
+   "country": "OM",
+   "type": "bank",
+   "en": "Bank Dhofar",
+   "ar": "بنك ظفار",
+   "aliases": [
+    "ظفار"
+   ]
+  },
+  {
+   "id": "om-sohar-international-bank",
+   "country": "OM",
+   "type": "bank",
+   "en": "Sohar International Bank",
+   "ar": "بنك صحار الدولي",
+   "aliases": [
+    "صحار"
+   ]
+  },
+  {
+   "id": "om-national-bank-of-oman",
+   "country": "OM",
+   "type": "bank",
+   "en": "National Bank of Oman",
+   "ar": "البنك الوطني العماني",
+   "aliases": [
+    "NBO"
+   ]
+  },
+  {
+   "id": "eg-central-bank-of-egypt",
+   "country": "EG",
+   "type": "central",
+   "en": "Central Bank of Egypt",
+   "ar": "البنك المركزي المصري",
+   "aliases": [
+    "CBE"
+   ]
+  },
+  {
+   "id": "eg-national-bank-of-egypt",
+   "country": "EG",
+   "type": "bank",
+   "en": "National Bank of Egypt",
+   "ar": "البنك الأهلي المصري",
+   "aliases": [
+    "NBE",
+    "الأهلي المصري"
+   ],
+   "domains": [
+    "nbe.com.eg"
+   ]
+  },
+  {
+   "id": "eg-banque-misr",
+   "country": "EG",
+   "type": "bank",
+   "en": "Banque Misr",
+   "ar": "بنك مصر",
+   "aliases": [],
+   "domains": [
+    "banquemisr.com"
+   ]
+  },
+  {
+   "id": "eg-commercial-international-bank",
+   "country": "EG",
+   "type": "bank",
+   "en": "Commercial International Bank",
+   "ar": "البنك التجاري الدولي",
+   "aliases": [
+    "CIB",
+    "CIB Egypt"
+   ],
+   "domains": [
+    "cibeg.com"
+   ]
+  },
+  {
+   "id": "eg-banque-du-caire",
+   "country": "EG",
+   "type": "bank",
+   "en": "Banque du Caire",
+   "ar": "بنك القاهرة",
+   "aliases": [
+    "بنك القاهره"
+   ]
+  },
+  {
+   "id": "eg-vodafone-cash",
+   "country": "EG",
+   "type": "wallet",
+   "en": "Vodafone Cash",
+   "ar": "فودافون كاش",
+   "aliases": [
+    "فودافون"
+   ]
+  },
+  {
+   "id": "eg-instapay-egypt",
+   "country": "EG",
+   "type": "wallet",
+   "en": "InstaPay Egypt",
+   "ar": "انستاباي",
+   "aliases": [
+    "InstaPay",
+    "إنستاباي"
+   ]
+  },
+  {
+   "id": "eg-fawry",
+   "country": "EG",
+   "type": "wallet",
+   "en": "Fawry",
+   "ar": "فوري",
+   "aliases": []
+  },
+  {
+   "id": "jo-arab-bank",
+   "country": "JO",
+   "type": "bank",
+   "en": "Arab Bank",
+   "ar": "البنك العربي",
+   "aliases": [
+    "العربي"
+   ],
+   "domains": [
+    "arabbank.com"
+   ]
+  },
+  {
+   "id": "jo-housing-bank-for-trade-and-finance",
+   "country": "JO",
+   "type": "bank",
+   "en": "Housing Bank for Trade and Finance",
+   "ar": "بنك الإسكان للتجارة والتمويل",
+   "aliases": [
+    "HBTF",
+    "بنك الاسكان"
+   ]
+  },
+  {
+   "id": "jo-jordan-islamic-bank",
+   "country": "JO",
+   "type": "islamic_bank",
+   "en": "Jordan Islamic Bank",
+   "ar": "البنك الإسلامي الأردني",
+   "aliases": [
+    "الإسلامي الأردني"
+   ]
+  },
+  {
+   "id": "jo-cairo-amman-bank",
+   "country": "JO",
+   "type": "bank",
+   "en": "Cairo Amman Bank",
+   "ar": "بنك القاهرة عمان",
+   "aliases": []
+  },
+  {
+   "id": "jo-zain-cash",
+   "country": "JO",
+   "type": "wallet",
+   "en": "Zain Cash",
+   "ar": "زين كاش",
+   "aliases": [
+    "ZainCash"
+   ]
+  },
+  {
+   "id": "iq-rafidain-bank",
+   "country": "IQ",
+   "type": "bank",
+   "en": "Rafidain Bank",
+   "ar": "مصرف الرافدين",
+   "aliases": [
+    "الرافدين"
+   ]
+  },
+  {
+   "id": "iq-rasheed-bank",
+   "country": "IQ",
+   "type": "bank",
+   "en": "Rasheed Bank",
+   "ar": "مصرف الرشيد",
+   "aliases": [
+    "الرشيد"
+   ]
+  },
+  {
+   "id": "iq-trade-bank-of-iraq",
+   "country": "IQ",
+   "type": "bank",
+   "en": "Trade Bank of Iraq",
+   "ar": "المصرف العراقي للتجارة",
+   "aliases": [
+    "TBI"
+   ]
+  },
+  {
+   "id": "iq-qi-card",
+   "country": "IQ",
+   "type": "wallet",
+   "en": "Qi Card",
+   "ar": "كي كارد",
+   "aliases": [
+    "Qi"
+   ]
+  },
+  {
+   "id": "lb-bank-audi",
+   "country": "LB",
+   "type": "bank",
+   "en": "Bank Audi",
+   "ar": "بنك عودة",
+   "aliases": [
+    "عودة"
+   ]
+  },
+  {
+   "id": "lb-blom-bank",
+   "country": "LB",
+   "type": "bank",
+   "en": "BLOM Bank",
+   "ar": "بنك لبنان والمهجر",
+   "aliases": [
+    "بلوم"
+   ]
+  },
+  {
+   "id": "lb-omt",
+   "country": "LB",
+   "type": "exchange",
+   "en": "OMT",
+   "ar": "أو إم تي",
+   "aliases": [
+    "Online Money Transfer"
+   ]
+  },
+  {
+   "id": "lb-whish-money",
+   "country": "LB",
+   "type": "exchange",
+   "en": "Whish Money",
+   "ar": "ويش موني",
+   "aliases": [
+    "Whish"
+   ]
+  },
+  {
+   "id": "sy-commercial-bank-of-syria",
+   "country": "SY",
+   "type": "bank",
+   "en": "Commercial Bank of Syria",
+   "ar": "المصرف التجاري السوري",
+   "aliases": []
+  },
+  {
+   "id": "ps-bank-of-palestine",
+   "country": "PS",
+   "type": "bank",
+   "en": "Bank of Palestine",
+   "ar": "بنك فلسطين",
+   "aliases": []
+  },
+  {
+   "id": "sy-sham-cash",
+   "country": "SY",
+   "type": "wallet",
+   "en": "Sham Cash",
+   "ar": "شام كاش",
+   "aliases": [
+    "ShamCash",
+    "شام كاش للدفع الإلكتروني"
+   ]
+  },
+  {
+   "id": "ma-attijariwafa-bank",
+   "country": "MA",
+   "type": "bank",
+   "en": "Attijariwafa Bank",
+   "ar": "التجاري وفا بنك",
+   "aliases": [
+    "Attijariwafa"
+   ]
+  },
+  {
+   "id": "ma-banque-populaire-du-maroc",
+   "country": "MA",
+   "type": "bank",
+   "en": "Banque Populaire du Maroc",
+   "ar": "البنك الشعبي المغربي",
+   "aliases": [
+    "BCP",
+    "Groupe Banque Populaire"
+   ]
+  },
+  {
+   "id": "dz-banque-nationale-d-algerie",
+   "country": "DZ",
+   "type": "bank",
+   "en": "Banque Nationale d'Algérie",
+   "ar": "البنك الوطني الجزائري",
+   "aliases": [
+    "BNA"
+   ]
+  },
+  {
+   "id": "tn-banque-de-tunisie",
+   "country": "TN",
+   "type": "bank",
+   "en": "Banque de Tunisie",
+   "ar": "بنك تونس",
+   "aliases": []
+  },
+  {
+   "id": "ly-jumhouria-bank",
+   "country": "LY",
+   "type": "bank",
+   "en": "Jumhouria Bank",
+   "ar": "مصرف الجمهورية",
+   "aliases": []
+  },
+  {
+   "id": "sd-bank-of-khartoum",
+   "country": "SD",
+   "type": "bank",
+   "en": "Bank of Khartoum",
+   "ar": "بنك الخرطوم",
+   "aliases": [
+    "Bankak",
+    "بنكك"
+   ]
+  },
+  {
+   "id": "tr-ziraat-bankas",
+   "country": "TR",
+   "type": "bank",
+   "en": "Ziraat Bankası",
+   "ar": "بنك الزراعات",
+   "aliases": [
+    "Ziraat",
+    "Ziraat Bank"
+   ]
+  },
+  {
+   "id": "tr-kuveyt-turk",
+   "country": "TR",
+   "type": "islamic_bank",
+   "en": "Kuveyt Türk",
+   "ar": "كويت ترك",
+   "aliases": [
+    "Kuveyt Turk"
+   ]
+  },
+  {
+   "id": "tr-garanti-bbva",
+   "country": "TR",
+   "type": "bank",
+   "en": "Garanti BBVA",
+   "ar": "غارانتي",
+   "aliases": [
+    "Garanti"
+   ]
+  },
+  {
+   "id": "us-jpmorgan-chase",
+   "country": "US",
+   "type": "bank",
+   "en": "JPMorgan Chase",
+   "ar": "جي بي مورغان تشيس",
+   "aliases": [
+    "Chase",
+    "JP Morgan",
+    "تشيس"
+   ],
+   "domains": [
+    "chase.com"
+   ]
+  },
+  {
+   "id": "us-bank-of-america",
+   "country": "US",
+   "type": "bank",
+   "en": "Bank of America",
+   "ar": "بنك أوف أمريكا",
+   "aliases": [
+    "BoA",
+    "BofA"
+   ],
+   "domains": [
+    "bankofamerica.com"
+   ]
+  },
+  {
+   "id": "us-citibank",
+   "country": "US",
+   "type": "bank",
+   "en": "Citibank",
+   "ar": "سيتي بنك",
+   "aliases": [
+    "Citi",
+    "سيتي"
+   ],
+   "domains": [
+    "citi.com"
+   ]
+  },
+  {
+   "id": "us-wells-fargo",
+   "country": "US",
+   "type": "bank",
+   "en": "Wells Fargo",
+   "ar": "ويلز فارغو",
+   "aliases": [],
+   "domains": [
+    "wellsfargo.com"
+   ]
+  },
+  {
+   "id": "us-goldman-sachs",
+   "country": "US",
+   "type": "bank",
+   "en": "Goldman Sachs",
+   "ar": "غولدمان ساكس",
+   "aliases": []
+  },
+  {
+   "id": "us-capital-one",
+   "country": "US",
+   "type": "bank",
+   "en": "Capital One",
+   "ar": "كابيتال وان",
+   "aliases": []
+  },
+  {
+   "id": "gb-hsbc",
+   "country": "GB",
+   "type": "bank",
+   "en": "HSBC",
+   "ar": "إتش إس بي سي",
+   "aliases": [
+    "HSBC Bank",
+    "اتش اس بي سي"
+   ],
+   "domains": [
+    "hsbc.com"
+   ]
+  },
+  {
+   "id": "gb-barclays",
+   "country": "GB",
+   "type": "bank",
+   "en": "Barclays",
+   "ar": "باركليز",
+   "aliases": [],
+   "domains": [
+    "barclays.co.uk"
+   ]
+  },
+  {
+   "id": "gb-lloyds-bank",
+   "country": "GB",
+   "type": "bank",
+   "en": "Lloyds Bank",
+   "ar": "بنك لويدز",
+   "aliases": [
+    "Lloyds"
+   ]
+  },
+  {
+   "id": "gb-standard-chartered",
+   "country": "GB",
+   "type": "bank",
+   "en": "Standard Chartered",
+   "ar": "ستاندرد تشارترد",
+   "aliases": [
+    "StanChart"
+   ]
+  },
+  {
+   "id": "gb-natwest",
+   "country": "GB",
+   "type": "bank",
+   "en": "NatWest",
+   "ar": "نات ويست",
+   "aliases": []
+  },
+  {
+   "id": "gb-monzo",
+   "country": "GB",
+   "type": "bank",
+   "en": "Monzo",
+   "ar": "مونزو",
+   "aliases": []
+  },
+  {
+   "id": "de-deutsche-bank",
+   "country": "DE",
+   "type": "bank",
+   "en": "Deutsche Bank",
+   "ar": "دويتشه بنك",
+   "aliases": [],
+   "domains": [
+    "db.com"
+   ]
+  },
+  {
+   "id": "de-commerzbank",
+   "country": "DE",
+   "type": "bank",
+   "en": "Commerzbank",
+   "ar": "كومرتس بنك",
+   "aliases": []
+  },
+  {
+   "id": "de-n26",
+   "country": "DE",
+   "type": "bank",
+   "en": "N26",
+   "ar": "إن 26",
+   "aliases": []
+  },
+  {
+   "id": "fr-bnp-paribas",
+   "country": "FR",
+   "type": "bank",
+   "en": "BNP Paribas",
+   "ar": "بي إن بي باريبا",
+   "aliases": [],
+   "domains": [
+    "bnpparibas.com"
+   ]
+  },
+  {
+   "id": "fr-societe-generale",
+   "country": "FR",
+   "type": "bank",
+   "en": "Société Générale",
+   "ar": "سوسيتيه جنرال",
+   "aliases": [
+    "Societe Generale"
+   ]
+  },
+  {
+   "id": "fr-credit-agricole",
+   "country": "FR",
+   "type": "bank",
+   "en": "Crédit Agricole",
+   "ar": "كريدي أجريكول",
+   "aliases": [
+    "Credit Agricole"
+   ]
+  },
+  {
+   "id": "ch-ubs",
+   "country": "CH",
+   "type": "bank",
+   "en": "UBS",
+   "ar": "يو بي إس",
+   "aliases": [],
+   "domains": [
+    "ubs.com"
+   ]
+  },
+  {
+   "id": "nl-ing-group",
+   "country": "NL",
+   "type": "bank",
+   "en": "ING Group",
+   "ar": "آي إن جي",
+   "aliases": [
+    "ING"
+   ],
+   "domains": [
+    "ing.com"
+   ]
+  },
+  {
+   "id": "es-banco-santander",
+   "country": "ES",
+   "type": "bank",
+   "en": "Banco Santander",
+   "ar": "بنك سانتاندير",
+   "aliases": [
+    "Santander"
+   ],
+   "domains": [
+    "santander.com"
+   ]
+  },
+  {
+   "id": "es-bbva",
+   "country": "ES",
+   "type": "bank",
+   "en": "BBVA",
+   "ar": "بي بي في إيه",
+   "aliases": []
+  },
+  {
+   "id": "it-unicredit",
+   "country": "IT",
+   "type": "bank",
+   "en": "UniCredit",
+   "ar": "يوني كريديت",
+   "aliases": []
+  },
+  {
+   "id": "cn-industrial-and-commercial-bank-of-china",
+   "country": "CN",
+   "type": "bank",
+   "en": "Industrial and Commercial Bank of China",
+   "ar": "البنك الصناعي والتجاري الصيني",
+   "aliases": [
+    "ICBC"
+   ]
+  },
+  {
+   "id": "cn-bank-of-china",
+   "country": "CN",
+   "type": "bank",
+   "en": "Bank of China",
+   "ar": "بنك الصين",
+   "aliases": [
+    "BOC"
+   ]
+  },
+  {
+   "id": "jp-mufg-bank",
+   "country": "JP",
+   "type": "bank",
+   "en": "MUFG Bank",
+   "ar": "بنك ميتسوبيشي يو إف جي",
+   "aliases": [
+    "MUFG"
+   ]
+  },
+  {
+   "id": "in-state-bank-of-india",
+   "country": "IN",
+   "type": "bank",
+   "en": "State Bank of India",
+   "ar": "بنك الدولة الهندي",
+   "aliases": [
+    "SBI"
+   ]
+  },
+  {
+   "id": "in-hdfc-bank",
+   "country": "IN",
+   "type": "bank",
+   "en": "HDFC Bank",
+   "ar": "بنك HDFC",
+   "aliases": [
+    "HDFC"
+   ]
+  },
+  {
+   "id": "pk-habib-bank-limited",
+   "country": "PK",
+   "type": "bank",
+   "en": "Habib Bank Limited",
+   "ar": "حبيب بنك",
+   "aliases": [
+    "HBL"
+   ]
+  },
+  {
+   "id": "my-maybank",
+   "country": "MY",
+   "type": "bank",
+   "en": "Maybank",
+   "ar": "ماي بنك",
+   "aliases": []
+  },
+  {
+   "id": "ca-royal-bank-of-canada",
+   "country": "CA",
+   "type": "bank",
+   "en": "Royal Bank of Canada",
+   "ar": "البنك الملكي الكندي",
+   "aliases": [
+    "RBC"
+   ]
+  },
+  {
+   "id": "au-commonwealth-bank",
+   "country": "AU",
+   "type": "bank",
+   "en": "Commonwealth Bank",
+   "ar": "بنك الكومنولث",
+   "aliases": [
+    "CBA",
+    "CommBank"
+   ]
+  },
+  {
+   "id": "global-paypal",
+   "country": "*",
+   "type": "payment",
+   "en": "PayPal",
+   "ar": "باي بال",
+   "aliases": [
+    "Paypal",
+    "بايبال"
+   ],
+   "domains": [
+    "paypal.com"
+   ]
+  },
+  {
+   "id": "global-wise",
+   "country": "*",
+   "type": "payment",
+   "en": "Wise",
+   "ar": "وايز",
+   "aliases": [
+    "TransferWise",
+    "ترانسفر وايز"
+   ],
+   "domains": [
+    "wise.com"
+   ]
+  },
+  {
+   "id": "global-revolut",
+   "country": "*",
+   "type": "bank",
+   "en": "Revolut",
+   "ar": "ريفولوت",
+   "aliases": [],
+   "domains": [
+    "revolut.com"
+   ]
+  },
+  {
+   "id": "global-payoneer",
+   "country": "*",
+   "type": "payment",
+   "en": "Payoneer",
+   "ar": "بايونير",
+   "aliases": [
+    "بايونير"
+   ],
+   "domains": [
+    "payoneer.com"
+   ]
+  },
+  {
+   "id": "global-western-union",
+   "country": "*",
+   "type": "exchange",
+   "en": "Western Union",
+   "ar": "ويسترن يونيون",
+   "aliases": [
+    "WU",
+    "ويسترن",
+    "ويسترن يونين"
+   ],
+   "domains": [
+    "westernunion.com"
+   ]
+  },
+  {
+   "id": "global-moneygram",
+   "country": "*",
+   "type": "exchange",
+   "en": "MoneyGram",
+   "ar": "موني غرام",
+   "aliases": [
+    "موني جرام",
+    "مونيجرام"
+   ],
+   "domains": [
+    "moneygram.com"
+   ]
+  },
+  {
+   "id": "global-skrill",
+   "country": "*",
+   "type": "payment",
+   "en": "Skrill",
+   "ar": "سكريل",
+   "aliases": [],
+   "domains": [
+    "skrill.com"
+   ]
+  },
+  {
+   "id": "global-stripe",
+   "country": "*",
+   "type": "payment",
+   "en": "Stripe",
+   "ar": "سترايب",
+   "aliases": [],
+   "domains": [
+    "stripe.com"
+   ]
+  },
+  {
+   "id": "global-visa",
+   "country": "*",
+   "type": "payment",
+   "en": "Visa",
+   "ar": "فيزا",
+   "aliases": [],
+   "domains": [
+    "visa.com"
+   ]
+  },
+  {
+   "id": "global-mastercard",
+   "country": "*",
+   "type": "payment",
+   "en": "Mastercard",
+   "ar": "ماستركارد",
+   "aliases": [
+    "ماستر كارد"
+   ],
+   "domains": [
+    "mastercard.com"
+   ]
+  },
+  {
+   "id": "global-american-express",
+   "country": "*",
+   "type": "payment",
+   "en": "American Express",
+   "ar": "أمريكان إكسبريس",
+   "aliases": [
+    "Amex",
+    "امكس"
+   ]
+  },
+  {
+   "id": "global-binance",
+   "country": "*",
+   "type": "payment",
+   "en": "Binance",
+   "ar": "بينانس",
+   "aliases": [
+    "باينانس"
+   ],
+   "domains": [
+    "binance.com"
+   ]
+  },
+  {
+   "id": "global-ria-money-transfer",
+   "country": "*",
+   "type": "exchange",
+   "en": "Ria Money Transfer",
+   "ar": "ريا",
+   "aliases": [
+    "Ria"
+   ]
+  },
+  {
+   "id": "global-worldremit",
+   "country": "*",
+   "type": "exchange",
+   "en": "WorldRemit",
+   "ar": "ورلد ريمت",
+   "aliases": []
+  },
+  {
+   "id": "global-alipay",
+   "country": "*",
+   "type": "payment",
+   "en": "Alipay",
+   "ar": "علي باي",
+   "aliases": []
+  },
+  {
+   "id": "global-apple-pay",
+   "country": "*",
+   "type": "payment",
+   "en": "Apple Pay",
+   "ar": "آبل باي",
+   "aliases": [
+    "ابل باي"
+   ]
+  },
+  {
+   "id": "global-google-pay",
+   "country": "*",
+   "type": "payment",
+   "en": "Google Pay",
+   "ar": "جوجل باي",
+   "aliases": [
+    "قوقل باي"
+   ]
+  }
+ ]
+}

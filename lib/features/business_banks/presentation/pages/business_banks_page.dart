@@ -11,6 +11,7 @@ import '../../../../shared/widgets/dots_loader.dart';
 import '../../../../shared/widgets/currency_selector.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../employees/presentation/providers/employee_providers.dart';
+import '../../../../core/bank_logos/bank_logo_widgets.dart';
 import '../../../../core/localization/app_localizations.dart';
 import '../../../../core/theme/bank_gradients.dart';
 import '../../../../core/utils/currency_formatter.dart';
@@ -2153,12 +2154,21 @@ class _BankGroupCard extends ConsumerWidget {
               ),
               child: Row(
                 children: [
-                  AppIconBadge(
-                    icon: TwoToneIcons.bank.outline,
+                  BankLogo(
+                    scope: BankLogoScope.business(),
+                    bankName: bankName,
                     size: 42,
-                    iconSize: 20,
-                    backgroundColor: Colors.white.withAlpha(20),
-                    borderColor: Colors.white.withAlpha(30),
+                    radius: 12,
+                    auto: !isBizCashAccount(bankName),
+                    currencies: [for (final a in accounts) a.currency],
+                    border: Border.all(color: Colors.white.withAlpha(60)),
+                    fallback: AppIconBadge(
+                      icon: TwoToneIcons.bank.outline,
+                      size: 42,
+                      iconSize: 20,
+                      backgroundColor: Colors.white.withAlpha(20),
+                      borderColor: Colors.white.withAlpha(30),
+                    ),
                   ),
                   SizedBox(width: 14),
                   Expanded(

@@ -1,3 +1,5 @@
+import '../../../workspace/presentation/workspace_profile_tile.dart';
+import '../../../workspace/presentation/workspace_providers.dart';
 import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
@@ -482,15 +484,10 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
             const SizedBox(height: 10),
             _buildSubscriptionCard(sub),
             if (widget.business &&
-                hasSectionAccess(sub.valueOrNull, 'business'))
-              ListTile(
-                leading: const Icon(Icons.tune),
-                title: Text(
-                  AppLocalizations.of(context).translate('businessSetupTitle'),
-                ),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () => context.push('/business-setup'),
-              ),
+                hasSectionAccess(sub.valueOrNull, 'business')) ...[
+              const SizedBox(height: 10),
+              const WorkspaceProfileTile(),
+            ],
           ],
           const SizedBox(height: 24),
           _sectionHeader(
@@ -1729,7 +1726,8 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
             const SaraSmartNotificationsTile(),
             _settingsDivider(),
           ],
-          if (!_limitedEmployee) ...[
+          if (!_limitedEmployee &&
+              (!widget.business || ref.watch(workspaceAllowsProvider('invoices')))) ...[
             _settingsTile(
               HugeIcons.strokeRoundedDocumentAttachment,
               AppLocalizations.of(context).translate(

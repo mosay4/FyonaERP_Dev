@@ -1,0 +1,577 @@
+"""FYONA Bank Logo Engine — the server side.
+
+The server keeps only PUBLIC data: the directory of financial institutions
+and the official logos it verified. It never stores what a user typed.
+
+Where a logo may come from (all published by the institution itself, or
+curated for it):
+  1. the institution's own App Store app — accepted only when the publisher
+     IS the institution (or one of its known official publishers) and the
+     app name names it;
+  2. its official website — accepted only when the page title names the
+     institution (parked / for-sale / unrelated pages are refused);
+  3. the logo recorded for it on Wikidata (rendered by Wikimedia Commons).
+Any doubt → no logo: the app keeps its default icon. A wrong logo is worse
+than none (owner, 01-12).
+
+Every logo is normalised once (trimmed, squared, 192 px PNG) and cached:
+the next device gets it from the cache without any outside request.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import io
+import ipaddress
+import json
+import re
+import socket
+import time
+import unicodedata
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Optional
+from urllib.parse import quote, urljoin, urlparse
+
+from sqlalchemy import (JSON, BigInteger, Column, LargeBinary, MetaData, String,
+                        Table, select)
+from sqlalchemy.ext.asyncio import AsyncConnection
+
+metadata = MetaData()
+
+logo_cache = Table(
+    "bank_logo_cache", metadata,
+    Column("institution_id", String(80), primary_key=True),
+    Column("status", String(8), nullable=False),          # ok | none
+    Column("sha", String(64)),
+    Column("png", LargeBinary),
+    Column("source", String(16)),                          # appstore | website | wikidata
+    Column("source_url", String(500)),
+    Column("checked_us", BigInteger, nullable=False),
+)
+
+directory_extra = Table(
+    "bank_directory_extra", metadata,
+    Column("id", String(80), primary_key=True),
+    Column("data", JSON, nullable=False),
+    Column("created_us", BigInteger, nullable=False),
+)
+
+UA = "Mozilla/5.0 (compatible; FYONA-BankLogo/1.0)"
+LOGO_PX = 192
+RETRY_NONE_S = 7 * 86400
+REFRESH_OK_S = 120 * 86400
+MAX_BYTES = 2 * 1024 * 1024
+
+_installed = False
+_locks: dict[str, asyncio.Lock] = {}
+
+
+async def install(conn: AsyncConnection) -> None:
+    global _installed
+    if not _installed:
+        await conn.run_sync(metadata.create_all)
+        _installed = True
+
+
+# ───────────────────────── directory + matching ─────────────────────────
+
+_DIR_PATH = Path(__file__).resolve().parents[2] / "data" / "bank_directory.json"
+_directory: Optional[dict[str, dict]] = None
+
+
+def directory() -> dict[str, dict]:
+    global _directory
+    if _directory is None:
+        data = json.loads(_DIR_PATH.read_text(encoding="utf-8"))
+        _directory = {e["id"]: e for e in data["institutions"]}
+    return _directory
+
+
+_AR_DIAC = re.compile(r"[ً-ْـٰ]")
+_AR_MAP = str.maketrans("أإآٱىةؤئ٠١٢٣٤٥٦٧٨٩", "اااايهوي0123456789")
+STOP = {"bank", "the", "of", "and", "for", "al", "el", "بنك", "مصرف", "و", "شركة", "شركه",
+        "limited", "ltd", "plc", "group", "company", "co", "inc", "ysc", "saog", "psc", "pjsc",
+        "corporation", "corp", "sa", "ag", "llc", "للتمويل", "الاصغر", "اصغر", "تمويل",
+        "microfinance", "islamic", "الاسلامي", "اسلامي", "international", "الدولي", "دولي",
+        "محفظه", "wallet", "app", "mobile", "موبايل", "online", "digital", "e"}
+
+
+def norm(s: str) -> str:
+    s = unicodedata.normalize("NFKC", s or "").lower()
+    s = _AR_DIAC.sub("", s).translate(_AR_MAP)
+    s = re.sub(r"[^\w\s]|_", " ", s)
+    return " ".join(s.split())
+
+
+def _lev(a: str, b: str) -> int:
+    """Edit distance where swapping two neighbours is ONE edit («Bnak»)."""
+    if a == b:
+        return 0
+    d = [[0] * (len(b) + 1) for _ in range(len(a) + 1)]
+    for i in range(len(a) + 1):
+        d[i][0] = i
+    for j in range(len(b) + 1):
+        d[0][j] = j
+    for i in range(1, len(a) + 1):
+        for j in range(1, len(b) + 1):
+            cost = a[i - 1] != b[j - 1]
+            d[i][j] = min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + cost)
+            if i > 1 and j > 1 and a[i - 1] == b[j - 2] and a[i - 2] == b[j - 1]:
+                d[i][j] = min(d[i][j], d[i - 2][j - 2] + 1)
+    return d[-1][-1]
+
+
+# Latin only: in Arabic one letter changes the word («مصري» ≠ «مصرف»).
+_LONG_STOP = [w for w in STOP if len(w) >= 4 and w.isascii()]
+
+
+def _is_stop(t: str) -> bool:
+    """A stop word, also mistyped («bnak», «bnk» stays a word)."""
+    if t in STOP:
+        return True
+    return len(t) >= 4 and t.isascii() and any(abs(len(t) - len(w)) <= 1 and _lev(t, w) <= 1 for w in _LONG_STOP)
+
+
+def tokens(s: str) -> list[str]:
+    out = []
+    for t in norm(s).split():
+        if t.startswith("ال") and len(t) > 4:
+            t = t[2:]
+        elif t.startswith("al") and len(t) > 5 and t not in ("alinma",):
+            t = t[2:]
+        if len(t) > 1 and not _is_stop(t):
+            out.append(t)
+    return out
+
+
+def tok_sim(a: str, b: str) -> float:
+    """1 for the same word; 0.95 for one typo (5+ letters); 0.85 for two
+    typos in a long word (8+); else 0."""
+    if a == b:
+        return 1.0
+    if min(len(a), len(b)) < 5:
+        return 0.0
+    d = _lev(a, b)
+    if d == 1:
+        return 0.95
+    if d == 2 and min(len(a), len(b)) >= 8:
+        return 0.85
+    return 0.0
+
+
+def name_sim(a: str, b: str) -> float:
+    """Soft Jaccard over meaningful tokens (typos tolerated per token)."""
+    ta, tb = tokens(a), tokens(b)
+    if not ta or not tb:
+        return 1.0 if norm(a) and norm(a) == norm(b) else 0.0
+    used: set[int] = set()
+    total = 0.0
+    for x in ta:
+        best, bj = 0.0, -1
+        for j, y in enumerate(tb):
+            if j in used:
+                continue
+            s = tok_sim(x, y)
+            if s > best:
+                best, bj = s, j
+        if bj >= 0 and best > 0:
+            used.add(bj)
+            total += best
+    return total / (len(ta) + len(tb) - total)
+
+
+def containment(name: str, text: str) -> float:
+    """Share of the name's tokens found in a longer text (page / app title)."""
+    tn, tt = tokens(name), tokens(text)
+    if not tn or not tt:
+        return 0.0
+    hit = sum(1 for x in tn if any(tok_sim(x, y) >= 0.8 for y in tt))
+    return hit / len(tn)
+
+
+def names_of(e: dict) -> list[str]:
+    return [e.get("en", ""), e.get("ar", ""), *e.get("aliases", [])]
+
+
+def score(query: str, e: dict) -> float:
+    q = norm(query)
+    best = 0.0
+    for n in names_of(e):
+        if not n:
+            continue
+        if norm(n) == q:
+            return 1.0
+        if len(q) <= 5 and q.replace(" ", "") == norm(n).replace(" ", "") :
+            best = max(best, 0.97)
+        best = max(best, name_sim(query, n))
+    return best
+
+
+# Names people give their OWN money places: never an institution (the
+# personal cash account is literally «كاش»; «محفظتي» is «my wallet»).
+GENERIC = {norm(x) for x in (
+    "كاش", "cash", "نقد", "نقدي", "نقدا", "نقدية", "الصندوق", "صندوق", "خزينة", "الخزينة",
+    "خزنة", "محفظة", "المحفظة", "محفظتي", "حسابي", "wallet", "my wallet", "safe", "box",
+    "بنك", "البنك", "مصرف", "bank", "حساب", "account", "جيبي", "فلوسي", "مدخرات", "savings",
+    "petty cash", "عهدة", "العهدة", "توفير", "الادخار", "ادخار")}
+
+
+def is_generic(query: str) -> bool:
+    q = norm(query)
+    return not q or q in GENERIC or not tokens(query)
+
+
+@dataclass
+class Match:
+    entry: Optional[dict]
+    confidence: float
+    candidates: list[tuple[dict, float]]
+
+
+def match(query: str, country: Optional[str], extras: list[dict] = ()) -> Match:
+    if is_generic(query):
+        return Match(None, 0.0, [])
+    pool = list(directory().values()) + list(extras)
+    scored = []
+    for e in pool:
+        s = score(query, e)
+        if s < 0.45:
+            continue
+        if country and e.get("country") == country:
+            s += 0.04
+        elif country and e.get("country") not in ("*", country):
+            s -= 0.04
+        scored.append((e, round(min(s, 1.0), 3)))
+    scored.sort(key=lambda x: -x[1])
+    if not scored:
+        return Match(None, 0.0, [])
+    top, s1 = scored[0]
+    s2 = scored[1][1] if len(scored) > 1 else 0.0
+    # Doubt (weak, or two institutions too close) → no automatic pick.
+    sure = s1 >= 0.86 and (s1 - s2) >= 0.08
+    return Match(top if sure else None, s1, scored[:6])
+
+
+# ───────────────────────── safe fetching ─────────────────────────
+
+def _public_host(host: str) -> bool:
+    try:
+        infos = socket.getaddrinfo(host, 443, proto=socket.IPPROTO_TCP)
+    except OSError:
+        return False
+    for info in infos:
+        ip = ipaddress.ip_address(info[4][0])
+        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved \
+                or ip.is_multicast or ip.is_unspecified:
+            return False
+    return True
+
+
+async def _get(client, url: str, *, max_bytes: int = MAX_BYTES):
+    """GET over https only, public hosts only, bounded size, ≤4 redirects."""
+    for _ in range(5):
+        p = urlparse(url)
+        if p.scheme != "https" or not p.hostname:
+            return None
+        if not await asyncio.to_thread(_public_host, p.hostname):
+            return None
+        async with client.stream("GET", url, headers={"User-Agent": UA}) as r:
+            if r.status_code in (301, 302, 303, 307, 308) and r.headers.get("location"):
+                url = urljoin(url, r.headers["location"])
+                continue
+            if r.status_code != 200:
+                return None
+            body = b""
+            async for chunk in r.aiter_bytes():
+                body += chunk
+                if len(body) > max_bytes:
+                    return None
+            return url, r.headers.get("content-type", ""), body
+    return None
+
+
+# ───────────────────────── image normalisation ─────────────────────────
+
+def normalise(raw: bytes, *, min_px: int = 64) -> Optional[bytes]:
+    """Trimmed, squared, 192 px PNG — or None when it is not a usable logo."""
+    from PIL import Image, ImageStat
+
+    try:
+        im = Image.open(io.BytesIO(raw))
+        if getattr(im, "n_frames", 1) > 1 and im.format == "ICO":
+            sizes = sorted(im.info.get("sizes", []), key=lambda s: -s[0])
+            if sizes:
+                im.size = sizes[0]
+        im.load()
+    except Exception:
+        return None
+    im = im.convert("RGBA")
+    if min(im.size) < min_px:
+        return None
+    alpha = im.getchannel("A")
+    # One flat colour (an empty or broken icon) is not a logo; a one-colour
+    # mark on transparency is (judged on white, before trimming).
+    on_white = Image.new("RGB", im.size, (255, 255, 255))
+    on_white.paste(im, mask=alpha)
+    if max(ImageStat.Stat(on_white).stddev) < 6:
+        return None
+    bbox = alpha.getbbox() if alpha.getextrema()[0] < 250 else None
+    if bbox:
+        im = im.crop(bbox)
+        alpha = im.getchannel("A")
+    w, h = im.size
+    opaque = alpha.getextrema()[0] >= 250
+    square = abs(w - h) <= max(w, h) * 0.04
+    canvas = Image.new("RGBA", (LOGO_PX, LOGO_PX), (0, 0, 0, 0))
+    if opaque and square:
+        canvas = im.resize((LOGO_PX, LOGO_PX), Image.LANCZOS)   # full-bleed app icon
+    else:
+        inner = LOGO_PX - 24
+        k = min(inner / w, inner / h)
+        fit = im.resize((max(1, round(w * k)), max(1, round(h * k))), Image.LANCZOS)
+        canvas.paste(fit, ((LOGO_PX - fit.width) // 2, (LOGO_PX - fit.height) // 2), fit)
+    out = io.BytesIO()
+    canvas.save(out, "PNG", optimize=True)
+    return out.getvalue()
+
+
+# ───────────────────────── sources ─────────────────────────
+
+PARKED = ("for sale", "domain", "parked", "نطاق متاح", "coming soon", "under construction",
+          "just a moment", "attention required", "access denied", "404", "not found")
+
+
+async def from_appstore(client, e: dict) -> Optional[tuple[bytes, str]]:
+    names = [n for n in names_of(e) if n]
+    publishers = names + list(e.get("publishers", []))
+    stores = []
+    c = (e.get("country") or "").lower()
+    if c and c != "*":
+        stores.append(c)
+    stores.append("us")
+    best = None
+    for store in dict.fromkeys(stores):
+        url = (f"https://itunes.apple.com/search?term={quote(e.get('en') or names[0])}"
+               f"&entity=software&limit=10&country={store}")
+        got = await _get(client, url)
+        if not got:
+            continue
+        try:
+            results = json.loads(got[2]).get("results", [])
+        except ValueError:
+            continue
+        for r in results:
+            seller = f"{r.get('sellerName', '')}"
+            artist = f"{r.get('artistName', '')}"
+            pub = max(max(name_sim(seller, p), name_sim(artist, p), containment(p, seller))
+                      for p in publishers)
+            if pub < 0.6:
+                continue
+            track = r.get("trackName", "")
+            t = max(max(containment(n, track), name_sim(n, track)) for n in names)
+            if t < 0.5:
+                continue
+            art = r.get("artworkUrl512") or r.get("artworkUrl100")
+            if not art:
+                continue
+            rank = pub + t - 0.01 * len(tokens(track))
+            if best is None or rank > best[0]:
+                best = (rank, re.sub(r"/\d+x\d+bb\.(png|jpg)$", "/256x256bb.png", art))
+        if best:
+            break
+    if not best:
+        return None
+    got = await _get(client, best[1])
+    png = normalise(got[2], min_px=96) if got else None
+    return (png, best[1]) if png else None
+
+
+_ICON_RE = re.compile(r"<link\b[^>]*>", re.I)
+
+
+def _attr(tag: str, name: str) -> str:
+    m = re.search(rf'{name}\s*=\s*["\']([^"\']*)["\']', tag, re.I)
+    return m.group(1) if m else ""
+
+
+async def from_website(client, e: dict) -> Optional[tuple[bytes, str]]:
+    names = [n for n in names_of(e) if n]
+    for domain in e.get("domains", []):
+        got = await _get(client, f"https://{domain}/", max_bytes=1_500_000)
+        if not got:
+            continue
+        final, _ctype, body = got
+        host = (urlparse(final).hostname or "").lower()
+        base = domain.lower().removeprefix("www.")
+        if not (host == base or host.endswith("." + base)):
+            continue   # sent elsewhere: not the official site
+        html = body.decode("utf-8", "ignore")
+        m = re.search(r"<title[^>]*>(.*?)</title>", html, re.S | re.I)
+        title = m.group(1).strip() if m else ""
+        site = re.search(r'property=["\']og:site_name["\'][^>]*content=["\']([^"\']+)', html, re.I)
+        text = f"{title} {site.group(1) if site else ''}"
+        low = text.lower()
+        if any(p in low for p in PARKED):
+            continue
+        clean = re.sub(r"\b[\w-]+\.(com|net|org|ye|sa|ae|bank)\b", " ", text)
+        if max(max(containment(n, clean), name_sim(n, clean)) for n in names) < 0.6:
+            continue   # the page does not name the institution
+        icons = []
+        for tag in _ICON_RE.findall(html):
+            rel = _attr(tag, "rel").lower()
+            href = _attr(tag, "href")
+            if not href or "icon" not in rel:
+                continue
+            size = 0
+            sm = re.search(r"(\d+)x\d+", _attr(tag, "sizes"))
+            if sm:
+                size = int(sm.group(1))
+            if "apple-touch-icon" in rel:
+                size = max(size, 180)
+            icons.append((size, urljoin(final, href)))
+        icons.sort(key=lambda x: -x[0])
+        icons.append((0, urljoin(final, "/apple-touch-icon.png")))
+        for _size, url in icons[:5]:
+            img = await _get(client, url)
+            png = normalise(img[2], min_px=96) if img else None
+            if png:
+                return png, url
+    return None
+
+
+async def from_wikidata(client, e: dict) -> Optional[tuple[bytes, str]]:
+    file = e.get("logo")
+    if not file:
+        return None
+    url = f"https://commons.wikimedia.org/wiki/Special:FilePath/{quote(file)}?width=320"
+    got = await _get(client, url)
+    png = normalise(got[2]) if got else None
+    return (png, url) if png else None
+
+
+SOURCES = (("appstore", from_appstore), ("website", from_website), ("wikidata", from_wikidata))
+
+
+# ───────────────────────── cache ─────────────────────────
+
+def _now_us() -> int:
+    return int(time.time() * 1e6)
+
+
+async def extras(conn: AsyncConnection) -> list[dict]:
+    rows = (await conn.execute(select(directory_extra.c.data))).scalars().all()
+    return [dict(r) for r in rows]
+
+
+async def institution(conn: AsyncConnection, inst_id: str) -> Optional[dict]:
+    e = directory().get(inst_id)
+    if e:
+        return e
+    row = (await conn.execute(select(directory_extra.c.data).where(
+        directory_extra.c.id == inst_id))).scalar_one_or_none()
+    return dict(row) if row else None
+
+
+async def logo(conn: AsyncConnection, inst_id: str, *, client=None) -> Optional[dict]:
+    """{sha, png, source} for a verified logo, or None. One fetch per
+    institution at a time; the result (also «none») is cached."""
+    await install(conn)
+    row = (await conn.execute(select(logo_cache).where(
+        logo_cache.c.institution_id == inst_id))).mappings().one_or_none()
+    now = _now_us()
+    if row is not None:
+        age = (now - row["checked_us"]) / 1e6
+        if row["status"] == "ok" and age < REFRESH_OK_S:
+            return {"sha": row["sha"], "png": row["png"], "source": row["source"]}
+        if row["status"] == "none" and age < RETRY_NONE_S:
+            return None
+    e = await institution(conn, inst_id)
+    if e is None:
+        return None
+    lock = _locks.setdefault(inst_id, asyncio.Lock())
+    async with lock:
+        found = await _discover(e, client)
+        values: dict[str, Any] = {"checked_us": now}
+        if found:
+            png, source, url = found
+            values.update(status="ok", png=png, sha=hashlib.sha256(png).hexdigest(),
+                          source=source, source_url=url[:500])
+        elif row is not None and row["status"] == "ok":
+            # The source is unreachable today: keep serving the verified one.
+            return {"sha": row["sha"], "png": row["png"], "source": row["source"]}
+        else:
+            values.update(status="none", png=None, sha=None, source=None, source_url=None)
+        if row is None:
+            await conn.execute(logo_cache.insert().values(institution_id=inst_id, **values))
+        else:
+            await conn.execute(logo_cache.update().where(
+                logo_cache.c.institution_id == inst_id).values(**values))
+        if values["status"] == "ok":
+            return {"sha": values["sha"], "png": values["png"], "source": values["source"]}
+        return None
+
+
+async def _discover(e: dict, client=None):
+    import httpx
+
+    own = client is None
+    client = client or httpx.AsyncClient(timeout=httpx.Timeout(8.0), follow_redirects=False)
+    try:
+        for name, source in SOURCES:
+            try:
+                got = await source(client, e)
+            except Exception:
+                got = None
+            if got:
+                return got[0], name, got[1]
+        return None
+    finally:
+        if own:
+            await client.aclose()
+
+
+async def discover_institution(conn: AsyncConnection, query: str, country: Optional[str],
+                               *, client=None) -> Optional[dict]:
+    """A name the directory does not know: look for the institution's own
+    App Store app (publisher must BE that name). Verified → added to the
+    directory for everyone (enrichment); doubt → None."""
+    import httpx
+
+    q = " ".join(query.split())[:80]
+    if len(tokens(q)) == 0 or not re.search(r"[A-Za-z]", q):
+        return None   # Arabic-only unknown names: no external guess
+    own = client is None
+    client = client or httpx.AsyncClient(timeout=httpx.Timeout(8.0), follow_redirects=False)
+    try:
+        stores = [country.lower()] if country and country != "*" else []
+        for store in dict.fromkeys(stores + ["us"]):
+            got = await _get(client, f"https://itunes.apple.com/search?term={quote(q)}"
+                                     f"&entity=software&limit=10&country={store}")
+            if not got:
+                continue
+            try:
+                results = json.loads(got[2]).get("results", [])
+            except ValueError:
+                continue
+            for r in results:
+                seller = r.get("sellerName", "") or r.get("artistName", "")
+                if name_sim(q, seller) < 0.75 or containment(q, r.get("trackName", "")) < 0.6:
+                    continue
+                if r.get("primaryGenreName") not in ("Finance", "Business"):
+                    continue
+                inst_id = "x-" + hashlib.sha1(norm(seller).encode()).hexdigest()[:12]
+                entry = {"id": inst_id, "country": (country or "*"), "type": "bank",
+                         "en": seller.title() if seller.isupper() else seller, "ar": "",
+                         "aliases": [], "publishers": [seller], "discovered": True}
+                await install(conn)
+                exists = await institution(conn, inst_id)
+                if exists is None:
+                    await conn.execute(directory_extra.insert().values(
+                        id=inst_id, data=entry, created_us=_now_us()))
+                return exists or entry
+        return None
+    finally:
+        if own:
+            await client.aclose()

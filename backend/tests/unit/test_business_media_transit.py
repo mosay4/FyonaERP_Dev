@@ -98,3 +98,28 @@ async def test_a_payload_for_another_account_is_refused_and_nothing_is_kept(engi
         assert (await conn.execute(text(
             "SELECT COUNT(*) FROM business_media_transit"
         ))).scalar() == 0
+
+@pytest.mark.asyncio
+async def test_bank_pictures_ride_the_same_road_but_only_to_apps_that_ask(engine):
+    """A bank's picture (owner, 01-12) uses the road of branch updates. An
+    app that does not ask for it (older builds) would read it as a branch,
+    so it only gets branch updates; the road creates its own table."""
+    email = f"signup-{uuid4().hex[:24]}@example.test"
+    org, owner, branch, _other = await _seed(engine, email)
+    first, second = await _devices(engine, owner, 2)
+    media._installed = False   # the table is created on first use
+    async with engine.begin() as conn:
+        await conn.execute(text("DROP TABLE IF EXISTS business_media_transit"))
+    async with engine.begin() as conn:
+        sent = await media.submit(
+            conn, workspace_id=org, branch_id=branch, actor_id=owner,
+            session_id=first, kind="bank_appearance", target_id="a" * 40,
+            payload=b'{"name":"bank"}',
+        )
+        assert sent["destinations"] == [str(second)]
+        assert await media.poll(conn, workspace_id=org, session_id=second) == []
+        items = await media.poll(conn, workspace_id=org, session_id=second,
+                                 kind="bank_appearance")
+        assert len(items) == 1 and items[0]["kind"] == "bank_appearance"
+        assert await media.ack(conn, workspace_id=org, session_id=second,
+                               payload_id=UUID(sent["id"])) is True

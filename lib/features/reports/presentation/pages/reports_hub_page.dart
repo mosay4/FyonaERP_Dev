@@ -1,3 +1,4 @@
+import '../../../workspace/presentation/workspace_providers.dart';
 import 'dart:async';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -902,7 +903,13 @@ class _ReportsHubPageState extends ConsumerState<ReportsHubPage> {
     ];
     return [
       for (final (title, hint, kind, route) in cards)
-        if (ref.watch(employeeReportCanProvider(route))) ...[
+        if (ref.watch(employeeReportCanProvider(route)) &&
+            ref.watch(workspaceAllowsProvider(switch (route) {
+              'inventory' => 'inventory',
+              'sales' => 'invoices',
+              'debts' => 'debts',
+              _ => 'reports',
+            }))) ...[
           ReportTileCard(
             title: title,
             hint: hint,

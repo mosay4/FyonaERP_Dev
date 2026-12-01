@@ -261,6 +261,11 @@ async def answer(data, request, identity, db, *, device=False, resume=None):
     # Core Business screens are always openable, even from an older app
     # build whose catalog does not list them yet.
     routes |= BUSINESS_FALLBACK_ROUTES
+    hidden = await workspace_hidden(request)
+    if hidden:
+        routes = {r for r in routes if not any(
+            str(r).startswith(p) for f in hidden for p in WORKSPACE_ROUTES.get(f, ()))}
+        prompt += workspace_rule(hidden, language)
     prompt += '\nشاشات التطبيق: ' + json.dumps(sorted(routes), ensure_ascii=False)
     prompt += BUSINESS_BUTTON_RULE[language]
     prompt += ('\nلفتح سجل بعينه أضيفي معرفه الحقيقي (بعد قراءته): منتج /inventory/product?id=<id>، '
@@ -653,6 +658,48 @@ async def check_enabled(request, path, body, method='POST'):
             denied.add(code)
     if denied:
         raise HTTPException(409, detail='فعّل العملة أولًا ثم أعد تجهيز العملية: ' + '، '.join(currency_name(c) for c in sorted(denied)))
+
+
+# FYONA Smart Workspace (owner, 01-12): features the merchant hid.
+WORKSPACE_ROUTES = {
+    'sales': ('/sales',), 'purchases': ('/purchases',), 'returns': ('/returns',),
+    'inventory': ('/inventory', '/reconciliation/inventory'),
+    'debts': ('/debts', '/customers', '/suppliers'),
+    'incomeExpense': ('/business/income-expense',),
+    'reconciliation': ('/reconciliation/bank',),
+    'employees': ('/employees',), 'branches': ('/branches',),
+}
+WORKSPACE_NAMES = {
+    'sales': ('المبيعات', 'Sales'), 'purchases': ('المشتريات', 'Purchases'),
+    'returns': ('المرتجعات', 'Returns'), 'inventory': ('المخزون والصقر', 'Inventory & Falcon'),
+    'debts': ('العملاء والموردون والديون', 'Customers, suppliers & debts'),
+    'incomeExpense': ('الدخل والمصروفات', 'Income & expenses'),
+    'reconciliation': ('مطابقة البنوك', 'Bank reconciliation'),
+    'employees': ('الموظفون', 'Employees'), 'branches': ('الفروع', 'Branches'),
+}
+
+
+async def workspace_hidden(request) -> list[str]:
+    try:
+        shared = await call_api(request, 'GET', '/business/project-settings')
+    except Exception:
+        return []
+    if not shared.get('success'):
+        return []
+    data = shared['data'].get('data', shared['data'])
+    profile = (data.get('settings') or {}).get('workspace_profile') or {}
+    feats = profile.get('features')
+    if not isinstance(feats, list):
+        return []
+    return [f for f in WORKSPACE_ROUTES if f not in feats]
+
+
+def workspace_rule(hidden: list[str], language: str) -> str:
+    names = '، '.join(WORKSPACE_NAMES[f][0] for f in hidden)
+    return ('\nتخصيص الأعمال: المستخدم أخفى هذه المميزات: ' + names + '. '
+            'بياناتها وقيودها المحاسبية محفوظة وتظهر في التقارير وسجل العمليات، لكن لا تقترحي شاشاتها '
+            'ولا تجهزي عملياتها. إذا سأل عنها وضحي باختصار أنها مخفية حسب تخصيصه، وأن تفعيلها من '
+            '«تخصيص الأعمال» (/business/workspace) وأنك تقدرين تفعّلينها له بعد تأكيده.')
 
 
 async def enabled_currencies(request):

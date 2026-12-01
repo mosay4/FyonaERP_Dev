@@ -32,6 +32,7 @@ from .api.v1.import_mapping import router as import_mapping_router
 from .api.v1.business import router as business_router
 from .api.v1.branches import router as branches_router
 from .api.v1.business_media_transit import router as media_transit_router
+from .api.v1.bank_logos import router as bank_logos_router
 from .api.v1.business_relay import router as business_relay_router
 from .api.v1.business_peer_relay import router as business_peer_relay_router
 from .api.v1.personal_relay import router as personal_relay_router
@@ -378,6 +379,8 @@ app.include_router(storage_router, prefix=settings.API_PREFIX, tags=["Storage"])
 app.include_router(import_mapping_router, prefix=settings.API_PREFIX, tags=["Import"])
 app.include_router(business_router, prefix=f"{settings.API_PREFIX}", tags=["Business"], dependencies=_business_maint)
 app.include_router(branches_router, prefix=f"{settings.API_PREFIX}", tags=["Branches"])
+app.include_router(bank_logos_router, prefix=f"{settings.API_PREFIX}/bank-logos",
+                   tags=["Bank logos"])
 app.include_router(media_transit_router,
                    prefix=f"{settings.API_PREFIX}/business/media-transit",
                    tags=["Business media transit"])

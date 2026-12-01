@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import '../../../employees/presentation/providers/employee_providers.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import '../../../../core/bank_logos/bank_edit_sheet.dart';
+import '../../../../core/bank_logos/bank_logo_widgets.dart';
 import '../../../../core/localization/app_localizations.dart';
 import '../../../../core/utils/storage_util.dart';
 import '../../../../shared/widgets/dots_loader.dart';
@@ -93,10 +95,42 @@ class _BusinessBankDetailPageState
     }
   }
 
+  /// The bank's current name (it may be renamed from the pencil).
+  late String _name = widget.bankName;
+
   bool _matchesGroup(BusinessBankAccount a) =>
       widget.groupId != null && widget.groupId!.isNotEmpty
           ? a.groupKey == widget.groupId
-          : a.bankName == widget.bankName;
+          : a.bankName == _name;
+
+  bool get _canEdit =>
+      !BranchScope.readOnly &&
+      !BranchScope.allMode &&
+      !isBizCashAccount(_name) &&
+      ref.read(employeeCanProvider('banks.add_delete'));
+
+  Future<void> _rename(String newName) async {
+    final notifier = ref.read(businessBanksProvider.notifier);
+    final ids = ref.read(businessBanksProvider).accounts
+        .where(_matchesGroup).map((a) => a.id).toList();
+    for (final id in ids) {
+      await notifier.updateAccount(id, bankName: newName);
+    }
+    await notifier.load();
+    if (mounted) setState(() => _name = newName);
+  }
+
+  Future<void> _edit(List<String> currencies) async {
+    if (!_canEdit) return;
+    await showBankEditSheet(
+      context,
+      scope: BankLogoScope.business(),
+      bankName: _name,
+      defaultIcon: kBankDetailDefaultIcon,
+      onRename: (widget.groupId ?? '').startsWith('link:') ? null : _rename,
+      currencies: currencies,
+    );
+  }
 
   @override
   void initState() {
@@ -304,11 +338,24 @@ class _BusinessBankDetailPageState
         }(),
     ];
 
+    final currencies = {for (final a in allAccounts) a.currency}.toList();
+    final editable = _canEdit && ref.watch(employeeCanProvider('banks.add_delete'));
     return BankDetailView(
+      logo: BankLogo(
+        scope: BankLogoScope.business(),
+        bankName: _name,
+        size: 54,
+        radius: 17,
+        border: const Border(),
+        auto: !isBizCashAccount(_name),
+        currencies: currencies,
+        fallback: kBankDetailDefaultIcon,
+      ),
+      onEdit: editable ? () => _edit(currencies) : null,
       initialCurrency: widget.initialCurrency,
-      bankName: isBizCashAccount(widget.bankName)
+      bankName: isBizCashAccount(_name)
           ? l10n.translate('cashAccount')
-          : widget.bankName,
+          : _name,
       accounts: accounts,
       movements: movements,
       walletCurrency: walletCurrency,

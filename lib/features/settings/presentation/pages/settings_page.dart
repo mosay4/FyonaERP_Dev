@@ -1,3 +1,4 @@
+import '../../../workspace/presentation/workspace_providers.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -37,7 +38,8 @@ class SettingsPage extends ConsumerWidget {
     final business = ref.read(currentBusinessTypeProvider) == 'business';
     final sections = <(String, IconData, Color, String, String)>[
       ..._settingsSections,
-      if (business && (user?.role == 'owner' || user?.isPlatformAdmin == true))
+      if (business && (user?.role == 'owner' || user?.isPlatformAdmin == true) &&
+          ref.watch(workspaceAllowsProvider('branches')))
         (l10n.translate('branchesTitle'), Icons.account_tree_outlined,
             AppColors.primary, l10n.translate('branchesSubtitle'), '/branches'),
     ];

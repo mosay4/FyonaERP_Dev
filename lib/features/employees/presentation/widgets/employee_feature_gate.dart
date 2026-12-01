@@ -5,6 +5,9 @@ import '../../../core_business/data/local_directory/directory_party.dart';
 import '../../../core_business/data/local_directory/directory_scope.dart';
 import '../../../core_business/presentation/providers/local_commerce_navigation.dart';
 import '../../data/employee_permissions.dart';
+import '../../../workspace/domain/workspace_features.dart';
+import '../../../workspace/presentation/workspace_hidden_view.dart';
+import '../../../workspace/presentation/workspace_providers.dart';
 import '../providers/employee_providers.dart';
 import '../providers/employee_device_finance_provider.dart';
 
@@ -62,7 +65,17 @@ class EmployeeFeatureGate extends ConsumerWidget {
       permitted &= ref.watch(
         employeeReportCanProvider(uri.queryParameters['kind'] ?? 'overview'),
       );
-    if (permitted) return child;
-    return const Center(child: Icon(Icons.lock_outline_rounded));
+    if (!permitted) return const Center(child: Icon(Icons.lock_outline_rounded));
+    // FYONA Smart Workspace: a feature the merchant hid (its records stay
+    // readable — hiding is never deleting).
+    if (key != null && !workspaceRecordRoute(route) && !ref.watch(workspaceAllowsProvider(key))) {
+      final feature = WorkspaceRules.featureOf(key);
+      if (feature != null) return WorkspaceHiddenView(feature: feature);
+    }
+    if (route == '/business/income-expense' &&
+        !ref.watch(workspaceAllowsProvider('income'))) {
+      return const WorkspaceHiddenView(feature: WorkspaceFeature.incomeExpense);
+    }
+    return child;
   }
 }

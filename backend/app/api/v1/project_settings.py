@@ -19,6 +19,32 @@ class SettingsPatch(BaseModel):
     enabled_currencies: list[str] | None = Field(default=None, min_length=1, max_length=100)
     allow_negative: bool | None = None
     invoice_design: dict | None = None
+    # FYONA Smart Workspace (owner, 01-12): which business features show.
+    workspace_profile: dict | None = None
+
+
+WORKSPACE_FEATURES = {'sales', 'purchases', 'returns', 'inventory', 'debts', 'incomeExpense',
+                      'reconciliation', 'employees', 'branches'}
+
+
+def _workspace(raw: dict) -> dict:
+    """Only known features / small values; anything else is refused."""
+    feats = raw.get('features')
+    if feats is not None:
+        if not isinstance(feats, list) or any(f not in WORKSPACE_FEATURES for f in feats):
+            raise HTTPException(400, detail='ميزة غير معروفة في التخصيص')
+        feats = sorted(set(feats))
+    activity = raw.get('activity')
+    if activity is not None and (not isinstance(activity, str) or len(activity) > 40):
+        raise HTTPException(400, detail='نشاط غير صالح')
+    answers = raw.get('answers') or {}
+    if not isinstance(answers, dict) or len(answers) > 20 or any(
+            not isinstance(v, bool) or len(str(k)) > 40 for k, v in answers.items()):
+        raise HTTPException(400, detail='إجابات غير صالحة')
+    at = raw.get('at')
+    if not isinstance(at, int) or at < 0:
+        raise HTTPException(400, detail='وقت غير صالح')
+    return {'v': 1, 'features': feats, 'activity': activity, 'answers': answers, 'at': at}
 
 
 @router.get('')
@@ -38,6 +64,8 @@ async def save_settings(data: SettingsPatch, request: Request,
             raise HTTPException(403, detail='تخصيص إعدادات المشروع يحتاج صلاحيات كاملة')
         if 'invoice_design' in patch and not allowed(policy, 'invoices'):
             raise HTTPException(403, detail='لا تملك صلاحية تخصيص الفواتير')
+    if data.workspace_profile is not None:
+        patch['workspace_profile'] = _workspace(data.workspace_profile)
     if data.enabled_currencies is not None:
         import re
         codes = list(dict.fromkeys(c.strip().upper() for c in data.enabled_currencies))
@@ -53,6 +81,11 @@ async def save_settings(data: SettingsPatch, request: Request,
     current = json.loads(row.settings or '{}')
     if 'invoice_design' in patch:
         patch['invoice_design'] = {**current.get('invoice_design', {}), **patch['invoice_design']}
+    if 'workspace_profile' in patch:
+        old = current.get('workspace_profile')
+        if isinstance(old, dict) and isinstance(old.get('at'), int) \
+                and old['at'] > patch['workspace_profile']['at']:
+            patch.pop('workspace_profile')   # a newer choice is already there
     current.update(patch)
     row.settings = json.dumps(current, ensure_ascii=False)
     await db.commit()

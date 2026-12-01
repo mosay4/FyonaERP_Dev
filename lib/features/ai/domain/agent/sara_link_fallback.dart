@@ -1,3 +1,4 @@
+import '../../../workspace/domain/workspace_features.dart';
 import '../../../../core/router/route_names.dart';
 import '../../../../shared/widgets/sara_action_dispatcher.dart';
 import 'sara_screen_catalog.dart';
@@ -265,6 +266,8 @@ String? saraScreenRouteFromText(String text, {required bool arabic, bool busines
       best = e.value;
     }
   }
+  // A screen the merchant hid is never linked (owner, 01-12).
+  if (best != null && business && WorkspaceVisibility.hiddenFeatureOf(best) != null) return null;
   if (best != null) return best;
   String? catalogRoute;
   var longest = 0;

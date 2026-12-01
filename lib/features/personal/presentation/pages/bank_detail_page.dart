@@ -1,7 +1,10 @@
 ﻿import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../../core/bank_logos/bank_edit_sheet.dart';
+import '../../../../core/bank_logos/bank_logo_widgets.dart';
 import '../../../../core/localization/app_localizations.dart';
+import '../../../../shared/providers/current_user_provider.dart';
 import '../../../../core/utils/storage_util.dart';
 import '../../../../shared/widgets/two_tone_icons.dart';
 import '../../../../shared/widgets/dots_loader.dart';
@@ -48,13 +51,42 @@ class BankDetailPage extends ConsumerStatefulWidget {
 }
 
 class _BankDetailPageState extends ConsumerState<BankDetailPage> {
+  /// The bank's current name (it may be renamed from the pencil).
+  late String _name = widget.bankName;
+
+  String get _scope => BankLogoScope.personal(ref.read(currentUserIdProvider));
+
+  Future<void> _rename(String newName) async {
+    final notifier = ref.read(personalFinanceProvider.notifier);
+    final ids = ref.read(personalFinanceProvider).bankAccounts
+        .where((a) => a.bankName == _name).map((a) => a.id).toList();
+    for (final id in ids) {
+      await notifier.updateBankAccount(id, bankName: newName);
+    }
+    if (ref.read(personalFinanceProvider).error != null) {
+      throw StateError('rename failed');
+    }
+    if (mounted) setState(() => _name = newName);
+  }
+
+  Future<void> _edit(List<String> currencies) async {
+    await showBankEditSheet(
+      context,
+      scope: _scope,
+      bankName: _name,
+      defaultIcon: kBankDetailDefaultIcon,
+      onRename: isCashAccount(_name) ? null : _rename,
+      currencies: currencies,
+    );
+  }
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) { ref.read(personalFinanceProvider.notifier).load(); });
   }
 
-  String get _displayName => isCashAccount(widget.bankName) ? cashDisplayName() : widget.bankName;
+  String get _displayName => isCashAccount(_name) ? cashDisplayName() : _name;
 
   Future<void> _export(BankReportBundle bundle) async {
     final l10n = AppLocalizations.of(context);
@@ -98,7 +130,7 @@ class _BankDetailPageState extends ConsumerState<BankDetailPage> {
     final state = ref.watch(personalFinanceProvider);
     final engine = ref.read(currencyEngineProvider);
     final walletCurrency = state.walletCurrency;
-    final allAccounts = state.bankAccounts.where((a) => a.bankName == widget.bankName).toList();
+    final allAccounts = state.bankAccounts.where((a) => a.bankName == _name).toList();
     final ids = allAccounts.map((a) => a.id).toSet();
     final bankTxs = state.transactions.where((t) => ids.contains(t.accountId)).toList();
 
@@ -129,7 +161,19 @@ class _BankDetailPageState extends ConsumerState<BankDetailPage> {
         ),
     ];
 
+    final currencies = {for (final a in allAccounts) a.currency}.toList();
     return BankDetailView(
+      logo: BankLogo(
+        scope: _scope,
+        bankName: _name,
+        size: 54,
+        radius: 17,
+        border: const Border(),
+        auto: !isCashAccount(_name),
+        currencies: currencies,
+        fallback: kBankDetailDefaultIcon,
+      ),
+      onEdit: () => _edit(currencies),
       initialCurrency: widget.initialCurrency,
       bankName: _displayName,
       accounts: accounts,
