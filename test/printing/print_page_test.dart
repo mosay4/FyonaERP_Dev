@@ -32,19 +32,23 @@ class _QuietDiscovery extends PrinterDiscovery {
 void main() {
   late FakeEscPosPrinter printer;
 
-  Future<void> pumpPage(WidgetTester tester, FakeMode mode) async {
+  late PrinterStore store;
+
+  Future<void> pumpPage(WidgetTester tester, FakeMode mode,
+      {PrinterDevice? office, PrintPaper paper = PrintPaper.thermal80}) async {
     await tester.runAsync(() async {
       await AppLocalizations.preload('ar');
       printer = await FakeEscPosPrinter.start(mode: mode);
     });
-    final device = PrinterDevice(
-        id: 'net:127.0.0.1:${printer.port}',
-        name: 'Counter printer',
-        kind: PrinterKind.network,
-        address: '127.0.0.1',
-        port: printer.port);
-    final store = PrinterStore(scope: () => 'org/b1');
-    await tester.runAsync(() => store.save(PrintPrefs(printer: device)));
+    final device = office ??
+        PrinterDevice(
+            id: 'net:127.0.0.1:${printer.port}',
+            name: 'Counter printer',
+            kind: PrinterKind.network,
+            address: '127.0.0.1',
+            port: printer.port);
+    store = PrinterStore(scope: () => 'org/b1');
+    await tester.runAsync(() => store.save(PrintPrefs(printer: device, paper: paper)));
     final service = PrintService(
       store: store,
       engine: PrintEngine(raster: _raster, confirmTimeout: const Duration(seconds: 2)),
@@ -98,6 +102,31 @@ void main() {
   }
 
   setUp(() => SharedPreferences.setMockInitialValues({}));
+
+  testWidgets('a Wi-Fi office printer (IPP) never gets an 80 mm roll: A4 by itself '
+      '(owner, 01-12: Epson L3250 «الطابعة رفضت المهمة»)', (tester) async {
+    tester.view.physicalSize = const Size(1080, 2000);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+    await pumpPage(tester, FakeMode.full,
+        office: const PrinterDevice(
+            id: 'ipp:127.0.0.1:9/ipp/print',
+            name: 'EPSON L3250',
+            kind: PrinterKind.ipp,
+            address: '127.0.0.1',
+            port: 9,
+            thermal: false));
+    expect(find.text('EPSON L3250'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('print_now')));
+    for (var i = 0; i < 40; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
+      await tester.pump(const Duration(milliseconds: 50));
+      final scene = find.byKey(const Key('printer_scene'));
+      if (scene.evaluate().isNotEmpty && tester.widget<PrinterScene>(scene).state == SceneState.failed) break;
+    }
+    final prefs = await tester.runAsync(() => store.load());
+    expect(prefs!.paper, PrintPaper.a4);
+  });
 
   testWidgets('«طباعة الآن» scrolls up to the printer and shows "printed" only '
       'after the printer confirms', (tester) async {

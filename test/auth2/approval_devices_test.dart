@@ -273,13 +273,13 @@ void main() {
   });
 
   group('change phone', () {
-    testWidgets('re-auth → new number → OTP → success; user phone updated', (tester) async {
+    testWidgets('no password: new number → OTP → success; user phone updated', (tester) async {
       final api = FakeAuth2Api();
       final container = await _pumpPage(tester, const ChangePhonePage(), api);
       expect(find.textContaining('+967771234567'), findsOneWidget);
-      await tester.enterText(find.byKey(const Key('reauth_password')), 'pw-123456');
-      await tester.tap(find.byKey(const Key('reauth_continue')));
-      await pumpFor(tester);
+      // Straight to the new number: the trusted device's key is the proof
+      // (owner, 01-12: no password).
+      expect(find.byKey(const Key('reauth_password')), findsNothing);
       await tester.tap(find.byKey(const Key('country_button')));
       await pumpFor(tester);
       await tester.enterText(find.byKey(const Key('country_search')), 'Saudi');
@@ -291,7 +291,7 @@ void main() {
       await pumpFor(tester);
       final start = api.last('phoneChangeStart');
       expect(start.args['phone'], '+966501234567');
-      expect(start.args['password'], 'pw-123456');
+      expect(start.args['password'], isNull);
       expect(start.args['nonce'], startsWith('nonce-'));
       expect(find.byKey(const Key('otp_input')), findsOneWidget);
 
@@ -307,9 +307,6 @@ void main() {
         ..startError = const Auth2Exception(
             code: 'phone_taken', messageEn: 'This number is already used', messageAr: 'الرقم مستخدم');
       await _pumpPage(tester, const ChangePhonePage(), api);
-      await tester.enterText(find.byKey(const Key('reauth_password')), 'pw');
-      await tester.tap(find.byKey(const Key('reauth_continue')));
-      await pumpFor(tester);
       await tester.enterText(find.byKey(const Key('phone_input')), '+966501234567');
       await tester.tap(find.byKey(const Key('change_phone_send')));
       await pumpFor(tester);

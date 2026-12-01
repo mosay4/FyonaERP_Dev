@@ -354,6 +354,10 @@ class TestPhoneChangeAndReset:
         r = await env.client.post("/auth2/phone/change/start", json={
             "new_phone_e164": PHONE2}, headers=h)
         assert r.status_code == 401 and r.json()["detail"]["code"] == "reauth_required"
+        # A password alone is not a device proof (owner, 01-12).
+        r = await env.client.post("/auth2/phone/change/start", json={
+            "new_phone_e164": PHONE2, "password": "whatever-it-is"}, headers=h)
+        assert r.status_code == 401 and r.json()["detail"]["code"] == "reauth_required"
         r = await env.client.post("/auth2/phone/change/start", json={
             "new_phone_e164": PHONE2, **(await proof(env, dev, "phone_change"))}, headers=h)
         assert r.status_code == 200, r.text
@@ -372,7 +376,8 @@ class TestPhoneChangeAndReset:
         auth = await register(env, dev)
         await register(env, DeviceKey(), phone=PHONE2)
         r = await env.client.post("/auth2/phone/change/start", json={
-            "new_phone_e164": PHONE2, "password": PASSWORD}, headers=auth_headers(auth, dev))
+            "new_phone_e164": PHONE2, **(await proof(env, dev, "phone_change"))},
+            headers=auth_headers(auth, dev))
         assert r.status_code == 409 and r.json()["detail"]["code"] == "phone_taken"
 
     async def test_password_reset_with_sms_fallback(self, env):
@@ -380,8 +385,11 @@ class TestPhoneChangeAndReset:
         await register(env, dev)
         r = await env.client.post("/auth2/password/forgot", json={"phone_e164": PHONE2})
         assert r.status_code == 404
+        # The Android app sends its SMS Retriever hash: the SMS carries it so
+        # the app fills the code by itself (owner, 01-12).
         r = await env.client.post("/auth2/password/forgot", json={"phone_e164": PHONE,
-                                                                  "device": dev.payload()})
+                                                                  "device": dev.payload()},
+                                  headers={"X-Sms-App-Hash": "AbCdEfGhIj+"})
         assert r.status_code == 200, r.text
         start = r.json()
         await drain(env)
@@ -391,6 +399,7 @@ class TestPhoneChangeAndReset:
         status = (await env.client.post("/auth2/otp/status",
                                         json={"challenge_id": start["challenge_id"]})).json()
         assert status["status"] == "fallback_sms" and status["channel"] == "sms"
+        assert env.sms.sent[-1]["app_hash"] == "AbCdEfGhIj+"
         r = await env.client.post("/auth2/password/reset", json={
             "challenge_id": start["challenge_id"], "code": env.sms.last_code,
             "new_password": "N3w-Password!"})

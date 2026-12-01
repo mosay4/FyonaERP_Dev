@@ -13,6 +13,7 @@ import '../../../../core/utils/server_image_url.dart';
 import '../../../../core/localization/app_localizations.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../shared/widgets/styled_snack.dart';
+import '../../../../shared/widgets/reset_motion_dialog.dart';
 import '../../../auth/presentation/widgets/app_pin_sheet.dart';
 import '../../../auth/presentation/providers/auth_provider.dart';
 import '../../data/branch_api.dart';
@@ -693,7 +694,12 @@ class BranchesPage extends ConsumerWidget {
     showDialog(
       context: context,
       barrierDismissible: false,
-      builder: (_) => const _BranchResetProgressDialog(),
+      // The same motion and sound as the reset of the whole business
+      // account, with this branch's texts (owner, 01-12).
+      builder: (_) => const ResetMotionDialog(
+        titleKey: 'branchResetWorking',
+        hintKey: 'branchResetWorkingHint',
+      ),
     );
     try {
       // Device-ledger organization: the branch's data lives on the phone and
@@ -704,7 +710,7 @@ class BranchesPage extends ConsumerWidget {
             ? ref.read(directoryPilotStoreProvider).withSync(
                 local, (db) => db.resetBranchData(local, '${b['id']}'))
             : ref.read(branchApiProvider).resetData('${b['id']}'),
-        Future<void>.delayed(const Duration(milliseconds: 1100)),
+        Future<void>.delayed(const Duration(milliseconds: 2600)),
       ]);
       ref.invalidate(branchesProvider);
       ref.invalidate(savedBranchListProvider);
@@ -1014,108 +1020,3 @@ class _BranchEditDialogState extends State<_BranchEditDialog> {
   }
 }
 
-class _BranchResetProgressDialog extends StatefulWidget {
-  const _BranchResetProgressDialog();
-  @override
-  State<_BranchResetProgressDialog> createState() =>
-      _BranchResetProgressDialogState();
-}
-
-class _BranchResetProgressDialogState extends State<_BranchResetProgressDialog>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _ctrl = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 1600),
-  )..repeat();
-
-  @override
-  void dispose() {
-    _ctrl.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    const colors = [AppColors.primary, AppColors.success, AppColors.warning];
-    final l10n = AppLocalizations.of(context);
-    return AlertDialog(
-      backgroundColor: AppColors.surface,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          SizedBox(
-            height: 120,
-            child: Stack(
-              alignment: Alignment.center,
-              children: [
-                for (var i = 0; i < 3; i++)
-                  SlideTransition(
-                    position:
-                        Tween<Offset>(
-                          begin: Offset((i - 1) * 0.9, -1.7),
-                          end: Offset((i - 1) * 0.9, -0.1),
-                        ).animate(
-                          CurvedAnimation(
-                            parent: _ctrl,
-                            curve: Interval(
-                              i * 0.18,
-                              0.55 + i * 0.18,
-                              curve: Curves.easeIn,
-                            ),
-                          ),
-                        ),
-                    child: FadeTransition(
-                      opacity: Tween<double>(begin: 1, end: 0).animate(
-                        CurvedAnimation(
-                          parent: _ctrl,
-                          curve: Interval(i * 0.18, 0.55 + i * 0.18),
-                        ),
-                      ),
-                      child: Container(
-                        width: 26,
-                        height: 10,
-                        decoration: BoxDecoration(
-                          color: colors[i],
-                          borderRadius: BorderRadius.circular(3),
-                        ),
-                      ),
-                    ),
-                  ),
-                ScaleTransition(
-                  scale: Tween<double>(begin: 1, end: 1.08).animate(
-                    CurvedAnimation(parent: _ctrl, curve: Curves.easeInOut),
-                  ),
-                  child: Container(
-                    width: 64,
-                    height: 64,
-                    decoration: BoxDecoration(
-                      color: AppColors.danger.withAlpha(15),
-                      shape: BoxShape.circle,
-                    ),
-                    child: const Icon(
-                      Icons.delete_outline_rounded,
-                      size: 30,
-                      color: AppColors.danger,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            l10n.translate('branchResetProgress'),
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              fontFamily: 'Cairo',
-              fontSize: 14,
-              fontWeight: FontWeight.w700,
-              color: AppColors.textPrimary,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}

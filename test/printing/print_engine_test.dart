@@ -305,6 +305,41 @@ void main() {
       expect(events.last.error, 'printErrFormat');
     });
 
+    test('PWG refused in both colour types: JPEG follows, one job printed (owner, 01-12)', () async {
+      final server = await epson(refuse: {'image/pwg-raster'});
+      addTearDown(server.close);
+      final events = await _run(_engine(), a4c(ipp(server.port)));
+      expect(events.last.stage, PrintStage.done, reason: '${events.last.error} ${server.jobs}');
+      expect([for (final j in server.jobs) '${j.format}:${j.accepted}'],
+          ['image/pwg-raster:false', 'image/pwg-raster:false', 'image/jpeg:true']);
+    });
+
+    test('every format refused: the phone\'s own print service prints it', () async {
+      final server = await epson(refuse: {'image/pwg-raster', 'image/jpeg'});
+      addTearDown(server.close);
+      final handed = <String>[];
+      final engine = PrintEngine(
+        raster: _fakeRaster,
+        confirmTimeout: const Duration(seconds: 2),
+        systemPrint: (pdf, name) async {
+          handed.add(name);
+          return true;
+        },
+      );
+      final events = await _run(engine, a4c(ipp(server.port)));
+      expect(events.last.stage, PrintStage.done);
+      expect(events.last.confirmed, isFalse);
+      expect(handed, ['FYONA']);
+      expect(server.jobs.where((j) => j.accepted), isEmpty);
+    });
+
+    test('a refusal shows the printer\'s own words under the message', () async {
+      final server = await epson(formats: ['image/pwg-raster'], refuse: {'image/pwg-raster'});
+      addTearDown(server.close);
+      final events = await _run(_engine(), a4c(ipp(server.port)));
+      expect(events.last.detail, startsWith('IPP 0x'));
+    });
+
     test('credentials are sent; wrong ones give a clear message', () async {
       final server = await FakeIppPrinter.start(user: 'office', password: 'secret');
       addTearDown(server.close);

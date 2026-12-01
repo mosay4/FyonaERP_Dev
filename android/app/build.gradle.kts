@@ -122,6 +122,8 @@ dependencies {
     implementation("androidx.appcompat:appcompat:1.7.0")
     // Required for BiometricPrompt (fingerprint authentication)
     implementation("androidx.biometric:biometric:1.1.0")
+    // SMS Retriever: the verification code fills itself, no SMS permission.
+    implementation("com.google.android.gms:play-services-auth-api-phone:18.0.2")
 }
 
 flutter {

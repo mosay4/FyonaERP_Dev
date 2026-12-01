@@ -97,6 +97,12 @@ META_RECIPIENT = frozenset({
 })
 
 
+# Meta says the account may not send at all (health_status BLOCKED): the
+# message would be accepted and silently dropped. Not the user's fault, and
+# the code still has to reach them: SMS is allowed.
+WA_BLOCKED = "wa_blocked"
+
+
 def sms_fallback_allowed(error_code: Optional[str]) -> bool:
     """May a WhatsApp failure with [error_code] lead to an SMS?
 
@@ -106,7 +112,7 @@ def sms_fallback_allowed(error_code: Optional[str]) -> bool:
     if error_code is None:
         return True
     raw = str(error_code)
-    if raw.startswith("transport_") or raw == "no_message_id":
+    if raw.startswith("transport_") or raw in ("no_message_id", WA_BLOCKED):
         return True
     if raw.startswith("http_"):
         try:
@@ -144,6 +150,31 @@ def wa_language(locale: str) -> str:
 class WhatsAppCloudProvider:
     name = "whatsapp_cloud"
     channel = "whatsapp"
+
+    async def can_send(self) -> Optional[bool]:
+        """Meta's own word on whether this number may send now (its
+        health_status). None when Meta did not say (never blocks a send)."""
+        if not self.configured():
+            return None
+        base = settings.WHATSAPP_GRAPH_BASE_URL.rstrip("/")
+        url = (f"{base}/{settings.WHATSAPP_GRAPH_VERSION}/"
+               f"{settings.WHATSAPP_PHONE_NUMBER_ID}?fields=health_status")
+        try:
+            resp = await outbound_http.request(
+                "GET", url, idempotent=True, label="whatsapp_health", retries=0, timeout=4.0,
+                headers={"Authorization": f"Bearer {settings.WHATSAPP_ACCESS_TOKEN}"})
+            data = resp.json() if resp.status_code == 200 else {}
+        except Exception:  # noqa: BLE001 - a health probe never blocks a send
+            return None
+        state = ((data or {}).get("health_status") or {}).get("can_send_message")
+        if state == "BLOCKED":
+            reasons = [str(e.get("error_code")) for ent in
+                       ((data or {}).get("health_status") or {}).get("entities") or []
+                       if ent.get("can_send_message") == "BLOCKED"
+                       for e in ent.get("errors") or []]
+            logger.warning("whatsapp_blocked_by_meta", reasons=",".join(reasons)[:120])
+            return False
+        return True if state else None
 
     def configured(self) -> bool:
         return bool(settings.WHATSAPP_ACCESS_TOKEN and settings.WHATSAPP_PHONE_NUMBER_ID)
@@ -212,14 +243,23 @@ class WhatsAppCloudProvider:
                           permanent=permanent)
 
 
-def sms_text(code: str, locale: str) -> str:
-    # Short single-part texts (Arabic is UCS-2: 70 chars per part).
+def sms_text(code: str, locale: str, app_hash: Optional[str] = None) -> str:
+    """The code message, written as from a company (owner, 01-12): the name,
+    the code on its own line (the phone offers «copy code» / fills it), how
+    long it lasts and a safety line. The Android app's hash goes on the last
+    line so the app fills the code by itself (SMS Retriever)."""
+    minutes = max(1, round(settings.AUTH_OTP_TTL_SECONDS / 60))
     if (locale or "").lower().startswith("en"):
-        text = f"FYONA code: {code}. Do not share it. Valid 5 min."
+        text = (f"FYONA\n"
+                f"Your verification code: {code}\n"
+                f"Valid for {minutes} minutes. Never share it; FYONA will never ask you for it.")
     else:
-        text = f"FYONA: رمز التحقق {code}. لا تشاركه مع أحد."
-    if settings.SMS_ANDROID_APP_HASH:
-        text = f"{text}\n{settings.SMS_ANDROID_APP_HASH}"
+        text = (f"فيونا FYONA\n"
+                f"رمز التحقق الخاص بك: {code}\n"
+                f"صالح لمدة {minutes} دقائق. لا تشاركه مع أي شخص، فيونا لن تطلبه منك أبداً.")
+    app_hash = app_hash or settings.SMS_ANDROID_APP_HASH
+    if app_hash:
+        text = f"{text}\n\n{app_hash}"
     return text
 
 
@@ -232,8 +272,8 @@ class SmsToProvider:
 
     @staticmethod
     def build_payload(to_e164: str, code: str, locale: str,
-                      callback_url: Optional[str] = None) -> dict:
-        payload = {"message": sms_text(code, locale), "to": to_e164}
+                      callback_url: Optional[str] = None, app_hash: Optional[str] = None) -> dict:
+        payload = {"message": sms_text(code, locale, app_hash), "to": to_e164}
         if settings.SMS_SENDER_ID:
             payload["sender_id"] = settings.SMS_SENDER_ID
         if callback_url:
@@ -241,7 +281,8 @@ class SmsToProvider:
         return payload
 
     async def send_code(self, *, to_e164: str, code: str, locale: str,
-                        callback_url: Optional[str] = None) -> SendResult:
+                        callback_url: Optional[str] = None,
+                        app_hash: Optional[str] = None) -> SendResult:
         if not self.configured():
             return SendResult(ok=False, error_code="not_configured", permanent=True)
         try:
@@ -250,7 +291,7 @@ class SmsToProvider:
                 idempotent=False, label="smsto",
                 headers={"Authorization": f"Bearer {settings.SMS_TO_API_KEY}",
                          "Accept": "application/json"},
-                json=self.build_payload(to_e164, code, locale, callback_url),
+                json=self.build_payload(to_e164, code, locale, callback_url, app_hash),
             )
         except outbound_http.OutboundError as exc:
             return SendResult(ok=False, error_code=f"transport_{exc.kind}", permanent=True)
@@ -275,6 +316,30 @@ class SmsToProvider:
                           error_title=str(data.get("message") or "")[:200], permanent=True)
 
 
+# Meta's health answer, kept a few minutes (one probe, not one per code).
+_WA_HEALTH_TTL = 300.0
+_wa_health: dict = {"at": None, "ok": None}
+
+
+async def whatsapp_blocked(provider) -> bool:
+    """True only when Meta said the WhatsApp account cannot send now."""
+    probe = getattr(provider, "can_send", None)
+    if probe is None:
+        return False
+    import time
+    now = time.monotonic()
+    at = _wa_health["at"]
+    if at is None or now - at > _WA_HEALTH_TTL:
+        _wa_health["ok"] = await probe()
+        _wa_health["at"] = now
+    return _wa_health["ok"] is False
+
+
+def reset_whatsapp_health() -> None:
+    _wa_health["at"] = None
+    _wa_health["ok"] = None
+
+
 # ── Registry ──
 _REGISTRY: dict[str, MessageProvider] = {}
 
@@ -288,6 +353,7 @@ def get(channel: str) -> Optional[MessageProvider]:
 
 
 def reset_defaults() -> None:
+    reset_whatsapp_health()
     _REGISTRY.clear()
     register(WhatsAppCloudProvider())
     register(SmsToProvider())

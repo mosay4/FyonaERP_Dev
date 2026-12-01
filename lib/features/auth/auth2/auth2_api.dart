@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/network/api_client.dart' show dioProvider;
 import '../../../core/security/device_identity.dart';
 import '../data/models/auth_response.dart';
+import 'sms/sms_code_listener.dart';
 import 'auth2_models.dart';
 
 /// Raw HTTP surface of `/api/v1/auth2` (contract v2 in docs/AUTH_PLAN.md).
@@ -156,8 +157,13 @@ class DioAuth2Api implements Auth2Api {
   final Dio _dio;
   static const _p = '/auth2';
 
-  Future<Map<String, dynamic>> _post(String path, [Map<String, dynamic>? body]) =>
-      _send(() => _dio.post(path, data: body ?? const <String, dynamic>{}));
+  Future<Map<String, dynamic>> _post(String path, [Map<String, dynamic>? body]) async {
+    // Android: this install's SMS hash, so a code sent by SMS fills itself.
+    final hash = await SmsCodeListener.appHash();
+    return _send(() => _dio.post(path,
+        data: body ?? const <String, dynamic>{},
+        options: hash == null ? null : Options(headers: {'X-Sms-App-Hash': hash})));
+  }
 
   Future<dynamic> _getRaw(String path) async {
     try {

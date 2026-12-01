@@ -2280,7 +2280,11 @@ class _ImportReviewViewState extends State<ImportReviewView> {
     final counts = {for (final st in RowStatus.values) st: r.countOf(st)};
     final tabs = [for (final st in RowStatus.values) if (st == RowStatus.add || counts[st]! > 0) st];
     final reasons = _status == RowStatus.skipped ? r.refusedByReason : const <String, int>{};
-    return Column(children: [
+    final callouts = _shown.any((x) => x.accepted && x.droppedMinor > 0);
+    // One scroll for the whole step (owner, 01-12): the tabs, notices and
+    // search go up with the rows, so the rows — and a balance notice in
+    // full — get the whole screen instead of a small strip at the bottom.
+    final header = <Widget>[
       Padding(
         padding: const EdgeInsets.fromLTRB(10, 4, 10, 0),
         child: Row(children: [
@@ -2449,23 +2453,31 @@ class _ImportReviewViewState extends State<ImportReviewView> {
               _bulk('si-bulk-rename', Icons.drive_file_rename_outline_rounded, _t('si3RenameNew'), _bulkRename),
           ]),
         ),
-      Expanded(
-        child: _shown.isEmpty
-            ? Center(
-                child: Text(_t('si4Empty'),
-                    style: TextStyle(fontFamily: _font, fontSize: 13, color: AppColors.textSecondary)),
-              )
-            : ListView.builder(
-                key: const Key('si-rows'),
-                padding: const EdgeInsets.fromLTRB(10, 2, 10, 16),
-                // Fixed height (fast on 100 000 rows) unless a row carries
-                // the balance notice, which needs its whole text.
-                itemExtent: _shown.any((x) => x.accepted && x.droppedMinor > 0) ? null : 92,
-                itemCount: _shown.length,
-                itemBuilder: (context, i) => _card(_shown[i]),
-              ),
-      ),
-    ]);
+    ];
+    return CustomScrollView(
+      key: const Key('si-rows'),
+      slivers: [
+        SliverToBoxAdapter(child: Column(mainAxisSize: MainAxisSize.min, children: header)),
+        if (_shown.isEmpty)
+          SliverFillRemaining(
+            hasScrollBody: false,
+            child: Center(
+              child: Text(_t('si4Empty'),
+                  style: TextStyle(fontFamily: _font, fontSize: 13, color: AppColors.textSecondary)),
+            ),
+          )
+        else
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(10, 2, 10, 16),
+            // Fixed height (fast on 100 000 rows) unless a row carries
+            // the balance notice, which needs its whole text.
+            sliver: callouts
+                ? SliverList.builder(itemCount: _shown.length, itemBuilder: (context, i) => _card(_shown[i]))
+                : SliverFixedExtentList.builder(
+                    itemExtent: 92, itemCount: _shown.length, itemBuilder: (context, i) => _card(_shown[i])),
+          ),
+      ],
+    );
   }
 
   Widget _tab(RowStatus st, int n) {
@@ -2609,6 +2621,7 @@ class _ImportReviewViewState extends State<ImportReviewView> {
     final picked = _selected.contains(row.row);
     final note = _note(row);
     final facts = _facts(row);
+    final callout = _balanceCallout(row);
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: Material(
@@ -2627,9 +2640,11 @@ class _ImportReviewViewState extends State<ImportReviewView> {
               // state is the strip at its start.
               border: Border.all(color: picked ? AppColors.primary : AppColors.border),
             ),
-            child: Row(children: [
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Row(children: [
               Container(
                 width: 4,
+                height: 50,
                 margin: const EdgeInsetsDirectional.only(end: 6),
                 decoration: BoxDecoration(
                   color: st == RowStatus.add ? Colors.transparent : c,
@@ -2674,10 +2689,12 @@ class _ImportReviewViewState extends State<ImportReviewView> {
                                 color: st == RowStatus.add ? _yellow : c)),
                       ),
                     ]),
-                  ?_balanceCallout(row),
                 ]),
               ),
               Icon(Icons.chevron_right_rounded, color: AppColors.textSecondary, size: 20),
+            ]),
+            // The balance notice under the row, the card's whole width.
+            if (callout != null) Padding(padding: const EdgeInsetsDirectional.fromSTEB(10, 0, 0, 0), child: callout),
             ]),
           ),
         ),

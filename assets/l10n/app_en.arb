@@ -6158,6 +6158,8 @@
   "branchSelectBankFirst": "Select the bank first",
   "branchSourceBank": "Sending bank",
   "branchReceiverBank": "Receiving bank",
+  "branchResetWorking": "Making this branch new again",
+  "branchResetWorkingHint": "Only this branch's data is being cleared from your phone and its staff's devices. Other branches are not touched. Keep the app open.",
   "branchResetProgress": "Resetting this branch's data...",
   "branchSenderSection": "Sending branch",
   "branchReceiverSection": "Receiving branch",

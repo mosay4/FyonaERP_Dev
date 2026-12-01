@@ -429,6 +429,8 @@ class MainActivity : FlutterFragmentActivity() {
         StorageSpaceChannel.register(this, flutterEngine.dartExecutor.binaryMessenger)
         // Print Center transports: Bluetooth classic / BLE / USB.
         PrinterChannel.register(this, flutterEngine.dartExecutor.binaryMessenger)
+        // The verification code fills itself from its SMS (SMS Retriever).
+        SmsCodeChannel.register(this, flutterEngine.dartExecutor.binaryMessenger)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "fyona/motion_audio")
             .setMethodCallHandler { call, result ->
                 if (call.method == "canPlay") {

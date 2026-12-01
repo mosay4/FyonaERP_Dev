@@ -5,17 +5,20 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../branches/data/branch_scope.dart';
 import '../domain/printer_models.dart';
 
-/// Printers known to this device and the default printer of each branch.
+/// The printers of each branch and the default printer of each branch.
 ///
 /// Kept on this device only (a printer is a physical thing next to this
-/// phone / PC): every branch remembers its own default printer, paper,
-/// copies and cut — opening a branch picks its printer automatically.
+/// phone / PC). Every branch has its OWN printers (owner, 01-12: a printer
+/// added in one branch never shows in another) and remembers its default
+/// printer, paper, copies and cut — opening a branch picks its printer.
 class PrinterStore {
   PrinterStore({String Function()? scope}) : _scope = scope ?? currentScope;
 
   final String Function() _scope;
 
-  static const _kSaved = 'print_saved_printers_v2';
+  /// Before 01-12: one list for the whole device (every branch saw it).
+  static const _kSavedShared = 'print_saved_printers_v2';
+  static String _kSaved(String scope) => 'print_saved_printers_v3:$scope';
   static String _kDefault(String scope) => 'print_default_v2:$scope';
 
   // Older single-printer keys (one printer for the whole device).
@@ -32,9 +35,7 @@ class PrinterStore {
     return org.isEmpty && branch.isEmpty ? 'device' : '$org/$branch';
   }
 
-  Future<List<PrinterDevice>> saved() async {
-    final p = await SharedPreferences.getInstance();
-    final raw = p.getString(_kSaved);
+  static List<PrinterDevice> _decode(String? raw) {
     if (raw == null || raw.isEmpty) return [];
     try {
       return [
@@ -46,19 +47,36 @@ class PrinterStore {
     }
   }
 
+  /// This branch's printers. The first time a branch opens after the
+  /// split, it keeps only the old shared printer it had chosen as its own
+  /// default — the others stay with the branch that chose them.
+  Future<List<PrinterDevice>> saved() async {
+    final p = await SharedPreferences.getInstance();
+    final key = _kSaved(_scope());
+    final raw = p.getString(key);
+    if (raw != null) return _decode(raw);
+    final mine = (await load()).printer;
+    final list = [
+      if (mine != null)
+        _decode(p.getString(_kSavedShared)).firstWhere((x) => x.id == mine.id, orElse: () => mine),
+    ];
+    await p.setString(key, jsonEncode([for (final x in list) x.toJson()]));
+    return list;
+  }
+
   Future<void> remember(PrinterDevice d) async {
     final list = await saved();
     list.removeWhere((x) => x.id == d.id);
     list.insert(0, d);
     final p = await SharedPreferences.getInstance();
     await p.setString(
-        _kSaved, jsonEncode([for (final x in list.take(20)) x.toJson()]));
+        _kSaved(_scope()), jsonEncode([for (final x in list.take(20)) x.toJson()]));
   }
 
   Future<void> forget(String id) async {
     final list = await saved()..removeWhere((x) => x.id == id);
     final p = await SharedPreferences.getInstance();
-    await p.setString(_kSaved, jsonEncode([for (final x in list) x.toJson()]));
+    await p.setString(_kSaved(_scope()), jsonEncode([for (final x in list) x.toJson()]));
     final prefs = await load();
     if (prefs.printer?.id == id) await save(prefs.copyWith(clearPrinter: true));
   }

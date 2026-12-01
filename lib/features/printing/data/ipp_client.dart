@@ -25,6 +25,9 @@ class IppException implements Exception {
   /// Sent, but the printer did not answer: the job may have been made.
   static const noAnswer = -1;
 
+  /// The printer is there but not at this IPP path (HTTP 404).
+  static const wrongPath = -2;
+
   /// The printer refused the document as sent (no job was created), so a
   /// different, announced format may be tried safely.
   bool get refusedDocument => const {0x0400, 0x040A, 0x040B, 0x040E, 0x040F, 0x0410, 0x0411}.contains(status);
@@ -41,6 +44,12 @@ class IppResponse {
   const IppResponse(this.status, this.operation, this.printer, this.job);
 
   bool get ok => status < 0x0100; // successful-ok*
+
+  /// The printer's own explanation of a refusal, when it gives one.
+  String? get statusMessage {
+    final m = operation['status-message']?.firstOrNull;
+    return m is String && m.trim().isNotEmpty ? m.trim() : null;
+  }
 }
 
 /// Minimal, dependency-free IPP client (RFC 8010 / 8011): Get-Printer-
@@ -198,6 +207,8 @@ class IppClient {
           .fold<BytesBuilder>(BytesBuilder(copy: false), (b, d) => b..add(d))
           .timeout(timeout);
       if (res.statusCode == 401) throw const IppException(0x0403, 'unauthorized');
+      // Wrong resource path on this printer: another path is tried.
+      if (res.statusCode == 404) throw const IppException(IppException.wrongPath, 'http 404');
       if (res.statusCode != 200) {
         throw IppException(0x0500, 'http ${res.statusCode}');
       }
@@ -216,6 +227,7 @@ class IppClient {
           'printer-state', 'printer-state-reasons', 'printer-is-accepting-jobs', 'printer-make-and-model',
           'pwg-raster-document-resolution-supported', 'pwg-raster-document-type-supported',
           'print-color-mode-supported', 'color-supported', 'urf-supported',
+          'media-supported', 'media-default',
         ]) {
           _str(b, _keyword, '', a);
         }
@@ -233,7 +245,7 @@ class IppClient {
       if (copies > 1) _int(b, _integer, 'copies', copies);
       if (colorMode != null) _str(b, _keyword, 'print-color-mode', colorMode);
     }, document: document));
-    if (!res.ok) throw IppException(res.status, 'print-job refused');
+    if (!res.ok) throw IppException(res.status, res.statusMessage ?? 'print-job refused');
     final id = res.job['job-id']?.firstOrNull;
     return id is int ? id : 0;
   }
@@ -306,14 +318,16 @@ abstract final class PwgRaster {
         hd.setUint8(off + i, bytes[i]);
       }
     }
+    // As CUPS writes it (cupsRasterInitPWGHeader): MediaClass "PwgRaster",
+    // MediaColor / MediaType / PrintContentOptimize left empty — strict
+    // printers refuse words they do not know.
     str(0, 'PwgRaster');
-    str(64, 'auto'); // MediaColor
-    str(128, 'stationery'); // MediaType
-    str(192, ''); // PrintContentOptimize
+    final ptW = (w * 72 / dpi).round();
+    final ptH = (h * 72 / dpi).round();
     hd.setUint32(276, dpi); // HWResolution x
     hd.setUint32(280, dpi); // y
-    hd.setUint32(352, (w * 72 / dpi).round()); // PageSize width (pt)
-    hd.setUint32(356, (h * 72 / dpi).round());
+    hd.setUint32(352, ptW); // PageSize width (pt)
+    hd.setUint32(356, ptH);
     hd.setUint32(372, w); // Width
     hd.setUint32(376, h); // Height
     hd.setUint32(384, 8); // BitsPerColor
@@ -325,8 +339,28 @@ abstract final class PwgRaster {
     hd.setUint32(452, pages); // TotalPageCount
     hd.setUint32(456, 1); // CrossFeedTransform
     hd.setUint32(460, 1); // FeedTransform
-    str(1732, 'iso_a4_210x297mm'); // PageSizeName
+    hd.setUint32(472, w); // ImageBoxRight
+    hd.setUint32(476, h); // ImageBoxBottom
+    hd.setUint32(484, 4); // PrintQuality: normal
+    str(1732, pageSizeName(ptW, ptH)); // PageSizeName
     return hd.buffer.asUint8List();
+  }
+
+  /// The PWG media name of a page of [w] × [h] points (A4, A5, Letter…),
+  /// else a custom size in millimetres.
+  static String pageSizeName(int w, int h) {
+    bool near(int a, int b) => (a - b).abs() <= 2;
+    for (final m in const [
+      (595, 842, 'iso_a4_210x297mm'),
+      (420, 595, 'iso_a5_148x210mm'),
+      (612, 792, 'na_letter_8.5x11in'),
+      (612, 1008, 'na_legal_8.5x14in'),
+      (842, 1191, 'iso_a3_297x420mm'),
+    ]) {
+      if (near(w, m.$1) && near(h, m.$2)) return m.$3;
+    }
+    String mm(int pt) => (pt * 25.4 / 72).toStringAsFixed(0);
+    return 'custom_${mm(w)}x${mm(h)}mm_${mm(w)}x${mm(h)}mm';
   }
 
   /// Line repeat + PackBits-like runs (PWG 5102.4 §4.3).
@@ -441,6 +475,7 @@ class IppCapabilities {
 
   bool get pdf => !known || formats.isEmpty || formats.contains('application/pdf');
   bool get pwg => formats.contains('image/pwg-raster');
+  bool get jpeg => formats.contains('image/jpeg');
 
   /// The raster resolution to use: one the printer announced (300 when it
   /// is there, else the nearest above it — Epson inkjets announce 360/720).
@@ -453,7 +488,7 @@ class IppCapabilities {
   /// Whether the raster is sent as colour (sRGB) — only a type the printer
   /// announced; black & white uses gray when it is offered.
   bool pwgRgb({required bool color}) {
-    if (rasterTypes.isEmpty) return color;
+    if (rasterTypes.isEmpty) return true;
     if (color) return rasterTypes.contains('srgb_8') || !rasterTypes.contains('sgray_8');
     return !rasterTypes.contains('sgray_8') && rasterTypes.contains('srgb_8');
   }

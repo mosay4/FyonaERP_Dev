@@ -3,6 +3,8 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:image/image.dart' as img;
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
@@ -74,9 +76,42 @@ class PrintEngine {
     IppClient Function(PrinterDevice)? ippFor,
     this.duplicateWindow = const Duration(seconds: 8),
     this.confirmTimeout,
+    Future<bool?> Function(PrinterDevice printer, Uint8List pdf, String jobName)? osDirect,
+    Future<bool> Function(Uint8List pdf, String jobName)? systemPrint,
   })  : _linkFor = linkFor ?? defaultLink,
         _raster = raster ?? rasterizePdf,
-        _ippFor = ippFor ?? defaultIpp;
+        _ippFor = ippFor ?? defaultIpp,
+        _osDirect = osDirect ?? (_isIos ? airPrint : null),
+        _systemPrint = systemPrint ?? (_isPhone ? osDialog : null);
+
+  static bool get _isIos => !kIsWeb && Platform.isIOS;
+  static bool get _isPhone => !kIsWeb && (Platform.isIOS || Platform.isAndroid);
+
+  /// iPhone / iPad: the system's own AirPrint straight to this printer, no
+  /// dialog — the way the phone itself prints (null = it could not try).
+  static Future<bool?> airPrint(PrinterDevice p, Uint8List pdf, String jobName) async {
+    try {
+      final ok = await Printing.directPrintPdf(
+        printer: Printer(url: 'ipp://${p.address}:${p.port}${p.path}', name: p.name),
+        onLayout: (_) async => pdf,
+        name: jobName,
+      );
+      return ok ? true : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// The phone's own print service (Android: Mopria / the maker's plugin;
+  /// iPhone: AirPrint) — used only when the printer refused every format.
+  static Future<bool> osDialog(Uint8List pdf, String jobName) =>
+      Printing.layoutPdf(onLayout: (_) async => pdf, name: jobName);
+
+  final Future<bool?> Function(PrinterDevice printer, Uint8List pdf, String jobName)? _osDirect;
+  final Future<bool> Function(Uint8List pdf, String jobName)? _systemPrint;
+
+  /// The IPP path that answered for each printer (some are not /ipp/print).
+  final Map<String, String> _ippPath = {};
 
   final PrinterLink Function(PrinterDevice) _linkFor;
   final Future<List<RasterPage>> Function(Uint8List pdf, double dpi) _raster;
@@ -157,11 +192,11 @@ class PrintEngine {
         _recent[r.fingerprint] = DateTime.now();
         emit(PrintProgress(PrintStage.done, fraction: 1, confirmed: result));
       } on PrintFailure catch (f) {
-        emit(PrintProgress(PrintStage.failed, error: f.key));
+        emit(PrintProgress(PrintStage.failed, error: f.key, detail: f.detail));
       } on PrinterLinkException catch (e) {
         emit(PrintProgress(PrintStage.failed, error: _linkKey(e)));
       } on IppException catch (e) {
-        emit(PrintProgress(PrintStage.failed, error: ippErrorKey(e)));
+        emit(PrintProgress(PrintStage.failed, error: ippErrorKey(e), detail: ippDetail(e)));
       } on SocketException {
         emit(const PrintProgress(PrintStage.failed, error: 'printErrConnect'));
       } on TimeoutException {
@@ -183,22 +218,62 @@ class PrintEngine {
         _ => 'printErrConnect',
       };
 
+  /// The printer's own answer, for the small line under the message.
+  static String? ippDetail(IppException e) => e.status < 0
+      ? null
+      : 'IPP 0x${e.status.toRadixString(16).padLeft(4, '0')} · ${e.message}';
+
   /// The reason an IPP answer gives, in the user's words (an l10n key).
   static String ippErrorKey(IppException e) => switch (e.status) {
         0x0402 || 0x0403 => 'printErrAuth',
         IppException.noAnswer => 'printErrLost',
+        IppException.wrongPath => 'printErrConnect',
         0x040A || 0x040B || 0x040E || 0x040F || 0x0410 || 0x0411 => 'printErrFormat',
         0x0506 => 'printErrNotAccepting',
         0x0505 || 0x0507 => 'printErrPrinterBusy',
         _ => 'printErrRefused',
       };
 
-  /// What the printer announced (formats, resolutions, colour, state).
+  /// The printer with the IPP path that answered last time.
+  PrinterDevice _at(PrinterDevice p) {
+    final path = _ippPath[p.id];
+    if (path == null || path == p.path) return p;
+    return PrinterDevice(
+        id: p.id, name: p.name, kind: p.kind, address: p.address, port: p.port, path: path,
+        username: p.username, password: p.password, thermal: p.thermal);
+  }
+
+  IppClient _ipp(PrinterDevice p) => _ippFor(_at(p));
+
+  /// Paths printers use for IPP, the saved one first.
+  static const _ippPaths = ['/ipp/print', '/ipp', '/ipp/printer', '/printer', '/ipp/port1', '/'];
+
+  /// What the printer announced (formats, resolutions, colour, state). A
+  /// printer that is not at the saved path is looked for at the usual ones.
   Future<IppCapabilities> ippCapabilities(PrinterDevice p) async {
+    Future<IppCapabilities> ask() async {
+      final r = await _ipp(p).printerAttributes();
+      // client-error-not-found: no printer at this path (HTTP 200 + IPP).
+      if (r.status == 0x0406) throw const IppException(IppException.wrongPath, 'not found');
+      return IppCapabilities.of(r);
+    }
+
     try {
-      return IppCapabilities.of(await _ippFor(p).printerAttributes());
+      return await ask();
     } on IppException catch (e) {
       if (e.status == 0x0402 || e.status == 0x0403) rethrow;
+      if (e.status == IppException.wrongPath && !_ippPath.containsKey(p.id)) {
+        for (final path in _ippPaths) {
+          if (path == p.path) continue;
+          _ippPath[p.id] = path;
+          try {
+            return await ask();
+          } on IppException catch (e2) {
+            if (e2.status == 0x0402 || e2.status == 0x0403) rethrow;
+          }
+        }
+        _ippPath.remove(p.id);
+      }
       return IppCapabilities.unknown();
     }
   }
@@ -209,26 +284,45 @@ class PrintEngine {
   /// printer refused the document outright (no job was made); a job that
   /// may exist is never sent again.
   Future<bool> _ippJob(PrintRequest r, void Function(PrintProgress) emit) async {
+    // iPhone / iPad: AirPrint, the phone's own way, first (owner, 01-12).
+    final direct = _osDirect;
+    if (direct != null) {
+      emit(const PrintProgress(PrintStage.connecting));
+      final pdf = await _document(r);
+      emit(const PrintProgress(PrintStage.sending, fraction: .3));
+      if (await direct(_at(r.printer), pdf, r.jobName) == true) return false;
+    }
     final caps = await ippCapabilities(r.printer);
     final blocked = caps.blocking;
     if (blocked != null) throw PrintFailure(blocked, caps.reasons.join(' '));
-    final plans = <bool>[
-      if (caps.pdf) false,
-      if (caps.pwg) true,
+    // Every format it announced, the best first. Another one is tried only
+    // when the printer refused the document outright (no job was made).
+    final plans = <_IppPlan>[
+      if (caps.pdf) _IppPlan.pdf,
+      if (caps.pwg) _IppPlan.pwg,
+      if (caps.pwg && caps.rasterTypes.contains('srgb_8') && caps.rasterTypes.contains('sgray_8'))
+        _IppPlan.pwgOther,
+      if (caps.jpeg) _IppPlan.jpeg,
     ];
-    if (plans.isEmpty) {
-      // Neither PDF nor PWG raster (e.g. only a vendor format): the
-      // system's print service (Mopria / AirPrint / the driver) takes it.
-      return _dispatch(PrintProtocol.systemDialog, r, emit);
-    }
-    for (var i = 0; i < plans.length; i++) {
+    IppException? refused;
+    for (final plan in plans) {
       try {
-        return await _ipp(r, emit, caps, pwg: plans[i]);
+        return await _ippSend(r, emit, caps, plan);
       } on IppException catch (e) {
-        if (!e.refusedDocument || i == plans.length - 1) rethrow;
+        if (!e.refusedDocument) rethrow;
+        refused = e;
       }
     }
-    return false;
+    // Nothing it took (or only a vendor format): the phone's own print
+    // service — Mopria / the maker's plugin / AirPrint — prints it.
+    final system = _systemPrint;
+    if (system != null) {
+      final pdf = await _document(r);
+      if (await system(pdf, r.jobName)) return false;
+      throw const PrintFailure('printErrCancelled');
+    }
+    if (refused != null) throw refused;
+    return _dispatch(PrintProtocol.systemDialog, r, emit);
   }
 
   /// Returns whether the printer confirmed the job is finished.
@@ -455,15 +549,20 @@ class PrintEngine {
   }
 
   // ── IPP ──
-  Future<bool> _ipp(PrintRequest r, void Function(PrintProgress) emit, IppCapabilities caps,
-      {required bool pwg}) async {
+  Future<bool> _ippSend(PrintRequest r, void Function(PrintProgress) emit, IppCapabilities caps,
+      _IppPlan plan) async {
+    if (plan == _IppPlan.jpeg) return _ippJpeg(r, emit, caps);
+    final pwg = plan != _IppPlan.pdf;
     final mode = caps.colorMode(color: r.color);
     Uint8List doc;
     if (pwg) {
       // A resolution and colour type the printer announced (it refuses
-      // any other: owner's Epson L3250 «الطابعة رفضت المهمة»).
+      // any other: owner's Epson L3250 «الطابعة رفضت المهمة»); the second
+      // try uses its other colour type.
       final dpi = caps.pwgDpi;
-      final rgb = caps.pwgRgb(color: r.color);
+      final rgb = plan == _IppPlan.pwgOther
+          ? !caps.pwgRgb(color: r.color)
+          : caps.pwgRgb(color: r.color);
       final pages = await _raster(await r.pdf(), dpi.toDouble());
       doc = PwgRaster.encodePixels([
         for (final p in pages)
@@ -481,7 +580,7 @@ class PrintEngine {
       doc = await _document(r, printerMakesGray: mode != null);
     }
     emit(const PrintProgress(PrintStage.connecting));
-    final ipp = _ippFor(r.printer);
+    final ipp = _ipp(r.printer);
     emit(const PrintProgress(PrintStage.sending, fraction: .2));
     final jobId = await ipp.printJob(doc,
         format: pwg ? 'image/pwg-raster' : 'application/pdf',
@@ -489,8 +588,37 @@ class PrintEngine {
         copies: r.copies.clamp(1, 999),
         colorMode: mode);
     emit(const PrintProgress(PrintStage.sending, fraction: .45));
+    return _follow(r, emit, ipp, jobId);
+  }
+
+  /// JPEG, one page per job (printers that print photos take it).
+  Future<bool> _ippJpeg(PrintRequest r, void Function(PrintProgress) emit, IppCapabilities caps) async {
+    final pages = await _raster(await r.pdf(), 200);
+    if (pages.isEmpty) throw const PrintFailure('printErrPrepare');
+    emit(const PrintProgress(PrintStage.connecting));
+    final ipp = _ipp(r.printer);
+    var confirmed = true;
+    for (var i = 0; i < pages.length; i++) {
+      final p = pages[i];
+      final rgb = PwgRaster.rgbFromRgba(p.rgba, p.width, p.height);
+      final image = img.Image.fromBytes(
+          width: p.width, height: p.height, bytes: rgb.buffer, numChannels: 3);
+      final jpg = Uint8List.fromList(img.encodeJpg(image, quality: 92));
+      emit(PrintProgress(PrintStage.sending, fraction: (.2 + .7 * i / pages.length).clamp(.2, .9)));
+      final jobId = await ipp.printJob(jpg,
+          format: 'image/jpeg',
+          jobName: r.jobName,
+          copies: r.copies.clamp(1, 999),
+          colorMode: caps.colorMode(color: r.color));
+      // A later page is never sent while an earlier one may have failed.
+      confirmed = await _follow(r, emit, ipp, jobId) && confirmed;
+    }
+    return confirmed;
+  }
+
+  /// Follows the printer's own job state until it is finished.
+  Future<bool> _follow(PrintRequest r, void Function(PrintProgress) emit, IppClient ipp, int jobId) async {
     if (jobId == 0) return false;
-    // Follow the printer's own job state.
     final deadline = DateTime.now().add(const Duration(minutes: 3));
     while (DateTime.now().isBefore(deadline)) {
       await Future<void>.delayed(const Duration(milliseconds: 700));
@@ -516,3 +644,6 @@ class PrintEngine {
     return false;
   }
 }
+
+/// The formats tried on an IPP printer, in order.
+enum _IppPlan { pdf, pwg, pwgOther, jpeg }

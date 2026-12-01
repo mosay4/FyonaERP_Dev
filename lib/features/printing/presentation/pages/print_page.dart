@@ -12,6 +12,7 @@ import '../../../core_business/presentation/widgets/business_number_field.dart';
 import '../../../invoices/data/invoice_design_models.dart';
 import '../../../invoices/presentation/providers/invoice_design_provider.dart';
 import '../../../invoices/presentation/widgets/invoice_preview_card.dart';
+import '../../data/printer_discovery.dart';
 import '../../domain/printer_models.dart';
 import '../providers/printing_providers.dart';
 import '../widgets/printer_scene.dart';
@@ -60,6 +61,9 @@ class _InvoicePrintPageState extends ConsumerState<InvoicePrintPage> {
   String _message = '';
   Color? _messageColor;
 
+  /// The printer's own words for a failure (small, under the message).
+  String? _detail;
+
   bool get _busy => _job != null;
 
   @override
@@ -87,6 +91,7 @@ class _InvoicePrintPageState extends ConsumerState<InvoicePrintPage> {
       _autoCut = prefs.autoCut;
       _color = prefs.color;
       _selected = prefs.printer;
+      _fitPaper();
       _devices = [
         if (prefs.printer != null) prefs.printer!,
         for (final d in saved)
@@ -108,6 +113,9 @@ class _InvoicePrintPageState extends ConsumerState<InvoicePrintPage> {
     _scan = service.discover().listen((d) {
       if (!mounted || _devices.any((x) => x.id == d.id)) return;
       setState(() => _devices = [..._devices, d]);
+      // Windows: a printer on a cable (or the Windows default) is taken by
+      // itself when none is chosen yet (owner, 01-12).
+      if (_selected == null && PrinterDiscovery.autoPick(d)) _select(d);
     }, onDone: () {
       if (!mounted) return;
       setState(() {
@@ -119,9 +127,25 @@ class _InvoicePrintPageState extends ConsumerState<InvoicePrintPage> {
 
   void _select(PrinterDevice d) {
     HapticFeedback.selectionClick();
-    setState(() => _selected = d);
+    setState(() {
+      _selected = d;
+      _fitPaper();
+    });
     _persist();
   }
+
+  /// An office printer (Wi-Fi IPP / Windows / network, not a receipt
+  /// printer) takes sheets, never an 80 mm roll: a receipt-sized page sent
+  /// to it is refused (owner, 01-12: Epson L3250 «الطابعة رفضت المهمة»).
+  /// Such a printer gets A4 by itself.
+  void _fitPaper() {
+    final p = _selected;
+    if (p != null && sheetOnly(p) && _paper.isThermal) _paper = PrintPaper.a4;
+  }
+
+  static bool sheetOnly(PrinterDevice p) =>
+      !p.thermal &&
+      (p.kind == PrinterKind.ipp || p.kind == PrinterKind.windows || p.kind == PrinterKind.network);
 
   void _persist() {
     ref.read(printServiceProvider).savePrefs(PrintPrefs(
@@ -152,6 +176,7 @@ class _InvoicePrintPageState extends ConsumerState<InvoicePrintPage> {
       return;
     }
     HapticFeedback.mediumImpact();
+    setState(_fitPaper);
     _persist();
     // Up to the printer: the receipt comes out where the eye is.
     if (_scroll.hasClients && _scroll.offset > 0) {
@@ -162,6 +187,7 @@ class _InvoicePrintPageState extends ConsumerState<InvoicePrintPage> {
       _scene = SceneState.connecting;
       _progress = .02;
       _message = l10n.translate('printPreparing');
+      _detail = null;
       _messageColor = AppColors.primary;
     });
     final service = ref.read(printServiceProvider);
@@ -210,6 +236,7 @@ class _InvoicePrintPageState extends ConsumerState<InvoicePrintPage> {
             if (key == 'printErrDuplicate') duplicate = key;
             _scene = SceneState.failed;
             _message = l10n.translate(key);
+            _detail = p.detail;
             _messageColor = AppColors.danger;
             // Paper stops where the job stopped (never pretends to finish).
         }
@@ -457,16 +484,25 @@ class _InvoicePrintPageState extends ConsumerState<InvoicePrintPage> {
         Icon(icon, color: color, size: 20),
         const SizedBox(width: 10),
         Expanded(
-          child: Text(
-            _message.isEmpty
-                ? (_scanning ? l10n.translate('printScanning') : l10n.translate('printReady'))
-                : _message,
-            style: TextStyle(
-                fontFamily: 'Cairo',
-                fontSize: R.fontSize(context, 12.5),
-                fontWeight: FontWeight.w700,
-                color: color),
-          ),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+            Text(
+              _message.isEmpty
+                  ? (_scanning ? l10n.translate('printScanning') : l10n.translate('printReady'))
+                  : _message,
+              style: TextStyle(
+                  fontFamily: 'Cairo',
+                  fontSize: R.fontSize(context, 12.5),
+                  fontWeight: FontWeight.w700,
+                  color: color),
+            ),
+            if (_scene == SceneState.failed && _detail != null)
+              Text(_detail!,
+                  key: const Key('print_detail'),
+                  textDirection: TextDirection.ltr,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: R.fontSize(context, 10.5), color: color.withAlpha(190))),
+          ]),
         ),
         if (_busy)
           SizedBox(

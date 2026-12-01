@@ -256,7 +256,7 @@ class FakeIppPrinter {
 
   static String _format(Uint8List d) {
     final s = String.fromCharCodes(d.sublist(0, _docStart(d)));
-    final m = RegExp(r'document-format.{2}([a-z/\-]+)').firstMatch(s);
+    final m = RegExp(r'document-format.{2}([a-z/\-]+)', dotAll: true).firstMatch(s);
     return m?.group(1) ?? '';
   }
 

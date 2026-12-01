@@ -241,6 +241,7 @@ async def start(
     payload: Optional[dict] = None,
     context: Optional[dict] = None,
     country: Optional[str] = None,
+    sms_hash: Optional[str] = None,
 ) -> OtpChallenge:
     if purpose not in PURPOSES or channel not in CHANNELS:
         raise OtpError("channel_not_allowed")
@@ -280,7 +281,8 @@ async def start(
         next_action_at=now, expires_at=now + timedelta(seconds=settings.AUTH_OTP_TTL_SECONDS),
         idempotency_key=idempotency_key or None, ip=ip, device_id=device_id,
         payload_enc=encrypt_json(payload) if payload is not None else None,
-        context=context or None, created_at=now, updated_at=now,
+        context=({**(context or {}), "sms_hash": sms_hash} if sms_hash else (context or None)),
+        created_at=now, updated_at=now,
     )
     db.add(ch)
     await db.flush()
@@ -596,6 +598,11 @@ async def _dispatch_whatsapp(db: AsyncSession, ch: OtpChallenge, now: datetime) 
         result = providers.SendResult(ok=False, error_code="not_configured", permanent=True)
     elif not await costs.allowed(db, "whatsapp", ch.country, now):
         result = providers.SendResult(ok=False, error_code="budget_exceeded", permanent=True)
+    elif await providers.whatsapp_blocked(provider):
+        # Meta takes the message and drops it when the account may not send
+        # (payment method, owner 01-12): the code goes by SMS straight away
+        # instead of a «sent» that never arrives.
+        result = providers.SendResult(ok=False, error_code=providers.WA_BLOCKED, permanent=True)
     else:
         result = await provider.send_code(to_e164=phone, code=code, locale=ch.locale)
     now = utcnow()
@@ -695,8 +702,12 @@ async def _send_sms(db: AsyncSession, challenge_id) -> None:
     elif not await costs.allowed(db, "sms", ch.country, now):
         result = providers.SendResult(ok=False, error_code="budget_exceeded", permanent=True)
     else:
+        extra = {}
+        app_hash = (ch.context or {}).get("sms_hash") if isinstance(ch.context, dict) else None
+        if app_hash:
+            extra["app_hash"] = app_hash
         result = await provider.send_code(to_e164=phone, code=code, locale=ch.locale,
-                                          callback_url=sms_callback_url(d.id))
+                                          callback_url=sms_callback_url(d.id), **extra)
     now = utcnow()
     if result.ok:
         d.status = "accepted"

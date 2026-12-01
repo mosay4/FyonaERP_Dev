@@ -239,8 +239,12 @@ class PrintProgress {
   final double fraction;
   final bool confirmed;
   final String? error;
+
+  /// The printer's own words for a failure (e.g. «IPP 0x040b
+  /// media-size not supported»), shown small under the message.
+  final String? detail;
   const PrintProgress(this.stage,
-      {this.fraction = 0, this.confirmed = false, this.error});
+      {this.fraction = 0, this.confirmed = false, this.error, this.detail});
 
   bool get finished => stage == PrintStage.done || stage == PrintStage.failed;
 }

@@ -8,6 +8,7 @@ reset, recovery (48 h primary claim), account deletion, admin metrics.
 
 from __future__ import annotations
 
+import re
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 from uuid import UUID
@@ -91,6 +92,16 @@ def _ip(request: Request) -> Optional[str]:
     if fwd:
         return fwd.split(",")[0].strip()[:64] or None
     return request.client.host[:64] if request.client else None
+
+
+_SMS_HASH = re.compile(r"^[A-Za-z0-9+/]{11}$")
+
+
+def _sms_hash(request: Request) -> Optional[str]:
+    """The Android app's own SMS Retriever hash (11 characters), sent by the
+    app so the code SMS fills the code by itself on that phone."""
+    raw = (request.headers.get("X-Sms-App-Hash") or "").strip()
+    return raw if _SMS_HASH.match(raw) else None
 
 
 def _locale(request: Request, body_locale: Optional[str] = None) -> str:
@@ -366,7 +377,7 @@ async def register_start(body: RegisterStartIn, request: Request,
                    "password_hash": hash_password(body.password), "device": dev}
         ch = await engine.start(
             db, purpose="signup", phone_e164=info.e164, locale=_locale(request, body.locale),
-            ip=_ip(request), device_id=dev["id"], idempotency_key=body.idempotency_key,
+            ip=_ip(request), sms_hash=_sms_hash(request), device_id=dev["id"], idempotency_key=body.idempotency_key,
             payload=payload, country=info.country)
         return await _otp_started(db, ch)
     except (AuthError, OtpError) as err:
@@ -496,6 +507,7 @@ async def login_verify_start(body: LoginVerifyStartIn, request: Request,
         ch = await engine.start(
             db, purpose="new_device", phone_e164=user.phone_e164, channel=body.channel,
             locale=user.preferred_language or "ar", user_id=user.id, ip=ip,
+            sms_hash=_sms_hash(request),
             device_id=dev["id"], idempotency_key=f"lv:{tok['jti']}:{body.channel}",
             payload={"kind": "login", "device": dev, "user_id": str(user.id),
                      "method": tok.get("method")},
@@ -621,7 +633,7 @@ async def social_phone_start(body: SocialPhoneStartIn, request: Request,
                                                         "email_verified", "private", "rt")}}
         ch = await engine.start(
             db, purpose="signup", phone_e164=info.e164, locale=_locale(request, body.locale),
-            ip=_ip(request), device_id=tok["dev"]["id"], idempotency_key=body.idempotency_key,
+            ip=_ip(request), sms_hash=_sms_hash(request), device_id=tok["dev"]["id"], idempotency_key=body.idempotency_key,
             payload=payload, country=info.country)
         return await _otp_started(db, ch)
     except (AuthError, OtpError) as err:
@@ -1042,19 +1054,15 @@ async def phone_change_start(body: PhoneChangeStartIn, request: Request,
                              sid: Optional[UUID] = Depends(get_current_session_id),
                              db: AsyncSession = Depends(get_db)):
     try:
+        # Only a TRUSTED device of the account changes the number (owner,
+        # 01-12): no password is asked — the device proves itself with its
+        # own key (a revoked or unconfirmed device is refused by _caller).
         caller = await _caller(db, request, user_id, sid)
         user = await db.get(User, user_id)
-        reauth = False
-        if body.password:
-            if not verify_password(body.password, user.password_hash):
-                raise AuthError("invalid_credentials", 401)
-            reauth = True
-        if body.signature:
-            await _proof(db, public_key=caller.public_key, device_id=caller.device_id,
-                         purpose="phone_change", nonce=body.nonce, signature=body.signature)
-            reauth = True
-        if not reauth:
+        if not body.signature:
             raise AuthError("reauth_required", 401)
+        await _proof(db, public_key=caller.public_key, device_id=caller.device_id,
+                     purpose="phone_change", nonce=body.nonce, signature=body.signature)
         info = a2.normalize(body.new_phone_e164)
         if user.phone_e164 == info.e164:
             raise AuthError("same_phone", 409)
@@ -1063,7 +1071,7 @@ async def phone_change_start(body: PhoneChangeStartIn, request: Request,
         ch = await engine.start(
             db, purpose="phone_change", phone_e164=info.e164,
             locale=_locale(request, body.locale or user.preferred_language), user_id=user_id,
-            ip=_ip(request), device_id=caller.device_id, idempotency_key=body.idempotency_key,
+            ip=_ip(request), sms_hash=_sms_hash(request), device_id=caller.device_id, idempotency_key=body.idempotency_key,
             payload={"kind": "phone_change", "user_id": str(user_id)}, country=info.country)
         return await _otp_started(db, ch)
     except (AuthError, OtpError) as err:
@@ -1118,7 +1126,7 @@ async def password_forgot(body: ForgotIn, request: Request, db: AsyncSession = D
         ch = await engine.start(
             db, purpose="password_reset", phone_e164=info.e164,
             locale=_locale(request, body.locale or user.preferred_language), user_id=user.id,
-            ip=_ip(request), device_id=device_id, idempotency_key=body.idempotency_key,
+            ip=_ip(request), sms_hash=_sms_hash(request), device_id=device_id, idempotency_key=body.idempotency_key,
             payload={"kind": "password_reset", "user_id": str(user.id)}, country=info.country)
         return await _otp_started(db, ch)
     except (AuthError, OtpError) as err:

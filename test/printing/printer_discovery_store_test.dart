@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -75,8 +76,25 @@ void main() {
       expect(b2.printer!.username, 'u');
       expect(b2.paper, PrintPaper.a4);
       expect(b2.autoCut, isFalse);
-      // Both are remembered on the device for quick reuse.
-      expect((await store.saved()).map((d) => d.id), containsAll([thermal.id, office.id]));
+      // Each branch sees only its own printers (owner, 01-12).
+      expect((await store.saved()).map((d) => d.id), [office.id]);
+      scope = 'org/branch-1';
+      expect((await store.saved()).map((d) => d.id), [thermal.id]);
+      scope = 'org/branch-3';
+      expect(await store.saved(), isEmpty);
+    });
+
+    test('the old shared list: each branch keeps only the printer it chose', () async {
+      SharedPreferences.setMockInitialValues({
+        'flutter.print_saved_printers_v2': jsonEncode([thermal.toJson(), office.toJson()]),
+        'flutter.print_default_v2:org/b1': jsonEncode({'printer': office.toJson(), 'paper': 'a4'}),
+      });
+      var scope = 'org/b1';
+      final store = PrinterStore(scope: () => scope);
+      expect((await store.saved()).map((d) => d.id), [office.id]);
+      expect((await store.saved()).single.username, 'u');
+      scope = 'org/b2';
+      expect(await store.saved(), isEmpty);
     });
 
     test('forgetting a printer clears it as default', () async {

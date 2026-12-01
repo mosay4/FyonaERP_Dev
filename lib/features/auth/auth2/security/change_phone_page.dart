@@ -13,8 +13,8 @@ import '../widgets/auth2_widgets.dart';
 import '../widgets/otp_view.dart';
 import '../widgets/phone_field.dart';
 
-/// Settings → change phone: re-auth (password + this device's key proof) →
-/// new number (must be free) → OTP to the NEW number (WhatsApp first, SMS
+/// Settings → change phone: only from a trusted device of the account (its
+/// own key proves it — no password, owner 01-12) → new number (must be free) → OTP to the NEW number (WhatsApp first, SMS
 /// fallback when the server allows) → swapped only after success.
 class ChangePhonePage extends ConsumerStatefulWidget {
   const ChangePhonePage({super.key});
@@ -24,10 +24,8 @@ class ChangePhonePage extends ConsumerStatefulWidget {
 }
 
 class _ChangePhonePageState extends ConsumerState<ChangePhonePage> {
-  int _step = 0; // 0 password · 1 new number · 2 code · 3 done
-  final _passwordKey = GlobalKey<FormState>();
+  int _step = 1; // 1 new number · 2 code · 3 done
   final _phoneKey = GlobalKey<FormState>();
-  final _password = TextEditingController();
   final _phone = PhoneFieldController();
   OtpChallenge? _challenge;
   bool _busy = false;
@@ -37,7 +35,6 @@ class _ChangePhonePageState extends ConsumerState<ChangePhonePage> {
 
   @override
   void dispose() {
-    _password.dispose();
     _phone.dispose();
     super.dispose();
   }
@@ -56,7 +53,6 @@ class _ChangePhonePageState extends ConsumerState<ChangePhonePage> {
     try {
       final c = await ref.read(auth2ServiceProvider).phoneChangeStart(
             newPhoneE164: phone,
-            password: _password.text,
             idempotencyKey: _idemKey,
           );
       if (!mounted) return;
@@ -70,10 +66,6 @@ class _ChangePhonePageState extends ConsumerState<ChangePhonePage> {
       setState(() {
         _busy = false;
         _error = auth2ErrorTextOf(context, e);
-        // Wrong password → back to the re-auth step.
-        if (e.code == 'invalid_credentials' || e.code == 'invalid_password') {
-          _step = 0;
-        }
       });
     } catch (e) {
       if (!mounted) return;
@@ -113,7 +105,7 @@ class _ChangePhonePageState extends ConsumerState<ChangePhonePage> {
         title: Text(a2(context, 'changePhoneTitle'),
             style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.w700)),
         leading: BackButton(onPressed: () {
-          if (_step == 1 || _step == 2) {
+          if (_step == 2) {
             setState(() {
               _step -= 1;
               _error = null;
@@ -130,8 +122,7 @@ class _ChangePhonePageState extends ConsumerState<ChangePhonePage> {
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 440),
               child: switch (_step) {
-                0 => _reauth(context, current),
-                1 => _newNumber(context),
+                1 => _newNumber(context, current),
                 2 => _code(context),
                 _ => _done(context),
               },
@@ -142,54 +133,19 @@ class _ChangePhonePageState extends ConsumerState<ChangePhonePage> {
     );
   }
 
-  Widget _reauth(BuildContext context, String current) => Form(
-        key: _passwordKey,
+  Widget _newNumber(BuildContext context, String current) => Form(
+        key: _phoneKey,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (current.isNotEmpty)
+            if (current.isNotEmpty) ...[
               Text(
                 a2(context, 'currentPhone', {'phone': '\u2066$current\u2069'}),
                 textAlign: TextAlign.center,
                 style: TextStyle(fontFamily: 'Cairo', color: AppColors.textSecondary),
               ),
-            const SizedBox(height: 8),
-            Text(
-              a2(context, 'changePhoneReauth'),
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                  fontFamily: 'Cairo', fontWeight: FontWeight.w700, color: AppColors.textPrimary),
-            ),
-            const SizedBox(height: 16),
-            Auth2PasswordField(
-              fieldKey: const Key('reauth_password'),
-              controller: _password,
-              hint: a2(context, 'password'),
-              textInputAction: TextInputAction.done,
-              validator: (v) => (v ?? '').isEmpty ? a2(context, 'errPassword') : null,
-            ),
-            if (_error != null) Auth2ErrorBox(_error!),
-            const SizedBox(height: 18),
-            Auth2PrimaryButton(
-              key: const Key('reauth_continue'),
-              label: a2(context, 'continue'),
-              onPressed: () {
-                if (!_passwordKey.currentState!.validate()) return;
-                setState(() {
-                  _error = null;
-                  _step = 1;
-                });
-              },
-            ),
-          ],
-        ),
-      );
-
-  Widget _newNumber(BuildContext context) => Form(
-        key: _phoneKey,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
+              const SizedBox(height: 8),
+            ],
             Text(
               a2(context, 'changePhoneNew'),
               textAlign: TextAlign.center,

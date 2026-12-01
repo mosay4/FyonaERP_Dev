@@ -5,21 +5,25 @@ import 'package:flutter/services.dart';
 
 import '../../../../core/theme/app_colors.dart';
 import '../auth2_models.dart';
+import '../sms/sms_code_listener.dart';
 import '../auth2_strings.dart';
 
 /// Extracts a 6-digit code from pasted text ("Your FYONA code: 123 456").
+/// A whole message works too: a code standing on its own (six digits, not
+/// part of a longer number) wins over other numbers in it ("5 minutes").
 String? extractOtp(String? raw) {
   if (raw == null) return null;
   final digits = StringBuffer();
+  final text = StringBuffer();
   for (final r in raw.runes) {
-    if (r >= 0x30 && r <= 0x39) {
-      digits.writeCharCode(r);
-    } else if (r >= 0x660 && r <= 0x669) {
-      digits.writeCharCode(0x30 + r - 0x660);
-    } else if (r >= 0x6F0 && r <= 0x6F9) {
-      digits.writeCharCode(0x30 + r - 0x6F0);
-    }
+    var c = r;
+    if (r >= 0x660 && r <= 0x669) c = 0x30 + r - 0x660;
+    if (r >= 0x6F0 && r <= 0x6F9) c = 0x30 + r - 0x6F0;
+    text.writeCharCode(c);
+    if (c >= 0x30 && c <= 0x39) digits.writeCharCode(c);
   }
+  final alone = RegExp(r'(?<![0-9A-Za-z+/])\d{6}(?![0-9A-Za-z+/])').firstMatch(text.toString());
+  if (alone != null) return alone.group(0);
   final d = digits.toString();
   final m = RegExp(r'\d{6}').firstMatch(d);
   if (d.length == 6) return d;
@@ -88,10 +92,28 @@ class _OtpViewState extends State<OtpView> {
       if (mounted) setState(() => _now = _clock());
     });
     _schedulePoll(immediate: true);
+    _listenForSms();
+  }
+
+  /// Android: the code SMS fills the boxes and is checked by itself (owner,
+  /// 01-12). iPhone offers it above the keyboard (one-time-code field).
+  void _listenForSms() {
+    if (widget.challenge.channel == 'device') return;
+    unawaited(SmsCodeListener.listen((text) {
+      final code = extractOtp(text);
+      if (code == null || !mounted || _busy || _locked || _expired) return;
+      _ctrl.value = TextEditingValue(
+        text: code,
+        selection: const TextSelection.collapsed(offset: 6),
+      );
+      setState(() => _error = null);
+      unawaited(_submit());
+    }));
   }
 
   @override
   void dispose() {
+    unawaited(SmsCodeListener.stop());
     _ticker?.cancel();
     _poll?.cancel();
     _ctrl.dispose();
@@ -193,6 +215,7 @@ class _OtpViewState extends State<OtpView> {
         _now = _clock();
       });
       _schedulePoll(immediate: true);
+      _listenForSms();
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -357,10 +380,15 @@ class _OtpViewState extends State<OtpView> {
             ),
           ),
         const SizedBox(height: 14),
-        SizedBox(
-          height: 50,
-          child: ElevatedButton(
+        // No fixed height: the button grows with its text (owner, 01-12 —
+        // it showed cut on the phone).
+        ElevatedButton(
             key: const Key('otp_verify'),
+            style: ElevatedButton.styleFrom(
+              minimumSize: const Size.fromHeight(52),
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+              tapTargetSize: MaterialTapTargetSize.padded,
+            ),
             onPressed: (_busy || !inputEnabled || _ctrl.text.length != 6) ? null : _submit,
             child: _busy
                 ? const SizedBox(
@@ -368,10 +396,10 @@ class _OtpViewState extends State<OtpView> {
                     height: 20,
                     child: CircularProgressIndicator(strokeWidth: 2.2))
                 : Text(a2(context, 'otpVerify'),
+                    maxLines: 1,
                     style: const TextStyle(
-                        fontFamily: 'Cairo', fontWeight: FontWeight.w700)),
+                        fontFamily: 'Cairo', fontSize: 15, height: 1.3, fontWeight: FontWeight.w700)),
           ),
-        ),
         const SizedBox(height: 8),
         if (widget.resend != null)
           TextButton(

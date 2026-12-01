@@ -102,6 +102,28 @@ class TestHappyPath:
 
 
 class TestFallback:
+    async def test_whatsapp_blocked_by_meta_goes_to_sms_at_once(self, env):
+        """Meta accepts and drops every message when the account may not
+        send (payment method, owner 01-12): the code goes by SMS at once."""
+        from app.domain.services.otp import providers as prov
+
+        async def blocked():
+            return False
+
+        env.wa.can_send = blocked
+        prov.reset_whatsapp_health()
+        try:
+            cid = await _start(env, sms_hash="AbCdEfGhIj+")
+            await drain(env)
+            ch = await _get(env, cid)
+            assert env.wa.sent == []
+            assert ch.channel == "sms" and ch.sms_sent and ch.status == "fallback_sms"
+            assert ch.wa_error_code == prov.WA_BLOCKED
+            assert len(env.sms.sent) == 1 and env.sms.sent[0]["app_hash"] == "AbCdEfGhIj+"
+        finally:
+            del env.wa.can_send
+            prov.reset_whatsapp_health()
+
     async def test_deadline_without_receipt_falls_back_to_sms_once(self, env):
         cid = await _start(env)
         await drain(env)
@@ -471,7 +493,15 @@ class TestProviders:
         p = SmsToProvider.build_payload("+966501234567", "654321", "ar", "https://cb")
         assert p["to"] == "+966501234567" and p["sender_id"] == "FYONA"
         assert p["callback_url"] == "https://cb" and "654321" in p["message"]
-        assert len(p["message"]) <= 70  # single UCS-2 part
+        # A company message (owner, 01-12): name, the code on its own line,
+        # how long it lasts — at most two UCS-2 parts, even with the hash.
+        lines = p["message"].split("\n")
+        assert lines[0] == "فيونا FYONA" and lines[1].endswith("654321")
+        assert "5 دقائق" in p["message"]
+        h = SmsToProvider.build_payload("+966501234567", "654321", "ar", None, "AbCdEfGhIj+")
+        assert h["message"].endswith("\n\nAbCdEfGhIj+") and len(h["message"]) <= 134
+        en = SmsToProvider.build_payload("+966501234567", "654321", "en", None, "AbCdEfGhIj+")
+        assert "Your verification code: 654321" in en["message"] and len(en["message"]) <= 160
 
     def test_meta_error_classification(self):
         for code in (131026, 131049, 131050, 132001, 100, 190):

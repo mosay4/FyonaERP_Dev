@@ -6261,6 +6261,8 @@
   "branchSelectBankFirst": "اختر البنك أولًا",
   "branchSourceBank": "بنك الفرع المُرسِل",
   "branchReceiverBank": "بنك الفرع المستلم",
+  "branchResetWorking": "نرجّع هذا الفرع جديد",
+  "branchResetWorkingHint": "تنمسح بيانات هذا الفرع بس من جوالك ومن أجهزة موظفيه. باقي الفروع ما تتأثر. لا تقفل التطبيق.",
   "branchResetProgress": "جاري تصفير بيانات هذا الفرع...",
   "branchSenderSection": "الفرع الراسل",
   "branchReceiverSection": "الفرع المستلم",

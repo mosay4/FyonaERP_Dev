@@ -69,6 +69,13 @@ void main() {
     expect(extractOtp('Your FYONA code is 482 913. Do not share it.'), '482913');
     expect(extractOtp('٤٨٢٩١٣'), '482913');
     expect(extractOtp('12'), isNull);
+    // The company SMS (owner, 01-12): the code on its line, minutes after
+    // it, and the Android app hash (which may hold digits) at the end.
+    expect(
+        extractOtp('فيونا FYONA\nرمز التحقق الخاص بك: 482913\n'
+            'صالح لمدة 5 دقائق. لا تشاركه مع أي شخص.\n\nAb3456789Zx'),
+        '482913');
+    expect(extractOtp('FYONA\nYour verification code: 482913\nValid for 5 minutes.\n\n123456789ab'), '482913');
   });
 
   testWidgets('live status: sent → delivered → read, then SMS fallback', (tester) async {
@@ -119,6 +126,22 @@ void main() {
     expect(find.text('Incorrect code'), findsOneWidget);
     final field = tester.widget<TextField>(find.byKey(const Key('otp_input')));
     expect(field.controller!.text, isEmpty);
+  });
+
+  testWidgets('the verify button shows its whole label, even with large text (owner, 01-12)',
+      (tester) async {
+    tester.view.physicalSize = const Size(1080, 2316);
+    tester.view.devicePixelRatio = 3;
+    tester.platformDispatcher.textScaleFactorTestValue = 1.35;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await _pump(tester);
+    final button = tester.getRect(find.byKey(const Key('otp_verify')));
+    final label = tester.getRect(find.descendant(
+        of: find.byKey(const Key('otp_verify')), matching: find.byType(Text)));
+    expect(label.top, greaterThanOrEqualTo(button.top));
+    expect(label.bottom, lessThanOrEqualTo(button.bottom));
+    expect(button.height, greaterThanOrEqualTo(52));
   });
 
   testWidgets('locked challenge disables entry and offers a new code', (tester) async {

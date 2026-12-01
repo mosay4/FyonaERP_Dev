@@ -247,7 +247,15 @@ class PrinterDiscovery {
   // ── Windows spooler ──
   Future<void> _windows(void Function(PrinterDevice) emit) async {
     if (!WindowsSpooler.available) return;
-    for (final name in WindowsSpooler.printers()) {
+    // A printer on a cable (USB) first, then the Windows default: the page
+    // picks it by itself, the merchant does nothing (owner, 01-12).
+    final ports = WindowsSpooler.ports();
+    final byDefault = WindowsSpooler.defaultPrinter();
+    int rank(String n) => WindowsSpooler.isWiredPort(ports[n] ?? '') ? 0 : (n == byDefault ? 1 : 2);
+    final names = [...WindowsSpooler.printers()]..sort((a, b) => rank(a).compareTo(rank(b)));
+    wiredWindows = {for (final n in names) if (rank(n) == 0) n};
+    defaultWindows = byDefault;
+    for (final name in names) {
       final lower = name.toLowerCase();
       // Virtual "printers" that write files are not real printers.
       if (lower.contains('pdf') || lower.contains('xps') ||
@@ -263,6 +271,16 @@ class PrinterDiscovery {
       ));
     }
   }
+
+  /// Windows printers on a cable / the Windows default (last scan).
+  static Set<String> wiredWindows = const {};
+  static String? defaultWindows;
+
+  /// The printer FYONA picks by itself on Windows when none is chosen: the
+  /// one on a cable, else the Windows default.
+  static bool autoPick(PrinterDevice d) =>
+      d.kind == PrinterKind.windows &&
+      (wiredWindows.contains(d.address) || (wiredWindows.isEmpty && d.address == defaultWindows));
 
   static bool _looksThermal(String lower) => const [
         'pos', 'receipt', 'thermal', 'tm-', 'xp-', 'rongta', 'xprinter',

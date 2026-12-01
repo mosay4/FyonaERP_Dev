@@ -41,6 +41,43 @@ abstract final class WindowsSpooler {
     }
   }
 
+  /// Printer name → its port (USB001, LPT1:, IP_192.168.1.5, WSD-…).
+  static Map<String, String> ports() {
+    if (!available) return const {};
+    final needed = calloc<Uint32>();
+    final returned = calloc<Uint32>();
+    const flags = PRINTER_ENUM_LOCAL | PRINTER_ENUM_CONNECTIONS;
+    try {
+      EnumPrinters(flags, nullptr, 5, nullptr, 0, needed, returned);
+      if (needed.value == 0) return const {};
+      final buffer = calloc<Uint8>(needed.value);
+      try {
+        if (EnumPrinters(flags, nullptr, 5, buffer, needed.value, needed, returned) == 0) {
+          return const {};
+        }
+        final infos = buffer.cast<PRINTER_INFO_5>();
+        return {
+          for (var i = 0; i < returned.value; i++)
+            infos[i].pPrinterName.toDartString():
+                infos[i].pPortName == nullptr ? '' : infos[i].pPortName.toDartString(),
+        };
+      } finally {
+        calloc.free(buffer);
+      }
+    } catch (_) {
+      return const {};
+    } finally {
+      calloc.free(needed);
+      calloc.free(returned);
+    }
+  }
+
+  /// Plugged into this PC by cable (a USB / parallel / serial port).
+  static bool isWiredPort(String port) {
+    final p = port.toUpperCase();
+    return p.startsWith('USB') || p.startsWith('LPT') || p.startsWith('COM') || p.startsWith('DOT4');
+  }
+
   /// The Windows default printer, when there is one.
   static String? defaultPrinter() {
     if (!available) return null;

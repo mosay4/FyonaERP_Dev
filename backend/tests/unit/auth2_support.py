@@ -45,9 +45,9 @@ class FakeProvider:
     def configured(self) -> bool:
         return self.enabled
 
-    async def send_code(self, *, to_e164, code, locale, callback_url=None):
+    async def send_code(self, *, to_e164, code, locale, callback_url=None, app_hash=None):
         self.sent.append({"to": to_e164, "code": code, "locale": locale,
-                          "callback_url": callback_url})
+                          "callback_url": callback_url, "app_hash": app_hash})
         if self.results:
             return self.results.pop(0)
         self._n += 1
