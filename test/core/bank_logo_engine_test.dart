@@ -156,6 +156,32 @@ void main() {
       expect(engine.imageOf(scope, 'مصرف الراجحي'), isNotNull);
     });
 
+    test('a logo is refreshed after a month; the old one stays meanwhile', () async {
+      var now = DateTime(2026, 12, 1);
+      final e = BankLogoEngine(
+        remote: remote,
+        filesRoot: () async => Directory('${tmp.path}/clock'),
+        loadAsset: (p) => File(p).readAsString(),
+        clock: () => now,
+      );
+      await e.load();
+      remote.logos['sa-al-rajhi-bank'] = _png(1);
+      await e.ensureNow(scope, 'مصرف الراجحي');
+      final first = e.imageOf(scope, 'مصرف الراجحي')!.file!.path;
+      remote.calls.clear();
+      await e.ensureNow(scope, 'مصرف الراجحي');
+      expect(remote.calls, isEmpty);
+      now = now.add(const Duration(days: 31));
+      remote.logos['sa-al-rajhi-bank'] = null; // nothing new: keep the old
+      await e.ensureNow(scope, 'مصرف الراجحي');
+      expect(remote.calls, ['logo:sa-al-rajhi-bank']);
+      expect(e.imageOf(scope, 'مصرف الراجحي')!.file!.path, first);
+      now = now.add(const Duration(days: 31));
+      remote.logos['sa-al-rajhi-bank'] = _png(9);
+      await e.ensureNow(scope, 'مصرف الراجحي');
+      expect(e.imageOf(scope, 'مصرف الراجحي')!.file!.path, isNot(first));
+    });
+
     test('the cash account never gets a wallet logo', () async {
       await engine.ensureNow(scope, 'كاش');
       expect(engine.appearanceOf(scope, 'كاش'), isNull);

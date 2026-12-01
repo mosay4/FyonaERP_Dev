@@ -119,6 +119,10 @@ class BankLogoEngine extends ChangeNotifier {
   static const retryNone = Duration(days: 7);
   static const retryMiss = Duration(days: 3);
 
+  /// A logo file is asked again after this (banks change seasonal icons);
+  /// the old one stays on screen until the new one arrives.
+  static const refreshLogo = Duration(days: 30);
+
   /// Logos the app ships (the owner's own payment-page pictures).
   static const builtIn = {
     'ye-al-kuraimi-islamic-microfinance-bank': 'assets/images/banks/kuraimi.jpg',
@@ -325,9 +329,12 @@ class BankLogoEngine extends ChangeNotifier {
     final row = _index[instId];
     if (row == null) return true;
     final sha = row['s'] as String?;
-    if (sha != null) return !(_file(sha)?.existsSync() ?? false);
     final t = (row['t'] as num?)?.toInt() ?? 0;
-    return _clock().millisecondsSinceEpoch - t >= retryNone.inMilliseconds;
+    final age = _clock().millisecondsSinceEpoch - t;
+    if (sha != null) {
+      return !(_file(sha)?.existsSync() ?? false) || age >= refreshLogo.inMilliseconds;
+    }
+    return age >= retryNone.inMilliseconds;
   }
 
   Future<BankInstitution?> _lookupRemote(String bankName, Set<String> countries) async {
@@ -356,8 +363,10 @@ class BankLogoEngine extends ChangeNotifier {
     final row = _index[instId];
     if (row != null) {
       final sha = row['s'] as String?;
-      if (sha != null && (_file(sha)?.existsSync() ?? false)) return;
       final t = (row['t'] as num?)?.toInt() ?? 0;
+      if (sha != null && (_file(sha)?.existsSync() ?? false) && now - t < refreshLogo.inMilliseconds) {
+        return;
+      }
       if (sha == null && now - t < retryNone.inMilliseconds) return;
     }
     final remote = _remote;
@@ -373,6 +382,8 @@ class BankLogoEngine extends ChangeNotifier {
       }
       String? sha;
       if (png != null && png.isNotEmpty) sha = await _writeFile(png);
+      // A refresh that finds nothing keeps the verified logo already here.
+      sha ??= _index[instId]?['s'] as String?;
       _index[instId] = {'s': sha, 't': now};
       await _save();
       notifyListeners();

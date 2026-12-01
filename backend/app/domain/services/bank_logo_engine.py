@@ -62,6 +62,8 @@ UA = "Mozilla/5.0 (compatible; FYONA-BankLogo/1.0)"
 LOGO_PX = 192
 RETRY_NONE_S = 7 * 86400
 REFRESH_OK_S = 120 * 86400
+# App icons change with the seasons (national days): refreshed sooner.
+REFRESH_APP_S = 30 * 86400
 MAX_BYTES = 2 * 1024 * 1024
 
 _installed = False
@@ -339,6 +341,19 @@ def normalise(raw: bytes, *, min_px: int = 64) -> Optional[bytes]:
 
 # ───────────────────────── sources ─────────────────────────
 
+VARIANT_WORDS = {
+    "international", "intl", "int", "global", "uk", "hk", "usa", "us", "egypt", "uae", "ksa",
+    "bahrain", "oman", "qatar", "kuwait", "jordan", "lebanon", "iraq", "india", "pakistan",
+    "business", "corporate", "corp", "ecorp", "sme", "biz", "merchant", "merchants", "agent",
+    "agents", "pos", "lite", "kids", "teen", "youth", "junior", "capital", "invest", "trade",
+    "trading", "securities", "academy", "careers", "rewards", "token", "authenticator", "otp",
+    "اعمال", "الاعمال", "شركات", "الشركات", "تجار", "وكيل", "وكلاء", "اكاديمي",
+}
+
+# Words an app name adds to the institution's name without meaning another
+# product («NBK Mobile Banking» is NBK's main app).
+APP_WORDS = {"banking", "bank", "app", "online", "mobile", "net", "plus", "go", "تطبيق", "الجوال"}
+
 PARKED = ("for sale", "domain", "parked", "نطاق متاح", "coming soon", "under construction",
           "just a moment", "attention required", "access denied", "404", "not found")
 
@@ -376,16 +391,22 @@ async def from_appstore(client, e: dict) -> Optional[tuple[bytes, str]]:
             art = r.get("artworkUrl512") or r.get("artworkUrl100")
             if not art:
                 continue
-            rank = pub + t - 0.01 * len(tokens(track))
+            # The main app wins over regional / segment variants
+            # («NBK International», «HSBC HK», «Alinma Business»).
+            variant = sum(1 for w in norm(track).split() if w in VARIANT_WORDS)
+            rank = pub + t - 0.01 * len(tokens(track)) - 0.3 * variant
+            own = {x for n in names for x in tokens(n)}
+            clean = variant == 0 and all(
+                any(tok_sim(x, y) >= 0.9 for y in own) or x in APP_WORDS for x in tokens(track))
             if best is None or rank > best[0]:
-                best = (rank, re.sub(r"/\d+x\d+bb\.(png|jpg)$", "/256x256bb.png", art))
+                best = (rank, re.sub(r"/\d+x\d+bb\.(png|jpg)$", "/256x256bb.png", art), clean)
         if best:
             break
     if not best:
         return None
     got = await _get(client, best[1])
     png = normalise(got[2], min_px=96) if got else None
-    return (png, best[1]) if png else None
+    return (png, best[1], best[2]) if png else None
 
 
 _ICON_RE = re.compile(r"<link\b[^>]*>", re.I)
@@ -483,7 +504,8 @@ async def logo(conn: AsyncConnection, inst_id: str, *, client=None) -> Optional[
     now = _now_us()
     if row is not None:
         age = (now - row["checked_us"]) / 1e6
-        if row["status"] == "ok" and age < REFRESH_OK_S:
+        fresh = REFRESH_APP_S if row["source"] == "appstore" else REFRESH_OK_S
+        if row["status"] == "ok" and age < fresh:
             return {"sha": row["sha"], "png": row["png"], "source": row["source"]}
         if row["status"] == "none" and age < RETRY_NONE_S:
             return None
@@ -519,13 +541,25 @@ async def _discover(e: dict, client=None):
     own = client is None
     client = client or httpx.AsyncClient(timeout=httpx.Timeout(8.0), follow_redirects=False)
     try:
-        for name, source in SOURCES:
+        async def run(source):
             try:
-                got = await source(client, e)
+                return await source(client, e)
             except Exception:
-                got = None
-            if got:
-                return got[0], name, got[1]
+                return None
+
+        app = await run(from_appstore)
+        if app and app[2]:
+            return app[0], "appstore", app[1]
+        # The app is a variant («HSBC UK», «Kuraimi Jawal»): the official
+        # website's own icon first, the app's icon after.
+        site = await run(from_website)
+        if site:
+            return site[0], "website", site[1]
+        if app:
+            return app[0], "appstore", app[1]
+        wiki = await run(from_wikidata)
+        if wiki:
+            return wiki[0], "wikidata", wiki[1]
         return None
     finally:
         if own:
