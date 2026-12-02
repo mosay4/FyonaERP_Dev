@@ -1,3 +1,4 @@
+import 'package:synchronized/synchronized.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 
@@ -40,7 +41,17 @@ class BizCashService {
 
   /// Ensure a cash row exists for every [wanted] currency that is also in
   /// [enabled]. Never resurrects removed currencies, never duplicates.
+  // Two screens may ask at the same moment (setup + banks): one at a time,
+  // so both never see «no cash yet» and create it twice.
+  static final _ensureLock = Lock();
+
   Future<void> ensureCashAccounts(
+    List<String> wanted, {
+    Set<String>? enabled,
+    String userId = '',
+  }) => _ensureLock.synchronized(() => _ensureCashAccounts(wanted, enabled: enabled, userId: userId));
+
+  Future<void> _ensureCashAccounts(
     List<String> wanted, {
     Set<String>? enabled,
     String userId = '',

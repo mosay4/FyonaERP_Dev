@@ -162,8 +162,25 @@ async def get_or_create_default_branch(db: AsyncSession, org_id: UUID) -> Branch
     )).scalar_one_or_none()
     branch = Branch(organization_id=org_id,
                     name=_branch_default_name(org_name), is_default=True)
-    db.add(branch)
-    await db.flush()
+    from sqlalchemy.exc import IntegrityError
+    try:
+        # Two first requests of a new account can arrive together: the
+        # second one uses the branch the first just created (no 500).
+        async with db.begin_nested():
+            db.add(branch)
+            await db.flush()
+    except IntegrityError:
+        existing = (
+            await db.execute(
+                select(Branch)
+                .where(Branch.organization_id == org_id, Branch.is_active.is_(True))
+                .order_by(Branch.is_default.desc(), Branch.created_at.asc())
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        if existing is None:
+            raise
+        return existing
     return branch
 
 

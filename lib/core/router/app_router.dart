@@ -2338,7 +2338,11 @@ class _MainShellState extends ConsumerState<MainShell>
     );
     final currentRoute = GoRouterState.of(context).matchedLocation;
     final isPersonal = isPersonalSectionRoute(currentRoute, preferredUsageMode);
-    final routeSection = currentRoute.routeMode;
+    // Profile and settings are shared by both sections (opened from the
+    // Business top bar too): they never change where the app reopens.
+    final sharedRoute = currentRoute.startsWith('/profile') ||
+        currentRoute.startsWith('/settings');
+    final routeSection = sharedRoute ? null : currentRoute.routeMode;
     if (user != null && routeSection != null) {
       unawaited(SectionHistory.save(user.id, routeSection));
     }

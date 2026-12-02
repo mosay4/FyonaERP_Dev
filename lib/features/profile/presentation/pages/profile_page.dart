@@ -2488,13 +2488,18 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
               }
             }
             if (added.isNotEmpty) {
-              await ref
-                  .read(bizCashServiceProvider)
-                  .ensureCashAccounts(
-                    added.toList(),
-                    enabled: selected,
-                    userId: userId,
-                  );
+              if (ref.read(localBusinessBankingProvider) != null) {
+                // Device ledger: its cash is made on the phone (never twice).
+                await notifier.ensureLocalCash(added);
+              } else {
+                await ref
+                    .read(bizCashServiceProvider)
+                    .ensureCashAccounts(
+                      added.toList(),
+                      enabled: selected,
+                      userId: userId,
+                    );
+              }
               await notifier.load();
             }
           } catch (_) {}

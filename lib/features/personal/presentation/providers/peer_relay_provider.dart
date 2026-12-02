@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../../../core/di/providers.dart' show apiClientProvider;
+import 'package:dio/dio.dart';
 import '../../../../core/services/connectivity_service.dart';
 import '../../../../shared/providers/current_user_provider.dart';
 
@@ -31,9 +32,16 @@ final _peerRelayRuntimeProvider = Provider.autoDispose<void>((ref) {
   var running = false, alive = true, registered = false;
 
   Future<void> cycle() async {
-    final device = await PeerStore.deviceId();
+    var device = await PeerStore.deviceId(user.id);
     if (!registered) {
-      await client.post('/peer-relay/register', data: {'device_id': device});
+      try {
+        await client.post('/peer-relay/register', data: {'device_id': device});
+      } on DioException catch (e) {
+        if (e.response?.statusCode != 403) rethrow;
+        // Another account registered this phone's relay id first.
+        device = await PeerStore.renewDeviceId(user.id);
+        await client.post('/peer-relay/register', data: {'device_id': device});
+      }
       registered = true;
     }
     await _relayAccountTypes(client, device);

@@ -118,3 +118,27 @@ async def test_chat_invoice_message_for_a_device_ledger_business(engine, monkeyp
         await db.commit()
     message = sent.get("message", sent)
     assert message["invoice_number"] == "INV-1"
+
+
+def test_new_accounts_are_device_ledgers_from_the_first_launch(monkeypatch):
+    """Owner, 02-12: every account opened on QA from the cutoff is local."""
+    from datetime import datetime, timezone
+    monkeypatch.setattr(qa_directory, "INVITES", frozenset({"signup-" + "b" * 24 + "@example.test"}))
+    monkeypatch.setenv("FYONA_QA_REMOTE", "1")
+    monkeypatch.delenv("FYONA_QA_LOCAL_NEW_ACCOUNTS_SINCE", raising=False)
+
+    def owner(created, **kw):
+        return SimpleNamespace(id=uuid4(), organization_id=uuid4(), email="someone@gmail.com",
+                               role=kw.get("role", "owner"), status="active", created_at=created)
+
+    new = owner(datetime(2026, 12, 2, 1, 31, tzinfo=timezone.utc))
+    old = owner(datetime(2026, 11, 22, tzinfo=timezone.utc))
+    assert business_local_mode.enabled_for(new)
+    assert not business_local_mode.enabled_for(old)
+    assert not business_local_mode.enabled_for(owner(new.created_at, role="cashier"))
+    monkeypatch.setenv("FYONA_QA_LOCAL_NEW_ACCOUNTS_SINCE", "off")
+    assert not business_local_mode.enabled_for(new)
+    # never outside the disposable QA service
+    monkeypatch.delenv("FYONA_QA_LOCAL_NEW_ACCOUNTS_SINCE")
+    monkeypatch.setattr(qa_directory, "INVITES", frozenset())
+    assert not business_local_mode.enabled_for(new)

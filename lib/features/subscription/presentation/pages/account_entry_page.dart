@@ -108,7 +108,18 @@ class _AccountEntryPageState extends ConsumerState<AccountEntryPage> {
         setState(() => _failed = true);
         return;
       }
-      final business = hasSectionAccess(status, 'business');
+      var business = hasSectionAccess(status, 'business');
+      if (!business && !connectivity.isOnline) {
+        // Offline start: the Personal copy does not know Business; the saved
+        // Business status does (a live denial online still wins).
+        try {
+          final saved = await ref
+              .read(savedBusinessStatusProvider.future)
+              .timeout(const Duration(seconds: 2));
+          business = saved != null && hasSectionAccess(saved, 'business');
+        } catch (_) {}
+        if (!mounted) return;
+      }
       final personal = hasSectionAccess(status, 'personal');
       if (!business && !personal) {
         _go(

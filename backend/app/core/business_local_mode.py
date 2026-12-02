@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import os
+from datetime import datetime, timezone
 from uuid import UUID
 
 from sqlalchemy import select
@@ -43,6 +44,33 @@ def _granted_account(user) -> bool:
     )
 
 
+# Owner, 02-12: on this QA service every account opened from this date on is
+# a device-ledger Business from its very first launch, like the invited ones.
+# Accounts opened earlier keep the path they already have (their server data
+# moves only through the explicit one-time migration). "off" disables it.
+NEW_ACCOUNTS_SINCE_DEFAULT = "2026-12-02T00:00:00+00:00"
+
+
+def _new_account(user) -> bool:
+    if not qa_directory.INVITES or os.getenv("FYONA_QA_REMOTE") != "1":
+        return False
+    raw = os.getenv("FYONA_QA_LOCAL_NEW_ACCOUNTS_SINCE", NEW_ACCOUNTS_SINCE_DEFAULT).strip()
+    if raw.lower() in ("", "0", "off"):
+        return False
+    try:
+        since = datetime.fromisoformat(raw)
+    except ValueError:
+        return False
+    created = getattr(user, "created_at", None)
+    if not isinstance(created, datetime):
+        return False
+    if created.tzinfo is None:
+        created = created.replace(tzinfo=timezone.utc)
+    if since.tzinfo is None:
+        since = since.replace(tzinfo=timezone.utc)
+    return created >= since
+
+
 def enabled_for(user) -> bool:
     return (
         ENABLED
@@ -50,7 +78,8 @@ def enabled_for(user) -> bool:
         and getattr(user, "role", None) == "owner"
         and getattr(user, "status", "active") == "active"
         and (getattr(user, "email", None) in qa_directory.INVITES
-             or _granted_account(user))
+             or _granted_account(user)
+             or _new_account(user))
     )
 
 

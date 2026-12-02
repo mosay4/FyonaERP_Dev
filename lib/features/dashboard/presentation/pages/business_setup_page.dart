@@ -12,8 +12,9 @@ import '../../../../core/services/currency/business_currency_scope.dart'
 import '../../../../core/services/currency/enabled_currencies_service.dart'
     show defaultCurrenciesForCountry;
 import '../../../../shared/providers/current_user_provider.dart';
+import '../../../business_banks/presentation/providers/local_business_banking.dart';
 import '../../../business_banks/presentation/providers/business_banks_providers.dart'
-    show bizCashServiceProvider;
+    show bizCashServiceProvider, localCashWarmupProvider;
 import '../../../personal/domain/services/personal_country_cash.dart' show countryOfPhone;
 import '../../../../core/theme/app_colors.dart';
 import '../../../auth/presentation/providers/auth_provider.dart';
@@ -195,10 +196,16 @@ class _BusinessSetupPageState extends ConsumerState<BusinessSetupPage> {
       final iso = countryOfPhone(user?.phone);
       if (iso == null || uid.isEmpty) return;
       await ensureBizCountryDefaults(iso, uid);
-      final enabled = await loadBizEnabledCurrencies(uid);
-      await ref
-          .read(bizCashServiceProvider)
-          .ensureCashAccounts(defaultCurrenciesForCountry(iso), enabled: enabled);
+      if (ref.read(localBusinessBankingProvider) != null) {
+        // Device ledger: its own cash (one per currency, never twice) is
+        // made on the phone by the branch warm-up.
+        ref.invalidate(localCashWarmupProvider);
+      } else {
+        final enabled = await loadBizEnabledCurrencies(uid);
+        await ref
+            .read(bizCashServiceProvider)
+            .ensureCashAccounts(defaultCurrenciesForCountry(iso), enabled: enabled);
+      }
       ref.invalidate(bizEnabledCurrenciesProvider);
     } catch (_) {}
   }

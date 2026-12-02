@@ -21,13 +21,27 @@ class PeerStore {
   final _lock = Lock();
 
   /// One id per install, shared by Business and Personal.
-  static Future<String> deviceId() async {
+  /// This install's relay id for [userId]. The server binds a relay id to
+  /// one account for good, so every account signed in on this phone keeps
+  /// its own. The id from before (one per install) stays the first choice:
+  /// the account that registered it keeps what is waiting for it.
+  static Future<String> deviceId(String userId) async {
     final prefs = await SharedPreferences.getInstance();
-    var id = prefs.getString('peer_device_id_v1');
+    final key = 'peer_device_id_v2:$userId';
+    var id = prefs.getString(key);
     if (id == null) {
-      id = const Uuid().v4();
-      await prefs.setString('peer_device_id_v1', id);
+      id = prefs.getString('peer_device_id_v1') ?? const Uuid().v4();
+      await prefs.setString(key, id);
     }
+    return id;
+  }
+
+  /// The relay said this id belongs to another account (a different account
+  /// used this phone before): this account gets a fresh one.
+  static Future<String> renewDeviceId(String userId) async {
+    final prefs = await SharedPreferences.getInstance();
+    final id = const Uuid().v4();
+    await prefs.setString('peer_device_id_v2:$userId', id);
     return id;
   }
 
