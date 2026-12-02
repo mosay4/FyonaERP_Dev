@@ -1,4 +1,5 @@
 import '../../../../core/media/media_store.dart';
+import '../../../../core/update/pre_migration_copy.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -124,6 +125,7 @@ final class DirectoryDatabase {
     }
     final rawKey = key;
     await root.create(recursive: true);
+    await PreMigrationCopy.beforeOpen(path, _schemaVersion);
     final db = await io.synchronized(
       () => (factory ?? _factory).openDatabase(
         path,
@@ -253,6 +255,7 @@ final class DirectoryDatabase {
         ),
       ),
     );
+    await PreMigrationCopy.afterOpen(path, _schemaVersion);
     return DirectoryDatabase._(workspace, db, io);
   });
 

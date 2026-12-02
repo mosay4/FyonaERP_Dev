@@ -120,6 +120,8 @@ jobs:
         run: flutter analyze --no-fatal-infos --no-fatal-warnings lib
       - name: Two-device sync and conflict rules
         run: flutter test --no-pub $QA_DEFINES test/business_sync_engine_test.dart
+      - name: Update management (optional/forced, offline, what's new once, package checksum, data kept)
+        run: flutter test --no-pub $QA_DEFINES test/update
 
   regression:
     name: Full regression suite (Linux)
@@ -266,6 +268,8 @@ jobs:
           backend/tests/unit/test_sara_tool_contract.py
           backend/tests/unit/test_business_sara_device.py
           backend/tests/unit/test_falcon_device_dataset.py
+          backend/tests/unit/test_app_updates.py
+          backend/tests/unit/test_admin_center.py
 
   android:
     name: Android build

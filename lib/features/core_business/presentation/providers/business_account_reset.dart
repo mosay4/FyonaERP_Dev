@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import '../../../../core/backup/backup_providers.dart';
+import '../../../../core/update/pre_migration_copy.dart';
 import '../../../../core/utils/document_number.dart';
 import '../../../branches/data/branch_api.dart';
 import '../../data/local_directory/directory_database.dart';
@@ -52,6 +53,8 @@ Future<BusinessResetResult> resetBusinessAccount(BackupRead read) async {
       final root = await businessDirectoryRoot();
       final registry = File('${root.path}/imports/${scope.workspace.storageId}.sqlite');
       if (await registry.exists()) await registry.delete();
+      // The copy kept before the last schema upgrade holds pre-reset data.
+      await PreMigrationCopy.discard(DirectoryDatabase.filePath(root, scope.workspace));
     } catch (_) {}
     if (space != null) await coordinator.startNewSet(space.id);
   }

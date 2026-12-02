@@ -31,6 +31,7 @@ import '../../features/employees/presentation/providers/employee_providers.dart'
 import '../../features/employees/presentation/widgets/employee_feature_gate.dart';
 import '../../features/profile/presentation/pages/business_backup_page.dart';
 import '../../features/branches/data/branch_scope.dart';
+import '../update/update_gate.dart';
 import '../../shared/providers/current_user_provider.dart';
 import '../../shared/widgets/double_back_to_exit.dart';
 import 'shell_keys.dart';
@@ -2035,6 +2036,14 @@ class _MainShellState extends ConsumerState<MainShell>
       },
       fireImmediately: true,
     );
+    // Update management (round 2): «what's new» once per version, then the
+    // optional / forced offer. Runs after the first frame and fails soft —
+    // offline or a server error never blocks anything.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      listenPlayDownloads(null, context);
+      unawaited(runUpdateGate(context, ref));
+    });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !ref.read(authProvider).isAuthenticated) return;
       try {

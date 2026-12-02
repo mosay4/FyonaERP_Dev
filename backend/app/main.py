@@ -60,6 +60,7 @@ from .api.v1.personal_finance import router as personal_finance_router
 from .api.v1.backups import router as backups_router
 from .api.v1.admin import router as admin_router
 from .api.v1.admin_center import router as admin_center_router
+from .api.v1.app_updates import router as app_updates_router
 from .api.v1.debug import router as debug_router
 from .api.v1.notifications import router as notifications_router
 from .api.v1.merchant_links import router as merchant_links_router
@@ -421,6 +422,7 @@ app.include_router(admin_personal_router, prefix=settings.API_PREFIX, tags=["Adm
 app.include_router(personal_finance_router, prefix=settings.API_PREFIX, tags=["Personal Finance"], dependencies=_personal_maint)
 app.include_router(backups_router, prefix=settings.API_PREFIX, tags=["Backups"], dependencies=_personal_maint)
 app.include_router(admin_center_router, prefix=settings.API_PREFIX, tags=["Admin"])
+app.include_router(app_updates_router, prefix=settings.API_PREFIX, tags=["Updates"])
 app.include_router(admin_router, prefix=settings.API_PREFIX, tags=["Admin"])
 app.include_router(debug_router, prefix=f"{settings.API_PREFIX}/debug", tags=["Debug"])
 app.include_router(notifications_router, prefix=settings.API_PREFIX, tags=["Notifications"])

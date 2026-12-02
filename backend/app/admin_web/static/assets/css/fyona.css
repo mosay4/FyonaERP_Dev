@@ -525,3 +525,6 @@ textarea.form-control { min-height: 96px; resize: vertical; }
 .d-flex > .form-control, .d-flex > .form-select { flex: 1 1 120px; min-width: 0; width: auto; }
 input[type="date"].form-control, input[type="month"].form-control { min-width: 0; }
 @media (max-width: 1023px) { .card-body > .ms-auto.d-flex { width: 100%; margin-inline-start: 0; } }
+/* Rollout meter */
+.fy-meter { width: 80px; height: 8px; border-radius: 4px; background: var(--surface-3); overflow: hidden; }
+.fy-meter span { display: block; height: 100%; border-radius: 4px; background: linear-gradient(90deg, var(--gold), var(--brand)); }
