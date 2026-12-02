@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fyona_flutter/core/database/database_helper.dart';
@@ -10,13 +11,17 @@ void main() {
   setUpAll(() {
     sqfliteFfiInit();
     databaseFactory = databaseFactoryFfi;
+    // Own file: test files run in parallel and the shared default
+    // fyona_erp.db was locked by another one ("database is locked").
+    DatabaseHelper.debugDatabasePath =
+        '${Directory.systemTemp.createTempSync('fy-pcache').path}/fyona_erp.db';
   });
 
   setUp(() async {
     try {
       await DatabaseHelper.close();
     } catch (_) {}
-    final path = '${await getDatabasesPath()}/fyona_erp.db';
+    final path = DatabaseHelper.debugDatabasePath!;
     final db = await databaseFactory.openDatabase(path);
     await resetPersonalLedger();
     await db.close();
