@@ -538,6 +538,24 @@ class BranchApi {
     });
   }
 
+  /// A new account has no branch chosen yet, so Business would run without
+  /// its signed branch context — the old server path (one SAR cash, the old
+  /// backup screen, «بيانات الأعمال تُحفظ على أجهزتك فقط»). Chooses the
+  /// account's own default branch once. True when it chose one.
+  Future<bool> ensureSelected() async {
+    if (BranchScope.branchId != null ||
+        BranchScope.allMode ||
+        (BranchScope.token ?? '').isNotEmpty) {
+      return false;
+    }
+    try {
+      await _select(all: false).timeout(const Duration(seconds: 8));
+      return BranchScope.branchId != null;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<Map<String, dynamic>> select({
     String? branchId,
     bool all = false,

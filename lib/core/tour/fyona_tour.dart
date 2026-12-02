@@ -32,7 +32,9 @@ class TourAnchor extends StatefulWidget {
     return box.localToGlobal(Offset.zero) & box.size;
   }
 
-  /// Scrolls [id] into view (a button below the fold) before it is shown.
+  /// Scrolls [id] into view (a button below the fold) before it is shown,
+  /// then waits until it stands still: a side menu still sliding in or a
+  /// row still growing would put the spotlight off the button (owner, 02-12).
   static Future<void> reveal(String id) async {
     final ctx = _keys[id]?.currentContext;
     if (ctx == null || !ctx.mounted) return;
@@ -40,6 +42,25 @@ class TourAnchor extends StatefulWidget {
       await Scrollable.ensureVisible(ctx,
           alignment: .4, duration: const Duration(milliseconds: 450), curve: Curves.easeInOutCubic);
     } catch (_) {}
+    await settled(id);
+  }
+
+  /// The same, whole, on-screen rect twice in a row (≤ 3 s).
+  static Future<Rect?> settled(String id) async {
+    Rect? last;
+    for (var i = 0; i < 25; i++) {
+      final r = rectOf(id);
+      final ctx = _keys[id]?.currentContext;
+      final screen = ctx == null || !ctx.mounted ? null : MediaQuery.maybeSizeOf(ctx);
+      final whole = r != null &&
+          r.height >= 20 &&
+          r.width >= 20 &&
+          (screen == null || (r.left >= -1 && r.right <= screen.width + 1 && r.top >= 0 && r.bottom <= screen.height));
+      if (whole && last != null && (r.topLeft - last.topLeft).distance < .5 && r.size == last.size) return r;
+      last = whole ? r : null;
+      await Future<void>.delayed(const Duration(milliseconds: 120));
+    }
+    return null;
   }
 
   @override
@@ -120,7 +141,7 @@ abstract final class FyonaTour {
       if (!await _settled(context)) return false;
       if (requireAnchor != null) {
         await TourAnchor.reveal(requireAnchor);
-        if (!context.mounted || TourAnchor.rectOf(requireAnchor) == null) return false;
+        if (!context.mounted || await TourAnchor.settled(requireAnchor) == null) return false;
       }
       final seen = await Navigator.of(context, rootNavigator: true).push<bool>(
         PageRouteBuilder<bool>(

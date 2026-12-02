@@ -2223,6 +2223,11 @@ class _MainShellState extends ConsumerState<MainShell>
           );
           if (!mounted) return;
           if (resumed) ref.read(branchEpochProvider.notifier).state++;
+        } else if (ref.read(connectivityServiceProvider).isOnline &&
+            !ref.read(branchSwitchingProvider) &&
+            await ref.read(branchApiProvider).ensureSelected()) {
+          if (!mounted) return;
+          ref.read(branchEpochProvider.notifier).state++;
         }
         final org = BranchScope.organizationId;
         final settings = await ref.read(projectSettingsApiProvider).load();

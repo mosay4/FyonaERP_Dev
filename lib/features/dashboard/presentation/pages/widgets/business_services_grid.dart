@@ -90,57 +90,31 @@ class BusinessServicesGrid extends ConsumerWidget {
           detailColor: AppColors.primary,
         );
       case 'bizWarehouse':
-        // Clear storage box/crate (tape + label), same stroke language.
+        // Inventory (owner, 02-12): a warehouse with a parcel in its door.
         return TwoToneIcon(
           data: const TwoToneIconData(
-            outline: HugeIcons.strokeRoundedDeliveryBox01,
+            outline: HugeIcons.strokeRoundedWarehouse,
+            detail: HugeIcons.strokeRoundedPackage,
+            detailScale: 0.34,
+            detailOffsetY: 3.5,
           ),
           size: 32,
           outlineColor: AppColors.textSecondary,
           detailColor: AppColors.primary,
         );
       case 'bizExpenses':
-        // Financial FLOW: green arrow IN (income) + red arrow OUT (expense)
-        // around a theme-adaptive money mark. The arrows keep their
-        // semantic colors in both themes; the rest follows the theme.
-        final dark = Theme.of(context).brightness == Brightness.dark;
-        final inColor = dark
-            ? const Color(0xFF66BB6A)
-            : const Color(0xFF2E7D32);
-        final outColor = dark
-            ? const Color(0xFFEF5350)
-            : const Color(0xFFC62828);
-        return SizedBox(
-          width: 32,
-          height: 32,
-          child: Stack(
-            alignment: Alignment.center,
-            children: [
-              Transform.translate(
-                offset: const Offset(-8, 2),
-                child: HugeIcon(
-                  icon: HugeIcons.strokeRoundedArrowDown02,
-                  color: inColor,
-                  size: 18,
-                  strokeWidth: 1.8,
-                ),
-              ),
-              Transform.translate(
-                offset: const Offset(8, -2),
-                child: HugeIcon(
-                  icon: HugeIcons.strokeRoundedArrowUp02,
-                  color: outColor,
-                  size: 18,
-                  strokeWidth: 1.8,
-                ),
-              ),
-              HugeIcon(
-                icon: HugeIcons.strokeRoundedDollar01,
-                color: AppColors.textSecondary,
-                size: 13,
-              ),
-            ],
+        // Expense / income: a wallet with money going in and out.
+        return TwoToneIcon(
+          data: const TwoToneIconData(
+            outline: HugeIcons.strokeRoundedWallet02,
+            detail: HugeIcons.strokeRoundedArrowDataTransferVertical,
+            detailScale: 0.36,
+            detailOffsetX: -1,
+            detailOffsetY: 1.5,
           ),
+          size: 32,
+          outlineColor: AppColors.textSecondary,
+          detailColor: AppColors.primary,
         );
       case 'bizReconcile':
         return TwoToneIcon(
@@ -150,21 +124,27 @@ class BusinessServicesGrid extends ConsumerWidget {
           detailColor: AppColors.primary,
         );
       case 'bizInvoices':
+        // All invoices: a stack of papers with the money mark.
         return TwoToneIcon(
-          data: TwoToneIcons.invoice,
+          data: const TwoToneIconData(
+            outline: HugeIcons.strokeRoundedFiles02,
+            detail: HugeIcons.strokeRoundedDollar01,
+            detailScale: 0.32,
+            detailOffsetX: 1.5,
+            detailOffsetY: 2,
+          ),
           size: 32,
           outlineColor: AppColors.textSecondary,
           detailColor: AppColors.primary,
         );
       case 'bizTransactions':
-        // Financial transactions log: a ledger book with the money mark —
-        // visually unrelated to the expense/income flow arrows.
+        // Transactions: a receipt with money moving both ways.
         return TwoToneIcon(
           data: const TwoToneIconData(
-            outline: HugeIcons.strokeRoundedBook02,
-            detail: HugeIcons.strokeRoundedDollar01,
-            detailScale: 0.34,
-            detailOffsetY: -2,
+            outline: HugeIcons.strokeRoundedReceiptText,
+            detail: HugeIcons.strokeRoundedExchange01,
+            detailScale: 0.36,
+            detailOffsetY: 2,
           ),
           size: 32,
           outlineColor: AppColors.textSecondary,

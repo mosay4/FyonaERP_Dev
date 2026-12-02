@@ -1,3 +1,5 @@
+import '../../../branches/data/branch_api.dart' show branchApiProvider;
+import '../../../branches/data/branch_epoch.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -168,6 +170,10 @@ class _BusinessSetupPageState extends ConsumerState<BusinessSetupPage> {
         final sp = await SharedPreferences.getInstance();
         if (_activity != null) await sp.setString('biz_setup_activity', _activity!);
       } catch (_) {}
+      // The cash goes to the branch's device ledger, never the old server path.
+      if (await ref.read(branchApiProvider).ensureSelected()) {
+        ref.read(branchEpochProvider.notifier).state++;
+      }
       await _seedCountryCurrencies();
       await ref.read(dioProvider).post('/subscription/business-setup/complete');
       ref.invalidate(subscriptionStatusProvider);

@@ -30,9 +30,11 @@ Future<void> seedPersonalCountryCash({
   required Future<void> Function(List<String> currencies, Set<String> enabled)
   ensure,
 }) async {
+  if (userId.trim().isEmpty) return;
   final iso = countryOfPhone(phone);
-  if (iso == null || userId.trim().isEmpty) return;
-  await ensureCountryDefaults(iso, userId);
+  if (iso != null) await ensureCountryDefaults(iso, userId);
+  // Every currency of the personal customization has its cash (owner,
+  // 02-12: the cash currencies match the profile's currencies).
   final enabled = await loadEnabledCurrencies(userId);
-  await ensure(defaultCurrenciesForCountry(iso), enabled);
+  await ensure(enabled.toList(), enabled);
 }

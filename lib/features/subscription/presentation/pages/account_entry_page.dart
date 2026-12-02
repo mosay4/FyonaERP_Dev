@@ -1,3 +1,5 @@
+import '../../../branches/data/branch_api.dart' show branchApiProvider;
+import '../../../branches/data/branch_epoch.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -134,6 +136,11 @@ class _AccountEntryPageState extends ConsumerState<AccountEntryPage> {
         business: business,
         personal: personal,
       );
+      if (!mounted) return;
+      if (mode == 'business' && await ref.read(branchApiProvider).ensureSelected()) {
+        if (!mounted) return;
+        ref.read(branchEpochProvider.notifier).state++;
+      }
       if (!mounted) return;
       await ref.read(authProvider.notifier).setUsageMode(mode);
       if (!mounted) return;
