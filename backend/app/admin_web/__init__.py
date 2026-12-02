@@ -21,6 +21,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import secrets
 import time
 from pathlib import Path
@@ -184,9 +185,33 @@ def mount_admin_web(app: FastAPI) -> None:
     async def _root():
         return RedirectResponse(PREFIX + "/", status_code=308)
 
+    _stamp_cache: dict = {}
+
+    def _stamped_index() -> str:
+        """index.html with ?v=<content hash> on every local asset, so a phone
+        that cached yesterday's CSS/JS (max-age 1 day) fetches the new ones
+        right after a deploy instead of showing an unstyled page."""
+        html = (STATIC / "index.html").read_text(encoding="utf-8")
+
+        def stamp(m):
+            rel = m.group(2)
+            f = STATIC / rel
+            try:
+                st = f.stat()
+                key = (rel, st.st_mtime_ns, st.st_size)
+                v = _stamp_cache.get(key)
+                if v is None:
+                    v = hashlib.sha256(f.read_bytes()).hexdigest()[:10]
+                    _stamp_cache[key] = v
+            except OSError:
+                return m.group(0)
+            return f'{m.group(1)}{rel}?v={v}"'
+
+        return re.sub(r'((?:href|src)=")(assets/[^"?#]+)"', stamp, html)
+
     @app.get(PREFIX + "/", include_in_schema=False)
     async def _index():
-        return _no_store(FileResponse(STATIC / "index.html"))
+        return _no_store(Response(_stamped_index(), media_type="text/html; charset=utf-8"))
 
     @app.get(PREFIX + "/assets/{path:path}", include_in_schema=False)
     async def _asset(path: str):
