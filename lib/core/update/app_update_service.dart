@@ -226,6 +226,11 @@ final appUpdateServiceProvider = Provider<AppUpdateService>((ref) {
 
 /// Google Play In-App Updates (Android). Every call fails soft: an install
 /// that did not come from Play simply reports «not available».
+///
+/// The native side (AppUpdateChannel.kt + com.google.android.play:app-update)
+/// is in commit 5607b89 and is off for now: it adds ~48 KB and the APK size
+/// guard (36,000,000 bytes) is the owner's decision. Without it every call
+/// returns «not available» and Android uses the store link instead.
 class PlayInAppUpdate {
   static const channel = MethodChannel('fyona/app_update');
 

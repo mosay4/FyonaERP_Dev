@@ -118,8 +118,6 @@ dependencies {
     // Required by Flutter engine when minification is enabled (SplitCompat);
     // feature-delivery is the modern replacement for the discontinued play:core
     implementation("com.google.android.play:feature-delivery:2.1.0")
-    // In-App Updates: optional (flexible) and forced (immediate) from Google Play.
-    implementation("com.google.android.play:app-update:2.1.0")
     // Kept (harmless): previously required by the removed AlarmActivity.
     implementation("androidx.appcompat:appcompat:1.7.0")
     // Required for BiometricPrompt (fingerprint authentication)

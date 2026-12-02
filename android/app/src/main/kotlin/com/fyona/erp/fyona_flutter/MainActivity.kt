@@ -424,8 +424,6 @@ class MainActivity : FlutterFragmentActivity() {
         super.configureFlutterEngine(flutterEngine)
         // Trusted-device key pair (Android Keystore, StrongBox/TEE).
         DeviceKeyChannel.register(this, flutterEngine.dartExecutor.binaryMessenger)
-        // Google Play In-App Updates (optional = flexible, forced = immediate).
-        AppUpdateChannel.register(this, flutterEngine.dartExecutor.binaryMessenger)
         ExitDiagnostics.register(this, flutterEngine.dartExecutor.binaryMessenger)
         // Free space before large restores; streamed save of large backups.
         StorageSpaceChannel.register(this, flutterEngine.dartExecutor.binaryMessenger)
