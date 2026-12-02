@@ -11,7 +11,7 @@ const PROVIDER = { google: ["Google", "brand-google"], apple: ["Apple", "brand-a
 function providerBadge(p) { const [t, ic] = PROVIDER[(p || "email").toLowerCase()] || [p, "user"]; return `<span class="badge bg-secondary-lt">${icon(ic)} ${esc(t)}</span>`; }
 
 Pages.customers = {
-  title: "العملاء", pre: "البحث والملفات ومركز التحقق",
+  title: "العملاء", pre: "البحث والملفات وإشعارات التحقق",
   async render(c, args, sub) {
     if (sub && sub[0]) return renderCustomer(c, sub[0], args.tab || "profile");
     const q = args.q || "";
@@ -77,10 +77,12 @@ async function renderCustomer(c, id, tab) {
           <span>${providerBadge(u.auth_provider)}</span>
         </div>
       </div>
-      <div class="text-center px-3">${u.live_otp ? `<a href="#/customers/${id}?tab=otp" class="btn btn-success">${icon("shield-check", "me-1")}${u.live_otp} كود ساري الآن</a>` : `<span class="fy-muted small">لا يوجد كود تحقق ساري</span>`}</div>
+      <div class="fy-hero-side">${u.live_otp ? `<a href="#/customers/${id}?tab=otp" class="btn btn-success">${icon("shield-check", "me-1")}${u.live_otp} كود ساري الآن</a>` : `<span class="fy-muted small">لا يوجد كود تحقق ساري</span>`}
+        ${needsActivation(u) ? `<button class="btn btn-primary" data-activate>${icon("user-check", "me-1")}تفعيل الحساب</button>` : ""}</div>
     </div></div>
-    ${tabs("custTabs", [["profile", "الملف", "user"], ["sub", "الاشتراك", "receipt"], ["devices", `الأجهزة (${(u.devices || []).length})`, "devices"], ["otp", "مركز التحقق", "shield-check"], ["actions", "إجراءات", "settings"]], tab)}
+    ${tabs("custTabs", [["profile", "الملف", "user"], ["sub", "الاشتراك", "receipt"], ["devices", `الأجهزة (${(u.devices || []).length})`, "devices"], ["otp", "إشعارات التحقق", "shield-check"], ["actions", "إجراءات", "settings"]], tab)}
     <div id="custPanel"></div>`;
+  bindActivate(u);
   const show = (t) => { stopOtpTimer(); history.replaceState(null, "", `#/customers/${id}?tab=${t}`); custPanel(u, t); };
   onTabs("custTabs", show);
   custPanel(u, tab);
@@ -130,16 +132,17 @@ function custPanel(u, t) {
         <td class="small">${fmtDT(d.last_seen)}</td></tr>`).join("")}</tbody></table></div>` : empty("لا توجد أجهزة", "device-mobile-off"));
   } else if (t === "otp") {
     p.innerHTML = `<div class="alert alert-info">${icon("info-circle", "me-1")}
-      إذا طلب العميل كود التحقق ولم يصله عبر واتساب أو الرسائل النصية، يظهر طلبه هنا بتاريخه ووقته. اضغط «إظهار الكود» وأعطه الكود ليُدخله في التطبيق خلال صلاحيته (5 دقائق). كل إظهار يُسجَّل.</div>
+      طلبات كود هذا العميل فقط، بتاريخها ووقتها. بعد التأكد من هويته: «إظهار الكود» وأعطه إياه، أو «تفعيل الحساب» فيكمل التطبيق التحقق بنفسه دون أن يُدخل شيئاً. كل إظهار وكل تفعيل يُسجَّل.</div>
+      ${needsActivation(u) ? `<div class="fy-activate"><div>${icon("user-check")}<b>الحساب بانتظار التحقق</b><span class="fy-muted small">يُعتمد الكود الساري مباشرة على جهاز العميل</span></div><button class="btn btn-primary" data-activate>${icon("user-check", "me-1")}تفعيل الحساب واعتماد الكود</button></div>` : ""}
       <div class="card"><div class="card-header"><h3 class="card-title">طلبات الكود</h3><div class="card-actions"><span class="small fy-muted" id="otpTick">تحديث تلقائي كل 10 ثوانٍ</span></div></div><div id="otpList">${loading()}</div></div>`;
     const load = async () => {
       try {
         const d = D(await api(`admin/customers/${u.id}/otp`));
-        $("#otpList") && ($("#otpList").innerHTML = otpTable(d.requests || [], false));
+        $("#otpList") && ($("#otpList").innerHTML = otpTable(d.requests || []));
         bindReveal();
       } catch (e) { $("#otpList") && ($("#otpList").innerHTML = `<div class="card-body">${errorBox(e)}</div>`); }
     };
-    load(); otpTimer = setInterval(load, 10000);
+    bindActivate(u); load(); otpTimer = setInterval(load, 10000);
   } else if (t === "actions") {
     p.innerHTML = card("إجراءات الحساب", `<div class="d-flex flex-wrap gap-2">
       ${u.email_verified ? "" : `<button class="btn btn-success" id="acVerify">${icon("circle-check", "me-1")}اعتماد الحساب (دخول دون كود البريد)</button>`}
@@ -158,12 +161,11 @@ const DELIVERY = { delivered: ["وصل", "green", "checks"], read: ["قُرئ", 
 function deliveryBadge(r) { const [t, c, ic] = DELIVERY[r.delivery] || DELIVERY[r.status] || [r.delivery || r.status, "secondary", "point"]; return `<span class="badge bg-${c}-lt">${icon(ic)} ${esc(t)}</span>`; }
 function channelLabel(r) { return ({ whatsapp: `${icon("brand-whatsapp")} واتساب`, sms: `${icon("message")} SMS`, device: `${icon("device-mobile")} جهاز موثوق` }[r.channel] || esc(r.channel)) + (r.sms_sent ? ` <span class="small fy-muted">+ SMS</span>` : ""); }
 
-function otpTable(rows, withCustomer) {
+function otpTable(rows) {
   if (!rows.length) return `<div class="card-body">${empty("لا توجد طلبات كود", "shield")}</div>`;
   return `<div class="table-responsive"><table class="table table-vcenter card-table mb-0"><thead><tr>
-    ${withCustomer ? "<th>العميل</th>" : ""}<th>التاريخ</th><th>الوقت</th><th>الغرض</th><th>القناة</th><th>التوصيل</th><th>المحاولات</th><th>الصلاحية</th><th></th></tr></thead><tbody>
+    <th>التاريخ</th><th>الوقت</th><th>الغرض</th><th>القناة</th><th>التوصيل</th><th>المحاولات</th><th>الصلاحية</th><th></th></tr></thead><tbody>
     ${rows.map((r) => `<tr class="${r.live ? "otp-live" : ""}">
-      ${withCustomer ? `<td>${r.customer ? `<a href="#/customers/${r.user_id}?tab=otp"><b>${esc(r.customer.name)}</b></a><div class="small mono fy-muted">${esc(r.customer.fyona_id || "")}</div>` : `<span class="fy-muted">تسجيل جديد</span>`}<div class="small ltr fy-muted">${esc(r.phone || "")}</div></td>` : ""}
       <td>${fmtDate(r.created_at)}</td><td class="fw-bold">${fmtTime(r.created_at)}</td>
       <td>${esc(r.purpose_ar)}</td><td>${channelLabel(r)}</td><td>${deliveryBadge(r)}${r.whatsapp_error ? `<div class="small text-danger mono">${esc(r.whatsapp_error)}</div>` : ""}</td>
       <td>${r.attempts}/${r.max_attempts}</td>
@@ -187,23 +189,18 @@ function bindReveal() {
   })));
 }
 
-/* Global verification center: every code request, newest first. */
-let otpFilter = "all";
-Pages.otp = {
-  title: "مركز التحقق", pre: "طلبات أكواد OTP لكل العملاء",
-  async render(c) {
-    c.innerHTML = `<div class="alert alert-info">${icon("lifebuoy", "me-1")}
-      عند تعطل مزود واتساب أو الرسائل النصية تظهر الطلبات هنا مباشرة بتاريخها ووقتها (بتوقيت اليمن، 12 ساعة). اضغط «إظهار الكود» لتعطيه للعميل ويدخل بشكل سليم.</div>
-      <div class="card"><div class="card-header">${tabs("otpTabs", [["all", "الكل", "list"], ["failed", "لم تصل", "alert-triangle"], ["live", "السارية الآن", "clock-play"]], otpFilter).replace("mb-3", "card-header-tabs")}
-        <div class="card-actions"><span class="small fy-muted">تحديث تلقائي</span></div></div><div id="otpAll">${loading()}</div></div>`;
-    onTabs("otpTabs", (t) => { otpFilter = t; load(); });
-    const load = async () => {
+/* «تفعيل الحساب»: approves the customer's waiting codes (the app completes
+   by itself) and activates an account still waiting for it. */
+function needsActivation(u) { return !!u.live_otp || ["pending", "inactive", "unverified"].includes(u.status); }
+function bindActivate(u) {
+  $$("[data-activate]").forEach((b) => (b.onclick = async () => {
+    if (!(await confirmBox("تفعيل الحساب", "تأكد من هوية العميل أولاً. سيُعتمد كود التحقق الساري ويكمل التطبيق الدخول بنفسه دون أن يُدخل العميل الكود.", { ok: "تفعيل" }))) return;
+    await withBtn(b, async () => {
       try {
-        const d = D(await api(`admin/otp/recent?only=${otpFilter}&limit=120`));
-        if (!$("#otpAll")) return;
-        $("#otpAll").innerHTML = otpTable(d.requests || [], true); bindReveal();
-      } catch (e) { $("#otpAll") && ($("#otpAll").innerHTML = `<div class="card-body">${errorBox(e)}</div>`); }
-    };
-    await load(); stopOtpTimer(); otpTimer = setInterval(load, 10000);
-  },
-};
+        const d = D(await api(`admin/customers/${u.id}/activate`, { method: "POST" }));
+        toast(d.approved ? `تم اعتماد ${d.approved} طلب — سيكمل التطبيق خلال ثوانٍ` : d.activated ? "تم تفعيل الحساب" : "لا يوجد طلب كود ساري — اطلب من العميل طلب كود جديد ثم فعّل");
+        render();
+      } catch (e) { toast(e.message, true); }
+    });
+  }));
+}

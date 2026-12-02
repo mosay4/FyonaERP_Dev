@@ -61,8 +61,8 @@ async def test_search_profile_and_reveal_code(env, monkeypatch):
     assert r.status_code == 200, r.text
     cid = r.json()["challenge_id"]
     await drain(env)
-    r = await c.get("/admin/otp/recent", params={"only": "live"}, headers=h)
-    assert cid in [x["id"] for x in r.json()["data"]["requests"]]
+    # Codes are never gathered in one global list: only inside a customer.
+    assert (await c.get("/admin/otp/recent", headers=h)).status_code == 404
     r = await c.post(f"/admin/otp/{cid}/reveal", headers=h)
     assert r.status_code == 200, r.text
     assert r.json()["data"]["code"] == env.wa.last_code
@@ -75,6 +75,19 @@ async def test_search_profile_and_reveal_code(env, monkeypatch):
         "challenge_id": cid, "code": env.wa.last_code, **(await proof(env, dev2, "register_verify"))})
     assert r.status_code == 200, r.text
     assert (await c.post(f"/admin/otp/{cid}/reveal", headers=h)).status_code == 410
+
+    # «تفعيل الحساب»: support approves the customer's waiting code and the
+    # app's status poll receives it — the user types nothing.
+    r = await c.post("/auth2/password/forgot", json={"phone_e164": PHONE, "idempotency_key": "fg-admin"})
+    assert r.status_code == 200, r.text
+    rid = r.json()["challenge_id"]
+    await drain(env)
+    st = (await c.post("/auth2/otp/status", json={"challenge_id": rid})).json()
+    assert "code" not in st
+    r = await c.post(f"/admin/customers/{uid}/activate", headers=h)
+    assert r.status_code == 200 and r.json()["data"]["approved"] == 1, r.text
+    st = (await c.post("/auth2/otp/status", json={"challenge_id": rid})).json()
+    assert st["approved"] is True and st["code"] == env.wa.last_code
 
 
 @pytest.mark.asyncio

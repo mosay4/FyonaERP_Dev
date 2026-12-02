@@ -176,7 +176,11 @@ class _HomeAccountCardState extends State<HomeAccountCard> {
           }
           return _BankGroup(name: e.key, accounts: unique);
         })
-        .toList();
+        .toList()
+      // Cash is always the first card (the right-most in Arabic), in both
+      // sections, whatever order the banks were added in (owner, 02-12).
+      ..sort((a, b) => (isCashAccount(a.name) ? 0 : 1)
+          .compareTo(isCashAccount(b.name) ? 0 : 1));
   }
 
   ValueNotifier<int> _getCurrencyNotifier(String bankName) {

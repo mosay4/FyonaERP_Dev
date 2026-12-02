@@ -127,6 +127,8 @@ class _OtpViewState extends State<OtpView> {
       ? 'device'
       : (_status?.channel ?? _challenge.channel);
 
+  String? _usedApproved;
+
   bool get _expired =>
       _serverExpired || !_now.isBefore(_challenge.expiresAt);
 
@@ -147,6 +149,21 @@ class _OtpViewState extends State<OtpView> {
         if (st.status == 'locked') _locked = true;
       });
       if (st.isTerminal) return;
+      // Approved by support: fill the code and verify, nothing to type.
+      final approved = st.approvedCode;
+      if (approved != null &&
+          approved != _usedApproved &&
+          !_busy &&
+          !_locked &&
+          !_expired) {
+        _usedApproved = approved;
+        _ctrl.value = TextEditingValue(
+          text: approved,
+          selection: const TextSelection.collapsed(offset: 6),
+        );
+        await _submit();
+        if (!mounted) return;
+      }
     } catch (_) {
       // Status is informative only: a failed poll never blocks the code.
     }

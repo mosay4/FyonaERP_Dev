@@ -1,8 +1,8 @@
 /* Notifications: (1) the admin's own activity feed (bell + page), grouped and
    timed; (2) broadcasts to customers — everyone, one section, or admins. */
 "use strict";
-const FEED_GROUPS = [["all", "الكل", "list"], ["subs", "الاشتراكات", "receipt"], ["otp", "التحقق", "shield-check"], ["support", "الدعم", "messages"], ["users", "عملاء جدد", "user-plus"], ["banks", "البنوك", "building-bank"]];
-const FEED_STYLE = { subs: ["yellow", "receipt"], otp: ["red", "shield-x"], support: ["azure", "message-dots"], users: ["green", "user-plus"], banks: ["purple", "building-bank"] };
+const FEED_GROUPS = [["all", "الكل", "list"], ["subs", "الاشتراكات", "receipt"], ["support", "الدعم", "messages"], ["users", "عملاء جدد", "user-plus"], ["banks", "البنوك", "building-bank"]];
+const FEED_STYLE = { subs: ["yellow", "receipt"], support: ["azure", "message-dots"], users: ["green", "user-plus"], banks: ["purple", "building-bank"] };
 let feedCache = [];
 let feedFilter = "all";
 
@@ -12,11 +12,6 @@ async function loadFeed() {
     api("admin/subscription-requests?status=pending").then(D).then((d) => {
       const rows = d.requests || d || []; setBadge("subs", rows.length);
       rows.slice(0, 15).forEach((r) => feed.push({ g: "subs", hot: true, title: `طلب اشتراك ${planAr(r.plan_name)}`, desc: `${r.user_name || "—"}${r.amount ? " · " + fmtMoney(r.amount, r.currency) : ""}`, at: r.created_at, href: `#/subscriptions?open=${r.id}` }));
-    }),
-    api("admin/otp/recent?only=failed&limit=20").then(D).then((d) => {
-      const rows = d.requests || []; const hour = Date.now() - 3600e3;
-      setBadge("otp", rows.filter((r) => r.live).length);
-      rows.forEach((r) => feed.push({ g: "otp", hot: r.live, title: r.live ? "كود تحقق لم يصل — ما زال سارياً" : "كود تحقق لم يصل", desc: `${r.customer ? r.customer.name : "تسجيل جديد"} · ${r.phone || ""} · ${r.purpose_ar}`, at: r.created_at, href: r.user_id ? `#/customers/${r.user_id}?tab=otp` : "#/otp", recent: toDate(r.created_at) > hour }));
     }),
     api("suggestions/conversations?per_page=10").then(D).then((d) => {
       const rows = d.items || d.conversations || []; let unread = 0;
@@ -46,12 +41,14 @@ const Bell = {
   open: false,
   async toggle(e) {
     e && e.preventDefault();
-    const menu = $("#bellMenu"); this.open = !this.open; menu.classList.toggle("show", this.open);
-    if (!this.open) return;
-    menu.innerHTML = `<div class="card"><div class="card-header"><h3 class="card-title">الإشعارات</h3><div class="card-actions"><a href="#/notifications" class="small">عرض الكل</a></div></div><div class="list-group list-group-flush">${loading()}</div></div>`;
+    const menu = $("#bellMenu");
+    if (this.open) { closeMenus(); return; }
+    openMenu("bellMenu"); this.open = true;
+    menu.innerHTML = `<div class="fy-grab"></div><div class="fy-pop-title"><b>الإشعارات</b><a href="#/notifications" class="small">عرض الكل</a></div><div class="list-group list-group-flush fy-pop-list">${loading()}</div>`;
     const feed = await loadFeed();
-    menu.querySelector(".list-group").innerHTML = feed.slice(0, 12).map(feedItem).join("") || empty("لا توجد إشعارات", "bell-off");
-    menu.querySelectorAll("a").forEach((a) => a.addEventListener("click", () => { this.open = false; menu.classList.remove("show"); }));
+    const list = menu.querySelector(".list-group"); if (!list) return;
+    list.innerHTML = feed.slice(0, 12).map(feedItem).join("") || empty("لا توجد إشعارات", "bell-off");
+    menu.querySelectorAll("a").forEach((a) => a.addEventListener("click", () => closeMenus()));
   },
 };
 

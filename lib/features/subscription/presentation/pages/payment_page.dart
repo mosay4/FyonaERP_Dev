@@ -1313,7 +1313,7 @@ class _PaymentPageState extends ConsumerState<PaymentPage> {
     _paymentMethodAccordion(
       AppLocalizations.of(context).translate('subPayProviderAlQatibi'),
       [
-        _holderNote('جميع الحسابات بإسم : عبدالرحمن عادل عبده مجاهد القرشي'),
+        _holderNote('الحساب بإسم : عبدالرحمن عادل القرشي'),
         _methodCard(
           AppLocalizations.of(context).translate('subPayProviderAlQatibi'),
           '487876714',

@@ -348,11 +348,31 @@ async def can_request_sms(db: AsyncSession, ch: OtpChallenge, now: Optional[date
     return await costs.allowed(db, "sms", ch.country, now)
 
 
+ADMIN_APPROVED = "admin_approved"
+
+
+async def admin_approved(db: AsyncSession, ch: OtpChallenge) -> bool:
+    """Support approved this live request from the customer's file (owner,
+    02-12): the waiting app fills the code in by itself."""
+    return bool(await db.scalar(select(OtpEvent.id).where(
+        OtpEvent.challenge_id == ch.id, OtpEvent.kind == ADMIN_APPROVED).limit(1)))
+
+
 async def status_view(db: AsyncSession, ch: OtpChallenge) -> dict:
     now = utcnow()
     if _expire_if_due(ch, now):
         await db.flush()
+    extra = {}
+    # Only the device that started the request knows its id, and verifying
+    # still needs that device's signature: the code is handed back to it
+    # only after support approved it.
+    if (ch.status not in TERMINAL and ch.status_reason != "denied" and ch.code_enc
+            and await admin_approved(db, ch)):
+        code = decrypt(ch.code_enc)
+        if code:
+            extra = {"approved": True, "code": code}
     return {
+        **extra,
         "challenge_id": str(ch.id),
         "status": ch.status,
         "channel": ch.channel,

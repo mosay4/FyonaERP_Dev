@@ -31,6 +31,7 @@ import '../../features/employees/presentation/providers/employee_providers.dart'
 import '../../features/employees/presentation/widgets/employee_feature_gate.dart';
 import '../../features/profile/presentation/pages/business_backup_page.dart';
 import '../../features/branches/data/branch_scope.dart';
+import '../../shared/providers/current_user_provider.dart';
 import '../../shared/widgets/double_back_to_exit.dart';
 import 'shell_keys.dart';
 import 'route_names.dart';
@@ -2024,6 +2025,16 @@ class _MainShellState extends ConsumerState<MainShell>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    // A store selection saved by another account on this device (logout →
+    // a new account) must never carry over: the new owner would be treated
+    // as a foreign employee with no rights and see an empty Business home.
+    ref.listenManual<String?>(
+      currentUserProvider.select((u) => u?.id),
+      (_, id) {
+        if (id != null && id.isNotEmpty) unawaited(_dropForeignBranchScope(id));
+      },
+      fireImmediately: true,
+    );
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !ref.read(authProvider).isAuthenticated) return;
       try {
@@ -2259,6 +2270,24 @@ class _MainShellState extends ConsumerState<MainShell>
     _workspaceTimer?.cancel();
     _connectivitySub?.cancel();
     super.dispose();
+  }
+
+  Future<void> _dropForeignBranchScope(String userId) async {
+    try {
+      if (BranchScope.organizationId == null &&
+          (BranchScope.token ?? '').isEmpty) {
+        return;
+      }
+      if (ref.read(branchApiProvider).ownsSavedSelection) return;
+      if ('${BranchScope.tokenClaims(BranchScope.token)?['sub'] ?? ''}' ==
+          userId) {
+        return;
+      }
+      await BranchScope.clear();
+      if (!mounted) return;
+      ref.invalidate(branchAccessProvider);
+      ref.read(branchEpochProvider.notifier).state++;
+    } catch (_) {}
   }
 
   @override

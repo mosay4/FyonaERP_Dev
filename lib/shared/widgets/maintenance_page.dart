@@ -7,6 +7,9 @@ import '../../../core/router/route_names.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../shared/providers/platform_controls_provider.dart';
 import '../../../features/auth/presentation/providers/auth_provider.dart';
+import '../../../core/services/section_scope.dart';
+import '../../../features/subscription/domain/section_access.dart';
+import '../../../features/subscription/presentation/providers/subscription_providers.dart';
 
 class MaintenancePage extends ConsumerStatefulWidget {
   const MaintenancePage({super.key});
@@ -108,12 +111,39 @@ class _MaintenancePageState extends ConsumerState<MaintenancePage>
         : RouteNames.dashboard);
   }
 
+  /// The other section, when this account may use it and it is open: a
+  /// stopped section offers a switch instead of forcing the user out
+  /// (owner, 02-12).
+  String? _openOtherSection(String? key) {
+    if (key != 'personal' && key != 'business') return null;
+    final other = key == 'business' ? 'personal' : 'business';
+    final ctrl = ref.watch(platformControlsProvider).valueOrNull;
+    if (ctrl == null || ctrl.isAppMaintenance || ctrl.maintenance[other] == true) {
+      return null;
+    }
+    final user = ref.watch(authProvider).user;
+    if (user?.isPlatformAdmin == true) return other;
+    final status = ref.watch(subscriptionStatusProvider).valueOrNull;
+    return hasSectionAccess(status, other) ? other : null;
+  }
+
+  Future<void> _switchTo(String section) async {
+    ref.read(activeSectionProvider.notifier).state =
+        section == 'business' ? AppSection.business : AppSection.personal;
+    await ref.read(authProvider.notifier).setUsageMode(section);
+    if (!mounted) return;
+    context.go(section == 'business'
+        ? RouteNames.dashboard
+        : RouteNames.personalDashboard);
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final key = _queryKey(context);
     final isSection = _isSectionLevel(key);
     final isLight = AppColors.isLightMode;
+    final other = _openOtherSection(key);
 
     final String title;
     final String body;
@@ -249,6 +279,44 @@ class _MaintenancePageState extends ConsumerState<MaintenancePage>
                     ),
                   ),
                   const SizedBox(height: 28),
+                  if (other != null) ...[
+                    SizedBox(
+                      width: double.infinity,
+                      height: 54,
+                      child: ElevatedButton.icon(
+                        key: const Key('maintenance-switch-section'),
+                        onPressed: () => _switchTo(other),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AppColors.primary,
+                          foregroundColor: Colors.white,
+                          elevation: 2,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(16),
+                          ),
+                        ),
+                        icon: Icon(
+                          other == 'personal'
+                              ? Icons.person_rounded
+                              : Icons.storefront_rounded,
+                          size: 20,
+                        ),
+                        label: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            l10n.translate(other == 'personal'
+                                ? 'switchToPersonal'
+                                : 'switchToBusiness'),
+                            style: const TextStyle(
+                              fontFamily: 'Cairo',
+                              fontSize: 15,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                  ],
                   SizedBox(
                     width: double.infinity,
                     height: 54,

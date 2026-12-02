@@ -28,7 +28,7 @@ from ...domain.entities.banner_stat_entities import BannerDailyStat
 from ...domain.entities.sale_entities import Branch
 from ...domain.services import maintenance_catalog, section_audience
 from ...domain.services.admin_settings_service import AdminSettingsService
-from ...domain.services.otp.engine import TERMINAL
+from ...domain.services.otp.engine import ADMIN_APPROVED, TERMINAL
 from ...domain.services.otp.secrets_box import decrypt, mask_e164, phone_hash
 from ...domain.services.section_entitlements import subscriptions as org_subscriptions
 
@@ -416,34 +416,6 @@ async def customer_otp(
                "requests": [_otp_row(ch, now) for ch in rows]})
 
 
-@router.get("/admin/otp/recent")
-async def recent_otp(
-    only: str = Query("all"),
-    limit: int = Query(60, ge=1, le=300),
-    db: AsyncSession = Depends(get_db),
-    _=Depends(require_admin_perm("admin_users", "read")),
-):
-    now = _now()
-    q = select(OtpChallenge).order_by(OtpChallenge.created_at.desc())
-    if only == "failed":
-        q = q.where(or_(OtpChallenge.status == "failed", OtpChallenge.wa_status == "failed",
-                        OtpChallenge.sms_status == "failed"))
-    elif only == "live":
-        q = q.where(OtpChallenge.expires_at > now, OtpChallenge.status.notin_(tuple(TERMINAL)))
-    rows = (await db.execute(q.limit(limit))).scalars().all()
-    ids = {ch.user_id for ch in rows if ch.user_id}
-    names = {}
-    if ids:
-        for u in (await db.execute(select(User).where(User.id.in_(ids)))).scalars().all():
-            names[u.id] = {"name": u.full_name, "fyona_id": u.public_code}
-    out = []
-    for ch in rows:
-        r = _otp_row(ch, now, with_phone=True)
-        r["customer"] = names.get(ch.user_id)
-        out.append(r)
-    return ok({"requests": out})
-
-
 @router.post("/admin/otp/{challenge_id}/reveal")
 async def reveal_otp(
     challenge_id: str,
@@ -472,6 +444,42 @@ async def reveal_otp(
                "seconds_left": max(int((_aw(ch.expires_at) - now).total_seconds()), 0),
                "purpose": ch.purpose, "purpose_ar": _PURPOSE_AR.get(ch.purpose, ch.purpose),
                "attempts_left": max((ch.max_attempts or 5) - (ch.attempts or 0), 0)})
+
+
+@router.post("/admin/customers/{user_id}/activate")
+async def activate_customer(
+    user_id: str,
+    db: AsyncSession = Depends(get_db),
+    _=Depends(require_admin_perm("admin_users", "update")),
+):
+    """«تفعيل الحساب» from the customer's file (owner, 02-12): approves the
+    customer's waiting verification codes so the app completes by itself
+    (the user enters nothing), and activates a stopped/pending account.
+    Every approval is recorded on the request."""
+    user = await _user_or_404(db, user_id)
+    now = _now()
+    rows = (await db.execute(
+        select(OtpChallenge).where(_user_otp_filter(user), OtpChallenge.expires_at > now)
+    )).scalars().all()
+    approved = 0
+    for ch in rows:
+        if not _is_live(ch, now):
+            continue
+        already = await db.scalar(select(OtpEvent.id).where(
+            OtpEvent.challenge_id == ch.id, OtpEvent.kind == ADMIN_APPROVED).limit(1))
+        if already is None:
+            db.add(OtpEvent(challenge_id=ch.id, kind=ADMIN_APPROVED, channel="admin",
+                            detail="approved from the customer file in the admin panel"))
+        approved += 1
+    activated = False
+    # Only an account still waiting for activation; one the team stopped on
+    # purpose (suspended/blocked) is not reopened by this button.
+    if (user.status or "active") in ("pending", "inactive", "unverified"):
+        user.status = "active"
+        activated = True
+    await db.commit()
+    return ok({"approved": approved, "activated": activated,
+               "status": user.status or "active"})
 
 
 # ════════════════════════════════════════════════════════════

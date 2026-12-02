@@ -91,11 +91,16 @@ class OtpStatus {
   final bool canRequestSms;
   final int? resendAfter;
 
+  /// Support approved this request from the customer's file: the app fills
+  /// the code in by itself (owner, 02-12).
+  final String? approvedCode;
+
   const OtpStatus({
     required this.status,
     required this.channel,
     required this.canRequestSms,
     this.resendAfter,
+    this.approvedCode,
   });
 
   factory OtpStatus.fromJson(Map<String, dynamic> j) => OtpStatus(
@@ -103,6 +108,10 @@ class OtpStatus {
         channel: (j['channel'] ?? 'whatsapp').toString(),
         canRequestSms: j['can_request_sms'] == true,
         resendAfter: _int(j['resend_after']),
+        approvedCode: j['approved'] == true &&
+                RegExp(r'^\d{6}$').hasMatch('${j['code'] ?? ''}')
+            ? '${j['code']}'
+            : null,
       );
 
   bool get isTerminal =>

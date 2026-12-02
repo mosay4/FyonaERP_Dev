@@ -8,9 +8,14 @@ import '../../../../core/localization/app_localizations.dart';
 import '../../../../core/network/api_client.dart';
 import '../../../../core/router/route_names.dart';
 import '../../../../core/services/currency/business_currency_scope.dart'
-    show bizEnabledCurrenciesProvider;
+    show bizEnabledCurrenciesProvider, ensureBizCountryDefaults, loadBizEnabledCurrencies;
+import '../../../../core/services/currency/enabled_currencies_service.dart'
+    show defaultCurrenciesForCountry;
+import '../../../../shared/providers/current_user_provider.dart';
+import '../../../business_banks/presentation/providers/business_banks_providers.dart'
+    show bizCashServiceProvider;
+import '../../../personal/domain/services/personal_country_cash.dart' show countryOfPhone;
 import '../../../../core/theme/app_colors.dart';
-import '../../../../core/utils/currency_formatter.dart' show currencyName;
 import '../../../auth/presentation/providers/auth_provider.dart';
 import '../../../reports/data/business_report_rates.dart';
 import '../../../subscription/presentation/providers/subscription_providers.dart';
@@ -30,7 +35,7 @@ import '../../../workspace/presentation/workspace_strings.dart';
 class BusinessSetupPage extends ConsumerStatefulWidget {
   const BusinessSetupPage({super.key, this.redo = false});
 
-  /// Opened again from «تخصيص الأعمال»: no currency step, back on finish.
+  /// Opened again from «تخصيص الأعمال»: back on finish.
   final bool redo;
 
   @override
@@ -49,12 +54,10 @@ class _BusinessSetupPageState extends ConsumerState<BusinessSetupPage> {
 
   /// Current picks shown on screen (not yet an answer until «التالي»).
   final Map<String, Set<WorkspaceFeature>> _picks = {};
-  String _currency = 'SAR';
 
   List<String> get _steps => [
         'activity',
         for (final q in kWorkspaceQuestions) 'q:${q.id}',
-        if (!widget.redo) 'currency',
       ];
 
   String get _current => _steps[_step.clamp(0, _steps.length - 1)];
@@ -65,8 +68,16 @@ class _BusinessSetupPageState extends ConsumerState<BusinessSetupPage> {
     return kWorkspaceQuestions.firstWhere((q) => q.id == c.substring(2));
   }
 
-  Set<WorkspaceFeature> _picksOf(WorkspaceQuestion q) =>
-      _picks[q.id] ??= WorkspaceQuestionnaire.suggested(_activity, q);
+  /// Nothing comes pre-picked (owner, 02-12): the merchant turns on what
+  /// they need, or «كل ما سبق»; a skipped question keeps all its features.
+  /// Opened again, the saved answers show.
+  Set<WorkspaceFeature> _picksOf(WorkspaceQuestion q) => _picks[q.id] ??= _savedPicks(q);
+
+  Set<WorkspaceFeature> _savedPicks(WorkspaceQuestion q) {
+    if (!widget.redo) return <WorkspaceFeature>{};
+    final saved = ref.read(workspaceProfileProvider).answers;
+    return {for (final f in q.options) if (saved['${q.id}.${f.name}'] == true) f};
+  }
 
   void _go(int delta) {
     HapticFeedback.selectionClick();
@@ -155,8 +166,8 @@ class _BusinessSetupPageState extends ConsumerState<BusinessSetupPage> {
       try {
         final sp = await SharedPreferences.getInstance();
         if (_activity != null) await sp.setString('biz_setup_activity', _activity!);
-        await sp.setString('biz_setup_currency', _currency);
       } catch (_) {}
+      await _seedCountryCurrencies();
       await ref.read(dioProvider).post('/subscription/business-setup/complete');
       ref.invalidate(subscriptionStatusProvider);
       await ref.read(authProvider.notifier).setUsageMode('business');
@@ -173,14 +184,30 @@ class _BusinessSetupPageState extends ConsumerState<BusinessSetupPage> {
     }
   }
 
+  /// The business currencies come from the country of the phone the
+  /// account registered with (no question; owner, 02-12). They can be
+  /// changed later from the profile's preferences. Never overrides a set the
+  /// user already saved, and never resurrects a removed currency.
+  Future<void> _seedCountryCurrencies() async {
+    try {
+      final user = ref.read(currentUserProvider);
+      final uid = ref.read(currentUserIdProvider).trim();
+      final iso = countryOfPhone(user?.phone);
+      if (iso == null || uid.isEmpty) return;
+      await ensureBizCountryDefaults(iso, uid);
+      final enabled = await loadBizEnabledCurrencies(uid);
+      await ref
+          .read(bizCashServiceProvider)
+          .ensureCashAccounts(defaultCurrenciesForCountry(iso), enabled: enabled);
+      ref.invalidate(bizEnabledCurrenciesProvider);
+    } catch (_) {}
+  }
+
   @override
   Widget build(BuildContext context) {
     ref.watch(businessReportRateWarmupProvider);
     final steps = _steps;
     final current = _current;
-    final currencies =
-        (ref.watch(bizEnabledCurrenciesProvider).valueOrNull ?? const <String>['SAR']).toList();
-    if (currencies.isNotEmpty && !currencies.contains(_currency)) _currency = currencies.first;
 
     return PopScope(
       canPop: widget.redo,
@@ -244,7 +271,6 @@ class _BusinessSetupPageState extends ConsumerState<BusinessSetupPage> {
                     padding: const EdgeInsets.fromLTRB(18, 20, 18, 18),
                     child: switch (current) {
                       'activity' => _activityStep(context),
-                      'currency' => _currencyStep(context, currencies),
                       _ => _questionStep(context, _question!),
                     },
                   ),
@@ -438,31 +464,13 @@ class _BusinessSetupPageState extends ConsumerState<BusinessSetupPage> {
     );
   }
 
-  Widget _currencyStep(BuildContext context, List<String> currencies) => Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _title(ws(context, 'currencyTitle')),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              for (final c in currencies)
-                ChoiceChip(
-                  key: Key('ws-ccy-$c'),
-                  label: Text(currencyName(c), style: const TextStyle(fontFamily: 'Cairo', fontSize: 13)),
-                  selected: _currency == c,
-                  onSelected: (_) => setState(() => _currency = c),
-                ),
-            ],
-          ),
-        ],
-      );
-
   /// Back · Skip · Next — each button at its full size (the app theme's
   /// buttons are 52 high and full width: explicit sizes keep them whole).
   Widget _bar(BuildContext context, String current) {
-    final canNext = current != 'activity' || _activity != null;
-    final canSkip = current != 'currency';
+    // «التالي» needs a choice; «تخطي» keeps every feature of the question.
+    final q = _question;
+    final canNext = q != null ? _picksOf(q).isNotEmpty : _activity != null;
+    const canSkip = true;
     const h = 52.0;
     final text = (String k) => Text(ws(context, k),
         maxLines: 1, softWrap: false, overflow: TextOverflow.visible,

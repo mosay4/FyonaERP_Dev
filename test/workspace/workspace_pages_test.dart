@@ -100,9 +100,12 @@ void main() {
     await settle(tester);
     await tester.tap(find.byKey(const Key('ws-act-restaurant')));
     await settle(tester);
-    // Trade: the restaurant preselects sales, purchases, inventory.
+    // Trade: nothing comes pre-picked and «التالي» waits for a choice.
     expect(find.text('وش تحتاج في البيع والشراء؟'), findsOneWidget);
-    await tester.tap(find.byKey(const Key('ws-opt-inventory'))); // not for me
+    expect(find.byIcon(Icons.check_circle_rounded), findsNothing);
+    expect(tester.widget<FilledButton>(find.byKey(const Key('ws-next'))).onPressed, isNull);
+    await tester.tap(find.byKey(const Key('ws-opt-sales')));
+    await tester.tap(find.byKey(const Key('ws-opt-purchases')));
     await tester.pump();
     await tester.tap(find.byKey(const Key('ws-next')));
     await settle(tester);

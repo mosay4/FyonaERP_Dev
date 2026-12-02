@@ -2,110 +2,96 @@
 <html lang="ar" dir="rtl">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <meta name="robots" content="noindex, nofollow">
-<meta name="theme-color" content="#A01530">
+<meta name="theme-color" content="#2a0a12">
 <title>FYONA — لوحة التحكم</title>
 <link rel="icon" href="assets/logo.png">
-<link rel="stylesheet" href="assets/vendor/tabler.rtl.min.css">
 <link rel="stylesheet" href="assets/vendor/tabler-icons.min.css">
 <link rel="stylesheet" href="assets/css/fyona.css">
 </head>
 <body>
-<!-- Sign in -->
-<div id="login" class="page page-center d-none">
-  <div class="container container-tight py-4">
-    <div class="text-center mb-4">
-      <img src="assets/logo.png" alt="FYONA" class="login-logo">
-    </div>
-    <div class="card card-md login-card">
-      <div class="card-body">
-        <h2 class="h2 text-center mb-1">لوحة تحكم فيونا</h2>
-        <p class="text-secondary text-center mb-4">القسم الشخصي وقسم الأعمال في مكان واحد</p>
-        <form id="loginForm" autocomplete="on" novalidate>
-          <div class="mb-3">
-            <label class="form-label">اسم المستخدم</label>
-            <input id="loginUser" class="form-control" name="username" autocomplete="username" dir="ltr" required>
-          </div>
-          <div class="mb-2">
-            <label class="form-label">كلمة المرور</label>
-            <div class="input-group input-group-flat">
-              <input id="loginPass" type="password" class="form-control" name="password" autocomplete="current-password" dir="ltr" required>
-              <span class="input-group-text"><a href="#" class="link-secondary" id="togglePass" title="إظهار"><i class="ti ti-eye"></i></a></span>
-            </div>
-          </div>
-          <div class="text-danger small mb-2" id="loginErr"></div>
-          <button class="btn btn-primary w-100 mt-2" id="loginBtn" type="submit"><i class="ti ti-login-2 me-1"></i>دخول</button>
-          <div class="text-secondary small text-center mt-3"><i class="ti ti-shield-lock"></i> يبقى الدخول محفوظاً على هذا المتصفح لمدة 30 يوماً</div>
-        </form>
-      </div>
-    </div>
+<!-- ═══ Sign in ═══ -->
+<div id="login" class="fy-login d-none">
+  <div class="fy-login-art" aria-hidden="true"><span></span><span></span><span></span></div>
+  <div class="fy-login-card">
+    <img src="assets/logo.png" alt="FYONA" class="login-logo">
+    <h1>لوحة تحكم فيونا</h1>
+    <p>القسم الشخصي وقسم الأعمال في مكان واحد</p>
+    <form id="loginForm" autocomplete="on" novalidate>
+      <label class="form-label" for="loginUser">اسم المستخدم</label>
+      <div class="fy-field"><i class="ti ti-user"></i><input id="loginUser" class="form-control" name="username" autocomplete="username" dir="ltr" required></div>
+      <label class="form-label mt-3" for="loginPass">كلمة المرور</label>
+      <div class="fy-field"><i class="ti ti-lock"></i><input id="loginPass" type="password" class="form-control" name="password" autocomplete="current-password" dir="ltr" required>
+        <a href="#" class="fy-field-end" id="togglePass" title="إظهار"><i class="ti ti-eye"></i></a></div>
+      <div class="text-danger small mt-2" id="loginErr"></div>
+      <button class="btn btn-primary btn-lg w-100 mt-3" id="loginBtn" type="submit"><i class="ti ti-login-2 me-1"></i>دخول</button>
+      <div class="fy-login-note"><i class="ti ti-shield-lock"></i> يبقى الدخول محفوظاً على هذا المتصفح لمدة 30 يوماً</div>
+    </form>
   </div>
 </div>
 
-<!-- App -->
-<div id="app" class="page d-none">
-  <aside class="navbar navbar-vertical navbar-expand-lg fy-sidebar" data-bs-theme="dark">
-    <div class="container-fluid">
-      <button class="navbar-toggler" type="button" id="navToggle" aria-label="القائمة"><span class="navbar-toggler-icon"></span></button>
-      <a class="navbar-brand fy-brand" href="#/overview">
-        <img src="assets/logo-dark.png" alt="" class="fy-brand-logo">
-        <span>FYONA <small>ADMIN</small></span>
-      </a>
-      <div class="collapse navbar-collapse" id="sidebar-menu">
-        <ul class="navbar-nav pt-lg-2" id="nav"></ul>
-        <div class="fy-side-foot d-none d-lg-block">
-          <div class="text-secondary small">QA · <span id="envLabel">qa.fyonacompany.com</span></div>
-        </div>
-      </div>
-    </div>
+<!-- ═══ App ═══ -->
+<div id="app" class="d-none">
+  <!-- Desktop: side rail -->
+  <aside class="fy-side" aria-label="القائمة">
+    <a class="fy-brand" href="#/overview">
+      <img src="assets/logo-dark.png" alt="" class="fy-brand-logo">
+      <span>FYONA <small>ADMIN</small></span>
+    </a>
+    <nav id="sidebar-menu"><ul id="nav"></ul></nav>
+    <div class="fy-side-foot"><span class="fy-env-dot"></span>QA · <span id="envLabel">qa.fyonacompany.com</span></div>
   </aside>
-  <div class="page-wrapper">
-    <header class="navbar navbar-expand-md d-print-none fy-top">
-      <div class="container-xl">
-        <form class="fy-search" id="topSearch" autocomplete="off">
-          <i class="ti ti-search"></i>
-          <input class="form-control" id="topSearchInput" placeholder="ابحث عن عميل: رقم فيونا، الجوال، أو البريد">
-        </form>
-        <div class="navbar-nav flex-row order-md-last ms-auto gap-1">
-          <div class="nav-item dropdown" id="bellWrap">
-            <a href="#" class="nav-link px-2 position-relative" id="bellBtn" title="الإشعارات">
-              <i class="ti ti-bell fs-2"></i><span class="badge bg-red badge-notification d-none" id="bellCount"></span>
-            </a>
-            <div class="dropdown-menu dropdown-menu-end dropdown-menu-card fy-bell" id="bellMenu"></div>
-          </div>
-          <a href="#" class="nav-link px-2" id="themeBtn" title="الوضع الليلي"><i class="ti ti-moon fs-2"></i></a>
-          <div class="nav-item dropdown">
-            <a href="#" class="nav-link d-flex lh-1 p-0 px-2" id="userBtn">
-              <span class="avatar avatar-sm fy-avatar">A</span>
-              <div class="d-none d-xl-block ps-2"><div id="whoName">المدير</div><div class="mt-1 small text-secondary">مدير المنصة</div></div>
-            </a>
-            <div class="dropdown-menu dropdown-menu-end" id="userMenu">
-              <a href="#" class="dropdown-item" id="logoutBtn"><i class="ti ti-logout me-2"></i>تسجيل الخروج</a>
-            </div>
+
+  <div class="fy-main">
+    <header class="fy-top">
+      <button class="fy-icon-btn fy-only-mobile" id="navToggle" aria-label="القائمة"><i class="ti ti-menu-2"></i></button>
+      <a class="fy-top-brand fy-only-mobile" href="#/overview"><img src="assets/logo-dark.png" alt=""><span>FYONA</span></a>
+      <form class="fy-search" id="topSearch" autocomplete="off" role="search">
+        <i class="ti ti-search"></i>
+        <input class="form-control" id="topSearchInput" enterkeyhint="search" placeholder="ابحث عن عميل: رقم فيونا، الجوال، أو البريد">
+      </form>
+      <div class="fy-top-actions">
+        <button class="fy-icon-btn fy-only-mobile" id="searchToggle" aria-label="بحث"><i class="ti ti-search"></i></button>
+        <div class="fy-pop-wrap" id="bellWrap">
+          <button class="fy-icon-btn" id="bellBtn" aria-label="الإشعارات"><i class="ti ti-bell"></i><span class="fy-dot-count d-none" id="bellCount"></span></button>
+          <div class="fy-pop fy-bell" id="bellMenu"></div>
+        </div>
+        <button class="fy-icon-btn" id="themeBtn" aria-label="الوضع الليلي"><i class="ti ti-moon"></i></button>
+        <div class="fy-pop-wrap">
+          <button class="fy-user" id="userBtn" aria-label="الحساب">
+            <span class="fy-avatar">A</span>
+            <span class="fy-user-name"><b id="whoName">المدير</b><small>مدير المنصة</small></span>
+          </button>
+          <div class="fy-pop fy-user-menu" id="userMenu">
+            <div class="fy-pop-head"><span class="fy-avatar fy-avatar-lg">A</span><div><b class="fy-who"></b><small>مدير المنصة</small></div></div>
+            <a href="#" class="fy-menu-item danger" id="logoutBtn"><i class="ti ti-logout"></i>تسجيل الخروج</a>
           </div>
         </div>
       </div>
     </header>
-    <div class="page-header d-print-none">
-      <div class="container-xl">
-        <div class="row g-2 align-items-center">
-          <div class="col">
-            <div class="page-pretitle" id="pagePre"></div>
-            <h2 class="page-title" id="pageTitle">نظرة عامة</h2>
-          </div>
-          <div class="col-auto ms-auto d-print-none" id="pageActions"></div>
-        </div>
+
+    <section class="fy-hero">
+      <div class="fy-hero-text">
+        <div class="page-pretitle" id="pagePre"></div>
+        <h2 class="page-title" id="pageTitle">نظرة عامة</h2>
       </div>
-    </div>
-    <div class="page-body">
-      <div class="container-xl" id="content"></div>
-    </div>
+      <div class="fy-hero-actions" id="pageActions"></div>
+    </section>
+
+    <main class="fy-content" id="content"></main>
+  </div>
+
+  <!-- Mobile: bottom tab bar + «المزيد» sheet -->
+  <nav class="fy-tabbar" id="tabbar" aria-label="الأقسام الرئيسية"></nav>
+  <div class="fy-sheet" id="moreSheet" aria-hidden="true">
+    <div class="fy-sheet-panel"><div class="fy-grab"></div><div class="fy-sheet-title">كل الأقسام</div><div id="moreGrid"></div></div>
   </div>
 </div>
 
+<div class="fy-scrim" id="scrim"></div>
 <div id="modalHost"></div>
-<div class="toast-container position-fixed bottom-0 start-0 p-3" id="toasts"></div>
+<div class="fy-toasts" id="toasts"></div>
 
 <script src="assets/vendor/apexcharts.min.js"></script>
 <script src="assets/js/core.js"></script>

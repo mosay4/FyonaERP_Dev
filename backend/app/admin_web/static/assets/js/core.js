@@ -65,10 +65,10 @@ const periodAr = (p) => ({ monthly: "شهري", yearly: "سنوي", lifetime: "�
 function icon(name, cls = "") { return `<i class="ti ti-${name} ${cls}"></i>`; }
 function toast(msg, isErr = false) {
   const el = document.createElement("div");
-  el.className = `toast show align-items-center border-0 text-white ${isErr ? "bg-danger" : "bg-success"}`;
-  el.innerHTML = `<div class="d-flex"><div class="toast-body">${icon(isErr ? "alert-triangle" : "circle-check", "me-1")}${esc(msg)}</div><button type="button" class="btn-close btn-close-white me-2 m-auto"></button></div>`;
+  el.className = `fy-toast ${isErr ? "err" : "ok"}`;
+  el.innerHTML = `<span class="fy-toast-ic">${icon(isErr ? "alert-triangle" : "circle-check")}</span><div class="fy-toast-msg">${esc(msg)}</div><button type="button" class="btn-close" aria-label="إغلاق"></button>`;
   $("#toasts").appendChild(el);
-  const kill = () => { el.remove(); };
+  const kill = () => { el.classList.add("out"); setTimeout(() => el.remove(), 220); };
   el.querySelector(".btn-close").onclick = kill;
   setTimeout(kill, isErr ? 6500 : 3800);
 }
@@ -104,20 +104,32 @@ function sw(id, on, label, hint = "") {
   return `<label class="form-check form-switch form-switch-lg mb-2"><input class="form-check-input" type="checkbox" id="${id}" ${on ? "checked" : ""}><span class="form-check-label fw-bold">${label}</span>${hint ? `<span class="form-check-description">${hint}</span>` : ""}</label>`;
 }
 
-/* Modal (Tabler markup, no Bootstrap JS needed). */
+/* Modal: a bottom sheet on phones (above the bars, its own scroll, the
+   buttons always reachable), a centered dialog on desktop. */
 function modal({ title = "", body = "", footer = "", size = "", onClose = null } = {}) {
+  closeMenus();
   const host = document.createElement("div");
-  host.innerHTML = `<div class="fy-modal-backdrop"></div><div class="fy-modal" role="dialog"><div class="modal-dialog ${size ? "modal-" + size : ""}"><div class="modal-content">
-    ${title ? `<div class="modal-header"><h5 class="modal-title">${title}</h5><button type="button" class="btn-close" data-close></button></div>` : ""}
+  host.className = "fy-modal-host";
+  host.innerHTML = `<div class="fy-modal-backdrop"></div><div class="fy-modal" role="dialog" aria-modal="true"><div class="modal-dialog ${size ? "modal-" + size : ""}"><div class="modal-content">
+    <div class="fy-grab"></div>
+    ${title ? `<div class="modal-header"><h5 class="modal-title">${title}</h5><button type="button" class="btn-close" data-close aria-label="إغلاق"></button></div>` : ""}
     <div class="modal-body">${body}</div>${footer ? `<div class="modal-footer">${footer}</div>` : ""}</div></div></div>`;
   $("#modalHost").appendChild(host);
-  document.body.style.overflow = "hidden";
+  document.body.classList.add("fy-locked");
+  labelTables(host);
   let closed = false;
-  const close = () => { if (closed) return; closed = true; document.removeEventListener("keydown", onKey); host.remove(); if (onClose) onClose(); if (!$("#modalHost").children.length) document.body.style.overflow = ""; };
+  const close = () => {
+    if (closed) return; closed = true; document.removeEventListener("keydown", onKey);
+    App.modals = (App.modals || []).filter((f) => f !== close);
+    host.classList.add("closing");
+    setTimeout(() => { host.remove(); if (!$("#modalHost").children.length) document.body.classList.remove("fy-locked"); }, 180);
+    if (onClose) onClose();
+  };
   host.querySelectorAll("[data-close]").forEach((b) => (b.onclick = close));
   host.querySelector(".fy-modal").addEventListener("mousedown", (e) => { if (e.target.classList.contains("fy-modal")) close(); });
   function onKey(e) { if (e.key === "Escape" && host === $("#modalHost").lastElementChild) close(); }
   document.addEventListener("keydown", onKey);
+  (App.modals = App.modals || []).push(close);
   return { el: host, close, $: (s) => host.querySelector(s) };
 }
 function confirmBox(title, text, { danger = false, ok = "تأكيد" } = {}) {
@@ -161,7 +173,6 @@ const NAV = [
   { key: "overview", label: "نظرة عامة", icon: "layout-dashboard" },
   { group: "العملاء" },
   { key: "customers", label: "العملاء", icon: "users" },
-  { key: "otp", label: "مركز التحقق", icon: "shield-check", badge: "otp" },
   { group: "الاشتراكات" },
   { key: "subscriptions", label: "طلبات الاشتراك", icon: "receipt", badge: "subs" },
   { key: "reports", label: "تقارير الاشتراكات", icon: "chart-bar" },
@@ -179,13 +190,35 @@ const NAV = [
   { key: "staff", label: "الموظفون والصلاحيات", icon: "user-shield" },
   { key: "notify_emails", label: "إيميلات الإشعارات", icon: "mail" },
 ];
+const TABBAR = ["overview", "customers", "subscriptions", "support"];
 const navBadges = {};
+function navBadge(n) {
+  const v = n.badge && navBadges[n.badge];
+  return v ? `<span class="fy-navbadge">${v > 99 ? "99+" : v}</span>` : "";
+}
+function buildMobileNav() {
+  const tb = $("#tabbar"); if (!tb) return;
+  const inTabs = TABBAR.includes(App.route);
+  tb.innerHTML = TABBAR.map((k) => NAV.find((n) => n.key === k)).map((n) => `<a href="#/${n.key}" class="${App.route === n.key ? "active" : ""}">
+      <span class="fy-tab-ic">${icon(n.icon)}${navBadge(n)}</span><span>${esc(n.key === "subscriptions" ? "الاشتراكات" : n.key === "support" ? "الدعم" : n.label)}</span></a>`).join("")
+    + `<a href="#" data-more class="${inTabs ? "" : "active"}"><span class="fy-tab-ic">${icon("dots-circle-horizontal")}</span><span>المزيد</span></a>`;
+  tb.querySelector("[data-more]").onclick = (e) => { e.preventDefault(); openSheet("moreSheet"); };
+  let html = "", open = false;
+  NAV.forEach((n) => {
+    if (n.group) { if (open) html += "</div>"; html += `<div class="fy-more-group">${esc(n.group)}</div><div class="fy-more-grid">`; open = true; return; }
+    if (!open) { html += `<div class="fy-more-grid">`; open = true; }
+    html += `<a href="#/${n.key}" class="fy-more-item ${App.route === n.key ? "active" : ""}"><span class="fy-more-ic">${icon(n.icon)}${navBadge(n)}</span><span>${esc(n.label)}</span></a>`;
+  });
+  if (open) html += "</div>";
+  $("#moreGrid").innerHTML = html;
+  $$("#moreGrid a").forEach((a) => a.addEventListener("click", () => closeSheets()));
+}
 function buildNav() {
   $("#nav").innerHTML = NAV.map((n) => n.group
     ? `<li class="fy-group">${esc(n.group)}</li>`
     : `<li class="nav-item"><a class="nav-link ${App.route === n.key ? "active" : ""}" href="#/${n.key}">
-        <span class="nav-link-icon">${icon(n.icon)}</span><span class="nav-link-title">${esc(n.label)}</span>
-        ${n.badge && navBadges[n.badge] ? `<span class="badge bg-red text-white fy-navbadge">${navBadges[n.badge] > 99 ? "99+" : navBadges[n.badge]}</span>` : ""}</a></li>`).join("");
+        <span class="nav-link-icon">${icon(n.icon)}</span><span class="nav-link-title">${esc(n.label)}</span>${navBadge(n)}</a></li>`).join("");
+  buildMobileNav();
 }
 function setBadge(key, n) { navBadges[key] = n; buildNav(); }
 function go(route, args) {
@@ -208,10 +241,13 @@ async function render() {
   $("#pagePre").textContent = page.pre || "";
   $("#pageActions").innerHTML = "";
   buildNav();
-  $("#sidebar-menu").classList.remove("show");
+  // A new page never opens under a dialog left from the previous one.
+  [...(App.modals || [])].forEach((close) => close());
+  closeSheets(); closeMenus();
   const c = $("#content");
   c.innerHTML = loading();
   try { await page.render(c, args, sub); } catch (e) { c.innerHTML = errorBox(e); }
+  labelTables(c);
   window.scrollTo(0, 0);
 }
 function setActions(html) { $("#pageActions").innerHTML = html; }
@@ -227,7 +263,8 @@ async function checkSession() {
 function showLogin() { $("#app").classList.add("d-none"); $("#login").classList.remove("d-none"); setTimeout(() => $("#loginUser").focus(), 50); }
 function showApp(user) {
   $("#login").classList.add("d-none"); $("#app").classList.remove("d-none");
-  $("#whoName").textContent = user; $(".fy-avatar").textContent = (user || "A").charAt(0).toUpperCase();
+  $("#whoName").textContent = user; $(".fy-who").textContent = user;
+  $$(".fy-avatar").forEach((a) => (a.textContent = (user || "A").charAt(0).toUpperCase()));
 }
 async function doLogin(e) {
   e.preventDefault();
@@ -251,5 +288,48 @@ async function logout() {
 function applyTheme(t) {
   document.body.setAttribute("data-bs-theme", t);
   localStorage.setItem("fy-admin-theme", t);
-  const i = $("#themeBtn i"); if (i) i.className = `ti ti-${t === "dark" ? "sun" : "moon"} fs-2`;
+  const i = $("#themeBtn i"); if (i) i.className = `ti ti-${t === "dark" ? "sun" : "moon"}`;
+  const m = document.querySelector('meta[name="theme-color"]'); if (m) m.content = t === "dark" ? "#120507" : "#2a0a12";
 }
+
+/* ── Sheets & menus (mobile: bottom sheets; desktop: popovers) ── */
+const isPhone = () => window.matchMedia("(max-width: 1023px)").matches;
+function openSheet(id) {
+  closeMenus();
+  const el = document.getElementById(id); if (!el) return;
+  el.classList.add("open"); el.setAttribute("aria-hidden", "false");
+  $("#scrim").classList.add("show"); document.body.classList.add("fy-locked");
+}
+function closeSheets() {
+  $$(".fy-sheet.open").forEach((el) => { el.classList.remove("open"); el.setAttribute("aria-hidden", "true"); });
+  if (!$$(".fy-pop.show").length) $("#scrim")?.classList.remove("show");
+  if (!$("#modalHost")?.children.length) document.body.classList.remove("fy-locked");
+}
+function openMenu(id) {
+  closeSheets();
+  $$(".fy-pop.show").forEach((p) => { if (p.id !== id) p.classList.remove("show"); });
+  const el = document.getElementById(id); el.classList.add("show");
+  if (isPhone()) { $("#scrim").classList.add("show"); document.body.classList.add("fy-locked", "fy-menu-open"); }
+}
+function closeMenus() {
+  if (typeof Bell !== "undefined") Bell.open = false;
+  $$(".fy-pop.show").forEach((p) => p.classList.remove("show"));
+  document.body.classList.toggle("fy-menu-open", false);
+  if (!$$(".fy-sheet.open").length) {
+    $("#scrim")?.classList.remove("show");
+    if (!$("#modalHost")?.children.length) document.body.classList.remove("fy-locked");
+  }
+}
+
+/* Tables become cards on phones: each cell carries its column name. */
+function labelTables(root = document) {
+  $$("table.table", root).forEach((t) => {
+    const heads = $$("thead th", t).map((th) => th.textContent.trim());
+    if (!heads.length) return;
+    t.classList.add("fy-stack");
+    $$("tbody tr", t).forEach((tr) => $$(":scope > td", tr).forEach((td, i) => { if (!td.hasAttribute("data-label")) td.setAttribute("data-label", heads[i] || ""); }));
+  });
+}
+new MutationObserver((list) => {
+  for (const m of list) m.addedNodes.forEach((n) => { if (n.nodeType === 1 && (n.matches?.("table, tr") || n.querySelector?.("table"))) labelTables(n.closest?.("table")?.parentElement || n); });
+}).observe(document.documentElement, { childList: true, subtree: true });

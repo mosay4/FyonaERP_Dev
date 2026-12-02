@@ -1531,7 +1531,10 @@ class _BusinessBanksPageState extends ConsumerState<BusinessBanksPage> {
     List<BusinessBankAccount> accounts,
   ) {
     final map = <String, List<BusinessBankAccount>>{};
-    for (final a in accounts) {
+    // Cash first (owner, 02-12), the rest in their saved order.
+    bool cash(BusinessBankAccount a) =>
+        a.accountType == 'cash' || const {'كاش', 'Cash', 'CASH'}.contains(a.bankName);
+    for (final a in [...accounts.where(cash), ...accounts.where((a) => !cash(a))]) {
       // Stable server identity / confirmed link — never the display name.
       map.putIfAbsent(a.groupKey, () => []).add(a);
     }

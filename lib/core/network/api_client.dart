@@ -288,8 +288,11 @@ final dioProvider = Provider<Dio>((ref) {
           handler.next(e);
           return;
         }
+        // 'branch_scope_denied': the saved store token belongs to another
+        // account (signed in on this device before) — drop it the same way.
         if (e.response?.statusCode == 403 &&
-            code == 'employee_workspace_revoked') {
+            (code == 'employee_workspace_revoked' ||
+                code == 'branch_scope_denied')) {
           final cleared = await clearRevokedBranchScope(
             opts.headers['X-Branch-Token']?.toString(),
           );

@@ -168,6 +168,16 @@ void main() {
     expect(find.byKey(const Key('otp_expiry')), findsNothing);
   });
 
+  testWidgets('a code approved by support verifies by itself, once', (tester) async {
+    final s = await _pump(tester);
+    await _advance(tester, 2);
+    expect(s.verified, isEmpty);
+    s.status = OtpStatus.fromJson(
+        {'status': 'delivered', 'channel': 'whatsapp', 'approved': true, 'code': '135790'});
+    await _advance(tester, 4);
+    expect(s.verified, ['135790']);
+  });
+
   testWidgets('paste button reads the clipboard and verifies', (tester) async {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(SystemChannels.platform, (call) async {

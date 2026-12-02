@@ -740,7 +740,11 @@ class _PersonalBanksPageState extends ConsumerState<PersonalBanksPage> {
 
   Map<String, List<PersonalBankAccount>> _groupedByBank(List<PersonalBankAccount> accounts) {
     final map = <String, List<PersonalBankAccount>>{};
-    for (final a in accounts) {
+    // Cash first (owner, 02-12), the rest in their saved order.
+    for (final a in [
+      ...accounts.where((a) => isCashAccount(a.bankName)),
+      ...accounts.where((a) => !isCashAccount(a.bankName)),
+    ]) {
       map.putIfAbsent(a.bankName, () => []).add(a);
     }
     return map;
