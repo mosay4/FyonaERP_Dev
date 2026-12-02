@@ -596,10 +596,13 @@ class _SpotCard extends StatelessWidget {
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    _HelpIconBadge(
-                        key: ValueKey(match.entry.id),
-                        icon: match.entry.icon,
-                        avatar: avatar),
+                    if (_FalconMotion.entries.contains(match.entry.id))
+                      _FalconMotion(key: ValueKey(match.entry.id))
+                    else
+                      _HelpIconBadge(
+                          key: ValueKey(match.entry.id),
+                          icon: match.entry.icon,
+                          avatar: avatar),
                     const SizedBox(width: 12),
                     Expanded(
                       child: Column(
@@ -743,6 +746,101 @@ class _SpotCard extends StatelessWidget {
 /// in with a soft spring and a quarter-turn settle while a single glow ring
 /// ripples out of the badge. Nothing loops, so the card is static once the
 /// entrance ends (and `pumpAndSettle` settles).
+/// The Falcon's own moving picture in its long-press help (owner, 02-12):
+/// it glides in with two wing beats, a scan ring passes, and three stock
+/// bars rise — once (no endless animation), then it rests.
+class _FalconMotion extends StatefulWidget {
+  const _FalconMotion({super.key});
+
+  static const entries = {'o.inv.falcon', 'o.inv.falconCategory', 'o.inv.falconProduct'};
+
+  @override
+  State<_FalconMotion> createState() => _FalconMotionState();
+}
+
+class _FalconMotionState extends State<_FalconMotion> with SingleTickerProviderStateMixin {
+  late final AnimationController _c =
+      AnimationController(vsync: this, duration: const Duration(milliseconds: 2600))..forward();
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    const size = 64.0;
+    return SizedBox(
+      width: size,
+      height: size,
+      child: AnimatedBuilder(
+        animation: _c,
+        builder: (_, _) {
+          final t = _c.value;
+          final glide = Curves.easeOutBack.transform((t / .45).clamp(0.0, 1.0));
+          // Two wing beats while gliding in, fading to rest.
+          final beat = t < .5 ? math.sin(t / .5 * math.pi * 4) * (1 - t / .5) : 0.0;
+          final scan = ((t - .35) / .45).clamp(0.0, 1.0);
+          return Stack(clipBehavior: Clip.none, alignment: Alignment.center, children: [
+            Container(
+              width: size,
+              height: size,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: Colors.white.withAlpha(18),
+                border: Border.all(color: _kRed.withAlpha(140), width: 1.4),
+              ),
+            ),
+            if (scan > 0 && scan < 1)
+              Container(
+                width: size + 26 * scan,
+                height: size + 26 * scan,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  border: Border.all(color: _kRed.withAlpha((160 * (1 - scan)).round()), width: 2),
+                ),
+              ),
+            Transform.translate(
+              offset: Offset(28 * (1 - glide), -10 * (1 - glide) + 2 * beat),
+              child: Transform.scale(
+                scaleX: 1,
+                scaleY: 1 - .12 * beat.abs(),
+                child: Opacity(
+                  opacity: glide.clamp(0.0, 1.0),
+                  child: Image.asset(
+                    'assets/images/falcon_dark.png', // the help card is always dark
+                    width: 40,
+                    height: 40,
+                    fit: BoxFit.contain,
+                    filterQuality: FilterQuality.medium,
+                  ),
+                ),
+              ),
+            ),
+            Positioned(
+              bottom: -4,
+              child: Row(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.end, children: [
+                for (var i = 0; i < 3; i++)
+                  Container(
+                    margin: const EdgeInsets.symmetric(horizontal: 1.5),
+                    width: 5,
+                    height: 4 + 8.0 * (i + 1) / 3 *
+                        Curves.easeOut.transform(((t - .55 - i * .08) / .3).clamp(0.0, 1.0)),
+                    decoration: BoxDecoration(
+                      color: i == 1 ? _kRed : const Color(0xFF2E7D32),
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+              ]),
+            ),
+          ]);
+        },
+      ),
+    );
+  }
+}
+
 class _HelpIconBadge extends StatefulWidget {
   final IconData icon;
   final String? avatar;

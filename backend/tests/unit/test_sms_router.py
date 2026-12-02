@@ -68,3 +68,15 @@ def test_renewal_base_is_the_running_package_end():
     assert renewal_base(org, "premium", now) == first_end
     _, end = activate(org, "premium", days=365, now=now)
     assert end == first_end + timedelta(days=365)
+
+
+def test_code_sms_fits_one_message_with_the_app_hash():
+    for loc in ("ar", "en"):
+        text = providers.sms_text("034180", loc, "jgbz5yH+rlW")
+        assert len(text) <= 70 and text.endswith("\njgbz5yH+rlW") and "034180" in text
+
+
+def test_quickconnect_201_with_nested_id_is_success():
+    assert providers._qc_message_id({"success": True, "data": {"id": "abc"}}) == "abc"
+    assert providers._qc_message_id({"data": [{"id": "x1"}]}) == "x1"
+    assert providers._qc_message_id({"success": True}) is None

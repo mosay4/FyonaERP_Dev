@@ -9,6 +9,7 @@ import '../../../../core/router/route_names.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../shared/widgets/business_widgets.dart';
 import '../../../sales/domain/sale_totals.dart' show parseMoney;
+import '../../../../core/utils/currency_formatter.dart' show currencyLabel;
 import '../../../returns/presentation/providers/returns_providers.dart';
 import '../providers/invoices_providers.dart';
 import '../../../core_business/data/local_directory/directory_pilot.dart';
@@ -374,7 +375,7 @@ class _InvoiceTile extends StatelessWidget {
         subtitle: Text(
           '${party.isEmpty ? l10n.translate(isSale ? 'saleCashCustomer' : 'purCashSupplier') : party}'
           '${phone.isNotEmpty ? ' • $phone' : ''} • '
-          '${parseMoney(inv['total'])} $currency',
+          '${parseMoney(inv['total'])} ${currencyLabel(currency)}',
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: TextStyle(
@@ -428,7 +429,7 @@ class _ReturnTile extends StatelessWidget {
         subtitle: Text(
           '${l10n.translate(isSale ? 'retCustomerReturn' : 'retSupplierReturn')}'
           '${party.isNotEmpty ? ' • $party' : ''} • '
-          '${parseMoney(ret['total'])} $currency',
+          '${parseMoney(ret['total'])} ${currencyLabel(currency)}',
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: TextStyle(

@@ -12,8 +12,14 @@ import '../test_utils.dart';
 void main() {
   setUpAll(() => ensureTestLocalization('ar'));
 
+  const cases = {
+    'inv.falcon': 'o.inv.falcon',
+    'inv.falcon.category': 'o.inv.falconCategory',
+    'inv.falcon.product': 'o.inv.falconProduct',
+  };
   for (final dark in [false, true]) {
-  testWidgets('the inventory falcon has its own long-press explanation (dark: $dark)', (tester) async {
+  for (final c in cases.entries) {
+  testWidgets('falcon ${c.key} has its own long-press explanation (dark: $dark)', (tester) async {
     await tester.pumpWidget(MaterialApp(
       theme: dark ? ThemeData.dark() : ThemeData.light(),
       locale: const Locale('ar'),
@@ -21,7 +27,7 @@ void main() {
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       home: Builder(builder: (context) => Scaffold(
         appBar: AppBar(actions: [
-          HelpTarget(id: 'inv.falcon', child: IconButton(
+          HelpTarget(id: c.key, child: IconButton(
             tooltip: AppLocalizations.of(context).translate('invFalcon'),
             onPressed: () {},
             icon: const FalconMark(26),
@@ -37,7 +43,9 @@ void main() {
         .probe;
     expect(probe, isNotNull, reason: 'falcon not detected as a target');
     final m = HelpCatalog(HelpRegistry.all).resolve(probe!, route: '/inventory', arabic: true);
-    expect(m?.entry.id, 'o.inv.falcon', reason: 'probe: tooltips=${probe.tooltips}');
+    expect(m?.entry.id, c.value, reason: 'probe: tooltips=${probe.tooltips}');
+    expect(m!.entry.arHow, isNotEmpty);
   });
+  }
   }
 }

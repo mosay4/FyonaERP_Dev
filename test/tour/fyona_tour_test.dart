@@ -50,11 +50,23 @@ void main() {
     await tester.tap(find.byKey(const Key('tour-skip')));
     await _settle(tester);
     expect(find.text('الضغط المطوّل'), findsOneWidget);
-    await tester.tap(find.byKey(const Key('tour-skip')));
+    await tester.tap(find.byKey(const Key('tour-next')));
     await _settle(tester);
     expect(find.text('الضغط المطوّل'), findsNothing);
     expect(await run, isTrue);
     expect(await FyonaTour.maybeRun(ctx, 'demo', steps, delay: Duration.zero), isFalse);
+  });
+
+  testWidgets('✕ leaves the whole explainer and counts it as seen', (tester) async {
+    final ctx = await _pump(tester);
+    final run = FyonaTour.maybeRun(ctx, 'x2', [_step('أ', anchor: 'demo.btn'), _step('ب')], delay: Duration.zero);
+    await _settle(tester);
+    await tester.tap(find.byKey(const Key('tour-close')));
+    await _settle(tester);
+    expect(find.text('أ'), findsNothing);
+    expect(find.text('ب'), findsNothing);
+    expect(await run, isTrue);
+    expect(await FyonaTour.isDone('x2'), isTrue);
   });
 
   testWidgets('a tour waits for its anchor', (tester) async {

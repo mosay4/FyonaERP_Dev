@@ -18,6 +18,7 @@ import '../../../../shared/providers/current_user_provider.dart';
 import '../../data/business_bank_models.dart';
 import '../../data/business_banks_api.dart';
 import 'local_business_banking.dart';
+import '../../../personal/domain/services/personal_country_cash.dart' show countryOfPhone;
 
 final businessBanksApiProvider = Provider<BusinessBanksApi>(
   (ref) => BusinessBanksApi(ref.watch(apiClientProvider)),
@@ -45,21 +46,23 @@ class BizCashService {
   // so both never see «no cash yet» and create it twice.
   static final _ensureLock = Lock();
 
-  Future<void> ensureCashAccounts(
+  Future<bool> ensureCashAccounts(
     List<String> wanted, {
     Set<String>? enabled,
     String userId = '',
   }) => _ensureLock.synchronized(() => _ensureCashAccounts(wanted, enabled: enabled, userId: userId));
 
-  Future<void> _ensureCashAccounts(
+  /// True when a cash account was added.
+  Future<bool> _ensureCashAccounts(
     List<String> wanted, {
     Set<String>? enabled,
     String userId = '',
   }) async {
-    if (!_current) return;
+    var added = false;
+    if (!_current) return added;
     try {
       final raw = await _api.listAccounts();
-      if (!_current) return;
+      if (!_current) return added;
       final existing = {
         for (final a in raw.whereType<Map>())
           if ((a['bank_name']?.toString() ?? '') == 'كاش' ||
@@ -67,19 +70,19 @@ class BizCashService {
             (a['currency']?.toString().toUpperCase() ?? ''),
       };
       for (final code in wanted.map((e) => e.toUpperCase()).toSet()) {
-        if (!_current) return;
+        if (!_current) return added;
         if (existing.contains(code)) continue;
         if (enabled != null && !enabled.contains(code)) continue;
         double opening = 0;
         try {
           final prefs = await SharedPreferences.getInstance();
-          if (!_current) return;
+          if (!_current) return added;
           opening = prefs.getDouble(_vaultKey(userId, code)) ?? 0;
           if (opening > 0) {
             await prefs.remove(_vaultKey(userId, code));
           }
         } catch (_) {}
-        if (!_current) return;
+        if (!_current) return added;
         await _api.createAccount(
           bankName: 'كاش',
           accountName: 'حساب الكاش',
@@ -87,8 +90,10 @@ class BizCashService {
           currency: code,
           balance: opening,
         );
+        added = true;
       }
     } catch (_) {}
+    return added;
   }
 
   Future<double?> takeStashedCashBalance(
@@ -654,18 +659,31 @@ final businessBanksProvider =
 
 /// Opening a device-ledger branch makes sure its cash exists (one «كاش» per
 /// enabled currency), without visiting the banks screen first.
-final localCashWarmupProvider = FutureProvider.autoDispose<void>((ref) async {
+/// Every currency in the Business currency set has a cash account (owner,
+/// 02-12: a basic rule) — on the device ledger and on a server-kept Business
+/// alike. A new account first gets its phone country's currencies.
+final localCashWarmupProvider = FutureProvider.autoDispose<bool>((ref) async {
   ref.watch(branchEpochProvider);
-  if (ref.watch(localBusinessBankingProvider) == null ||
-      BranchScope.readOnly ||
+  if (BranchScope.readOnly ||
       ref.watch(employeeWorkspaceCompanyProvider) != null ||
       !ref.watch(employeeCanProvider('banks.add_delete'))) {
-    return;
+    return false;
   }
-  final notifier = ref.read(businessBanksProvider.notifier);
-  final enabled = await loadBizEnabledCurrencies(ref.read(currentUserIdProvider).trim());
+  final uid = ref.read(currentUserIdProvider).trim();
+  final iso = countryOfPhone(ref.read(currentUserProvider)?.phone);
+  if (iso != null && uid.isNotEmpty) await ensureBizCountryDefaults(iso, uid);
+  final enabled = await loadBizEnabledCurrencies(uid);
   try {
-    await notifier.ensureLocalCash(enabled);
-    await notifier.load();
+    if (ref.read(localBusinessBankingProvider) != null) {
+      final notifier = ref.read(businessBanksProvider.notifier);
+      await notifier.ensureLocalCash(enabled);
+      await notifier.load();
+    } else if (await ref
+        .read(bizCashServiceProvider)
+        .ensureCashAccounts(enabled.toList(), enabled: enabled, userId: uid)) {
+      ref.invalidate(businessBanksProvider);
+      return true;
+    }
   } catch (_) {}
+  return false;
 });

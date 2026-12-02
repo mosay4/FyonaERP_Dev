@@ -34,6 +34,12 @@ class BusinessDashboardPage extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     ref.watch(businessReportRateWarmupProvider);
     ref.watch(localCashWarmupProvider);
+    // A server-kept Business: the cash cards the warm-up added show at once.
+    ref.listen(localCashWarmupProvider, (prev, next) {
+      if (next.value == true) {
+        ref.invalidate(businessAccountsProvider);
+      }
+    });
     final balances = ref.watch(employeeCanProvider('banks.balances'));
     final local = ref.watch(localBusinessBankingProvider);
     final accountsAsync = balances ? ref.watch(businessAccountsProvider) : null;

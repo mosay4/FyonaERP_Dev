@@ -43,11 +43,11 @@ class _Banks extends StateNotifier<BusinessBanksState>
 
 class _Cash implements BizCashService {
   @override
-  Future<void> ensureCashAccounts(
+  Future<bool> ensureCashAccounts(
     List<String> wanted, {
     Set<String>? enabled,
     String userId = '',
-  }) async {}
+  }) async => false;
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

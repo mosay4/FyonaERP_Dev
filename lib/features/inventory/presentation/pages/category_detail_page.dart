@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:fyona_flutter/features/auth/presentation/widgets/app_pin_sheet.dart';
+import '../../../../core/help/help_target.dart';
 import '../../../../core/localization/app_localizations.dart';
 import '../../../../core/network/dio_provider.dart';
 import '../../../../core/router/route_names.dart';
@@ -728,6 +729,7 @@ class _CategoryDetailPageState extends ConsumerState<CategoryDetailPage> {
         ),
       if (canFalcon)
         _HeaderAction(
+          helpId: 'inv.falcon.category',
           iconWidget: const FalconIcon(size: 18),
           label: l10n.translate('invCatActionFalcon'),
           tooltip: l10n.translate('invFalcon'),
@@ -826,7 +828,10 @@ class _HeaderAction extends StatelessWidget {
   final String tooltip;
   final Color? color;
   final VoidCallback onTap;
+  /// Pins the long-press help to one exact entry.
+  final String? helpId;
   const _HeaderAction({
+    this.helpId,
     this.icon,
     this.iconWidget,
     required this.label,
@@ -838,6 +843,12 @@ class _HeaderAction extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final fg = color ?? AppColors.textPrimary;
+    final id = helpId;
+    final action = _action(fg);
+    return id == null ? action : HelpTarget(id: id, child: action);
+  }
+
+  Widget _action(Color fg) {
     return Tooltip(
       message: tooltip,
       child: Material(

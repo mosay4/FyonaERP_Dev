@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import '../../../../core/help/help_target.dart';
 import '../../../../core/localization/app_localizations.dart';
 import '../../../../core/responsive/r_api.dart';
 import '../../../../core/router/route_names.dart';
@@ -199,7 +200,9 @@ class _ProductMovementsPageState extends ConsumerState<ProductMovementsPage> {
                 fontFamily: 'Cairo', fontWeight: FontWeight.w700)),
         actions: [
           if (canFalcon)
-            IconButton(
+            HelpTarget(
+              id: 'inv.falcon.product',
+              child: IconButton(
               tooltip: l10n.translate('invFalcon'),
               onPressed: () async {
                 if (!await ensureBusinessOnline(context) || !context.mounted) {
@@ -216,7 +219,7 @@ class _ProductMovementsPageState extends ConsumerState<ProductMovementsPage> {
                 }).toString());
               },
               icon: const FalconIcon(size: 20),
-            ),
+            )),
         ],
       ),
       body: shown != null

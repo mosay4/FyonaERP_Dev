@@ -499,7 +499,7 @@ class TestProviders:
         assert lines[0] == "فيونا FYONA" and lines[1].endswith("654321")
         assert "5 دقائق" in p["message"]
         h = SmsToProvider.build_payload("+966501234567", "654321", "ar", None, "AbCdEfGhIj+")
-        assert h["message"].endswith("\n\nAbCdEfGhIj+") and len(h["message"]) <= 134
+        assert h["message"].endswith("\nAbCdEfGhIj+") and len(h["message"]) <= 70
         en = SmsToProvider.build_payload("+966501234567", "654321", "en", None, "AbCdEfGhIj+")
         assert "Your verification code: 654321" in en["message"] and len(en["message"]) <= 160
 

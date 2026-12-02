@@ -137,11 +137,9 @@ class _AccountEntryPageState extends ConsumerState<AccountEntryPage> {
       if (!mounted) return;
       await ref.read(authProvider.notifier).setUsageMode(mode);
       if (!mounted) return;
-      // Paid business plans have a three-step placeholder after the invoice.
-      // Free trial has full access without pretending questions exist yet.
-      if (mode == 'business' &&
-          status['is_trial'] != true &&
-          status['business_setup_completed'] != true) {
+      // Every plan with Business — the free one too (owner, 02-12) — answers
+      // the customization questions once before the Business home.
+      if (mode == 'business' && status['business_setup_completed'] != true) {
         _go('/business-setup');
       } else {
         _go(

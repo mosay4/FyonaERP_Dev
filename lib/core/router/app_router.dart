@@ -553,7 +553,6 @@ final goRouterProvider = Provider<GoRouter>((ref) {
         }
         if (section == 'business' &&
             path != '/business-setup' &&
-            snapshot['is_trial'] != true &&
             snapshot['business_setup_completed'] != true) {
           return '/business-setup';
         }

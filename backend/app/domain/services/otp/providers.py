@@ -249,17 +249,20 @@ def sms_text(code: str, locale: str, app_hash: Optional[str] = None) -> str:
     long it lasts and a safety line. The Android app's hash goes on the last
     line so the app fills the code by itself (SMS Retriever)."""
     minutes = max(1, round(settings.AUTH_OTP_TTL_SECONDS / 60))
+    # One SMS only (owner, 02-12): Arabic is sent as UCS-2, where one message
+    # holds 70 characters, so the text + hash stay under that (a split
+    # message also stops the phone from filling the code by itself).
     if (locale or "").lower().startswith("en"):
         text = (f"FYONA\n"
                 f"Your verification code: {code}\n"
-                f"Valid for {minutes} minutes. Never share it; FYONA will never ask you for it.")
+                f"Valid for {minutes} minutes.")
     else:
         text = (f"فيونا FYONA\n"
-                f"رمز التحقق الخاص بك: {code}\n"
-                f"صالح لمدة {minutes} دقائق. لا تشاركه مع أي شخص، فيونا لن تطلبه منك أبداً.")
+                f"رمز التحقق: {code}\n"
+                f"صالح لمدة {minutes} دقائق.")
     app_hash = app_hash or settings.SMS_ANDROID_APP_HASH
     if app_hash:
-        text = f"{text}\n\n{app_hash}"
+        text = f"{text}\n{app_hash}"
     return text
 
 
@@ -361,8 +364,11 @@ class QuickConnectProvider:
         except ValueError:
             data = {}
         data = data if isinstance(data, dict) else {}
-        message_id = data.get("message_id") or data.get("id")
-        if 200 <= resp.status_code < 300 and message_id:
+        message_id = _qc_message_id(data)
+        # Quick Connect answers 201 {"success": true, "data": {"id": …}}; a 2xx
+        # that does not say success=false means the message was queued.
+        if 200 <= resp.status_code < 300 and data.get("success", True) is not False:
+            message_id = message_id or f"qc-{idem}"
             logger.info("sms_accepted", provider="quickconnect", to=mask_e164(to_e164))
             return SendResult(ok=True, message_id=str(message_id))
         logger.warning("sms_send_failed", provider="quickconnect",
@@ -370,6 +376,18 @@ class QuickConnectProvider:
         return SendResult(ok=False, error_code=f"qc_http_{resp.status_code}",
                           error_title=str(data.get("error") or data.get("message") or "")[:200],
                           permanent=True)
+
+
+def _qc_message_id(data: dict) -> Optional[str]:
+    """The message id wherever Quick Connect puts it (top level, data, data[0], message)."""
+    for box in (data, data.get("data"), data.get("message")):
+        if isinstance(box, list):
+            box = box[0] if box and isinstance(box[0], dict) else None
+        if isinstance(box, dict):
+            mid = box.get("message_id") or box.get("id")
+            if mid:
+                return str(mid)
+    return None
 
 
 def _qc_dial_codes() -> tuple[str, ...]:

@@ -28,6 +28,9 @@ class IppException implements Exception {
   /// The printer is there but not at this IPP path (HTTP 404).
   static const wrongPath = -2;
 
+  /// HTTP 426: the printer only takes encrypted IPP (ipps / TLS).
+  static const upgradeTls = -3;
+
   /// The printer refused the document as sent (no job was created), so a
   /// different, announced format may be tried safely.
   bool get refusedDocument => const {0x0400, 0x040A, 0x040B, 0x040E, 0x040F, 0x0410, 0x0411}.contains(status);
@@ -70,7 +73,8 @@ class IppClient {
   final String path;
   final String? username;
   final String? password;
-  final bool secure;
+  /// Starts as asked and turns on by itself when the printer answers 426.
+  bool secure;
   final Duration timeout;
   int _requestId = 1;
 
@@ -186,6 +190,9 @@ class IppClient {
   Future<IppResponse> send(Uint8List body) async {
     final client = HttpClient()..connectionTimeout = timeout;
     try {
+      // A printer's TLS certificate is self-made (no public authority signs
+      // a LAN device), so it is accepted for this printer's own address only.
+      if (secure) client.badCertificateCallback = (_, h, p) => h == host && p == port;
       final uri = Uri(scheme: secure ? 'https' : 'http', host: host, port: port, path: path);
       final req = await client.postUrl(uri).timeout(timeout);
       req.headers.contentType = ContentType('application', 'ipp');
@@ -209,6 +216,7 @@ class IppClient {
       if (res.statusCode == 401) throw const IppException(0x0403, 'unauthorized');
       // Wrong resource path on this printer: another path is tried.
       if (res.statusCode == 404) throw const IppException(IppException.wrongPath, 'http 404');
+      if (res.statusCode == 426) throw const IppException(IppException.upgradeTls, 'http 426');
       if (res.statusCode != 200) {
         throw IppException(0x0500, 'http ${res.statusCode}');
       }
@@ -218,10 +226,22 @@ class IppClient {
     }
   }
 
+  /// Sends a request; a printer that wants TLS (426, nothing was made) gets
+  /// the same request again over ipps on the same port.
+  Future<IppResponse> _call(Uint8List Function() build) async {
+    try {
+      return await send(build());
+    } on IppException catch (e) {
+      if (e.status != IppException.upgradeTls || secure) rethrow;
+      secure = true;
+      return send(build());
+    }
+  }
+
   /// What the printer can do and its state: the formats it takes, the
   /// raster resolutions and colour types it announces (a printer refuses a
   /// raster it did not announce), colour modes, readiness and its reasons.
-  Future<IppResponse> printerAttributes() => send(encode(0x000B, (b) {
+  Future<IppResponse> printerAttributes() => _call(() => encode(0x000B, (b) {
         _str(b, _keyword, 'requested-attributes', 'document-format-supported');
         for (final a in const [
           'printer-state', 'printer-state-reasons', 'printer-is-accepting-jobs', 'printer-make-and-model',
@@ -237,7 +257,7 @@ class IppClient {
   /// `monochrome` (only when the printer announced it).
   Future<int> printJob(Uint8List document,
       {required String format, String jobName = 'FYONA', int copies = 1, String? colorMode}) async {
-    final res = await send(encode(0x0002, (b) {
+    final res = await _call(() => encode(0x0002, (b) {
       _str(b, _name, 'requesting-user-name', username?.isNotEmpty == true ? username! : 'FYONA');
       _str(b, _name, 'job-name', jobName);
       _str(b, _mime, 'document-format', format);
@@ -252,7 +272,7 @@ class IppClient {
 
   /// Current state of [jobId] (see [IppJobState]) and pages done.
   Future<({int state, int impressions})> jobState(int jobId) async {
-    final res = await send(encode(0x0009, (b) {
+    final res = await _call(() => encode(0x0009, (b) {
       _int(b, _integer, 'job-id', jobId);
       _str(b, _keyword, 'requested-attributes', 'job-state');
       _str(b, _keyword, '', 'job-impressions-completed');
