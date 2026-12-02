@@ -880,6 +880,8 @@ async def approve_subscription_request(
     end_disp = ""
     try:
         org = await _org_for_request(db, req)
+        from app.domain.services.section_entitlements import renewal_base as _renewal_base
+        renew_from = _renewal_base(org, plan_key)
         start, end = await _apply_plan_to_org(
             db,
             org,
@@ -943,8 +945,10 @@ async def approve_subscription_request(
                 status="paid",
                 payment_method="bank_transfer",
                 bank_name=bank.bank_name,
-                subscription_start_date=start,
+                # Renewal: the invoice covers only the added period.
+                subscription_start_date=renew_from or start,
                 subscription_end_date=end,
+                notes=f"تجديد اشتراك — {plan_label}" if renew_from else None,
             ))
         else:
             try:

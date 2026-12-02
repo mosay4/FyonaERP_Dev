@@ -1129,7 +1129,8 @@ class PaymentService:
                 return
 
         # ── Activate the org subscription ──
-        from app.domain.services.section_entitlements import activate
+        from app.domain.services.section_entitlements import activate, renewal_base
+        renew_from = renewal_base(org, plan_name or "personal", now)
         activate(org, plan_name or "personal", days=days, now=now)
         await self.db.commit()
         await self.db.refresh(org)
@@ -1204,7 +1205,7 @@ class PaymentService:
         # ── Create SubscriptionInvoice (idempotent) ──
         invoice_number = await self._create_stripe_invoice(
             org, user_uuid, plan_name, period, paid_amount, paid_currency,
-            now, days, provider_payment_id, card_brand,
+            now, days, provider_payment_id, card_brand, renew_from=renew_from,
         )
 
         # ── Unified subscription welcome (one row + one push per real
@@ -1369,7 +1370,7 @@ class PaymentService:
         ))
         await self.db.flush()
 
-    async def _create_stripe_invoice(self, org, user_uuid, plan_name, period, paid_amount, paid_currency, now, days, provider_payment_id=None, card_brand=None) -> Optional[str]:
+    async def _create_stripe_invoice(self, org, user_uuid, plan_name, period, paid_amount, paid_currency, now, days, provider_payment_id=None, card_brand=None, renew_from=None) -> Optional[str]:
         """Create a SubscriptionInvoice record for a Stripe payment (idempotent).
 
         Returns the invoice number (new or already-existing) so notifiers can
@@ -1430,9 +1431,11 @@ class PaymentService:
             payment_method="stripe",
             card_brand=card_brand,
             provider_payment_id=provider_payment_id,
-            subscription_start_date=now,
-            subscription_end_date=now + timedelta(days=days),
-            notes=f"إيراد اشتراك دفع إلكتروني — {plan_ar}",
+            # Renewal: its own invoice for the added period only (owner, 02-12).
+            subscription_start_date=renew_from or now,
+            subscription_end_date=(renew_from or now) + timedelta(days=days),
+            notes=(f"تجديد اشتراك دفع إلكتروني — {plan_ar}" if renew_from
+                   else f"إيراد اشتراك دفع إلكتروني — {plan_ar}"),
         )
         self.db.add(invoice)
         await self.db.commit()
@@ -2979,6 +2982,9 @@ def _plan_catalog_dict(p: Plan, stripe_amount_monthly=None, stripe_amount_yearly
         "id": str(p.id),
         "name": p.name,
         "name_en": p.name_en,
+        # Canonical package (personal|business|premium): the app matches the
+        # plan it renews by this, never by display name.
+        "package_type": PaymentService._plan_package_key(p),
         "description": p.description,
         "price_monthly": p.price_monthly or 0,
         "price_yearly": p.price_yearly or 0,

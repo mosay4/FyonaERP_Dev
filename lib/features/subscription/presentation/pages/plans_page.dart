@@ -1122,7 +1122,9 @@ class _PlanCard extends StatelessWidget {
             ),
           ),
            SizedBox(height: 20),
-          if (isCurrentPlan)
+          // Already subscribed (or covered by Premium): no second purchase;
+          // renewal lives on the current plan's «تجديد» (owner, 02-12).
+          if (isCurrentPlan || isSubscribed)
             Container(
               padding: EdgeInsets.symmetric(horizontal: 24, vertical: 12),
               decoration: BoxDecoration(
@@ -1130,7 +1132,7 @@ class _PlanCard extends StatelessWidget {
                 borderRadius: BorderRadius.circular(AppRadius.badgeRadius),
               ),
               child: Text(
-                AppLocalizations.of(context).translate('plansCurrentPlan'),
+                AppLocalizations.of(context).translate(isCurrentPlan ? 'plansCurrentPlan' : 'plansIncludedInPremium'),
                 style: TextStyle(
                   fontFamily: 'Cairo',
                   fontSize: R.fontSize(context, 16),

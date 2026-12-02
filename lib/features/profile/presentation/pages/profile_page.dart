@@ -1509,6 +1509,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
               'plan_price': price,
               'plan_currency': cur,
               'period': 'yearly',
+              'renew': '1',
             };
             final qs = params.entries
                 .map((e) => '${e.key}=${Uri.encodeComponent(e.value)}')

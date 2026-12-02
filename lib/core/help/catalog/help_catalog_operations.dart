@@ -868,10 +868,11 @@ const List<HelpEntry> kHelpOperations = [
   ),
   HelpEntry(
     id: 'o.inv.falcon',
+    ids: ['inv.falcon'],
     keys: ['invFalcon', 'invCatActionFalcon'],
     icon: Icons.insights_rounded,
-    ar: 'الصقر يحلل بضاعتك: وش ماشي ووش واقف ووش قرب يخلص.',
-    en: "Falcon reviews your stock: what sells, what sits, what's running out.",
+    ar: 'الصقر يحلل بضاعتك كلها: وش ماشي ووش واقف ووش قرب يخلص، ويعطيك وش تطلب ووش تخفّض. اضغط عليه ويشتغل لك على طول.',
+    en: "Falcon reviews all your stock: what sells, what sits, what's running out, and what to reorder or discount. Tap it to start.",
   ),
   HelpEntry(
     id: 'o.inv.noCategory',

@@ -16,6 +16,8 @@ import '../../../business_banks/presentation/providers/business_banks_providers.
     show localCashWarmupProvider;
 import '../../../reports/data/business_report_rates.dart';
 import 'package:fyona_flutter/shared/widgets/fyona_refresh.dart';
+import 'package:fyona_flutter/core/tour/fyona_tour.dart';
+import 'package:fyona_flutter/features/onboarding/fyona_tours.dart';
 
 /// Business section home: bank cards + promo banners, mirroring the personal
 /// home layout exactly (same widgets, same sizes) minus the net-worth card.
@@ -41,7 +43,7 @@ class BusinessDashboardPage extends ConsumerWidget {
       PremiumSwitch.hold(ref.read(businessAccountsProvider.future));
     }
     final reducedMotion = MediaQuery.disableAnimationsOf(context);
-    return FyonaRefresh(
+    return TourTrigger(run: FyonaTours.business, child: FyonaRefresh(
       onRefresh: () async {
         if (!context.mounted) return;
         if (balances) ref.invalidate(businessAccountsProvider);
@@ -108,6 +110,6 @@ class BusinessDashboardPage extends ConsumerWidget {
           ),
         ],
       ),
-    );
+    ));
   }
 }

@@ -22,8 +22,11 @@ import '../../../core_business/presentation/widgets/business_operation_error.dar
 import '../../../core_business/presentation/widgets/business_online_gate.dart';
 import '../../../core_business/presentation/providers/local_commerce_navigation.dart';
 import '../providers/warehouse_settings.dart';
+import '../../../../core/help/help_target.dart';
 import 'package:fyona_flutter/shared/widgets/fyona_text_field.dart';
 import 'package:fyona_flutter/shared/widgets/fyona_refresh.dart';
+import 'package:fyona_flutter/core/tour/fyona_tour.dart';
+import 'package:fyona_flutter/features/onboarding/fyona_tours.dart';
 
 /// Simple inventory home: search + camera + add + product list with only the
 /// three plain filters. Nothing accounting-heavy is shown.
@@ -39,6 +42,10 @@ class _InventoryHomePageState extends ConsumerState<InventoryHomePage> {
   @override
   void initState() {
     super.initState();
+    // First visit: the Falcon explainer (once per device).
+    afterFirstFrame(() {
+      if (mounted) FyonaTours.inventory(context);
+    });
     WidgetsBinding.instance.addPostFrameCallback((_) => _checkExpiry());
   }
 
@@ -238,7 +245,9 @@ class _InventoryHomePageState extends ConsumerState<InventoryHomePage> {
         actions: [
           // Falcon: ONE tap from the inventory header (no menu digging).
           if (ws.falcon && ref.watch(employeeCanProvider('falcon')))
-            IconButton(
+            // Pinned to its own explanation: «تحليل الصقر» is also the
+            // settings switch's label, which the long press used to show.
+            TourAnchor(id: 'inv.falcon', child: HelpTarget(id: 'inv.falcon', child: IconButton(
               tooltip: l10n.translate('invFalcon'),
               onPressed: () async {
                 if (!await ensureBusinessOnline(context) || !context.mounted) {
@@ -249,7 +258,7 @@ class _InventoryHomePageState extends ConsumerState<InventoryHomePage> {
                 );
               },
               icon: const FalconMark(26),
-            ),
+            ))),
           if (!BranchScope.readOnly &&
               ref.watch(employeeCanProvider('inventory.add')))
             IconButton(

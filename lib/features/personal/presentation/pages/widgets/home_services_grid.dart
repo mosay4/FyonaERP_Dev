@@ -18,8 +18,16 @@ import '../../widgets/add_transaction_sheet.dart';
 import '../../providers/merchant_unread_provider.dart';
 import '../../../../reports/presentation/widgets/report_widgets.dart' show ReportArt, ReportArtKind;
 import 'package:fyona_flutter/core/responsive/r_api.dart';
+import 'package:fyona_flutter/core/tour/fyona_tour.dart';
 
 const _kPrefsKey = 'home_quick_actions_selected';
+
+/// Sara and «حساباتي مع التجار» are what the first-time explainer points at.
+Widget _tourAnchored(String key, Widget child) => switch (key) {
+      'homeServiceSara' => TourAnchor(id: 'personal.sara', child: child),
+      'homeServiceMerchantAccounts' => TourAnchor(id: 'personal.merchants', child: child),
+      _ => child,
+    };
 
 final allActionItems = [
   _ActionItem('homeServiceAddIncome', TwoToneIcons.deposit, RouteNames.personalTransactions, initialType: 'income'),
@@ -237,7 +245,7 @@ class _HomeServicesGridState extends ConsumerState<HomeServicesGrid> {
             children: q.map((item) => Expanded(
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 4),
-                child: _ActionCard(item: item),
+                child: _tourAnchored(item.key, _ActionCard(item: item)),
               ),
             )).toList(),
           ),
@@ -251,9 +259,9 @@ class _HomeServicesGridState extends ConsumerState<HomeServicesGrid> {
             children: _row2.map((item) => Expanded(
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 4),
-                child: item.key == 'homeServiceSara' && badgeCount > 0
+                child: _tourAnchored(item.key, item.key == 'homeServiceSara' && badgeCount > 0
                     ? _SaraActionCard(item: item, badgeCount: badgeCount)
-                    : _ActionCard(item: item),
+                    : _ActionCard(item: item)),
               ),
             )).toList(),
           ),

@@ -316,6 +316,99 @@ class SmsToProvider:
                           error_title=str(data.get("message") or "")[:200], permanent=True)
 
 
+class QuickConnectProvider:
+    """Quick Connect (quickconnect-ye.com): Yemeni numbers. The API takes the
+    national number (771234567), a Bearer key and an Idempotency-Key."""
+    name = "quickconnect"
+    channel = "sms"
+
+    def configured(self) -> bool:
+        return bool(settings.SMS_QUICKCONNECT_API_KEY)
+
+    @staticmethod
+    def national(to_e164: str) -> str:
+        digits = "".join(ch for ch in to_e164 if ch.isdigit())
+        for dial in _qc_dial_codes():
+            if digits.startswith(dial):
+                return digits[len(dial):]
+        return digits
+
+    @staticmethod
+    def build_payload(to_e164: str, code: str, locale: str,
+                      app_hash: Optional[str] = None) -> dict:
+        return {"to": QuickConnectProvider.national(to_e164),
+                "body": sms_text(code, locale, app_hash), "channel": "sms"}
+
+    async def send_code(self, *, to_e164: str, code: str, locale: str,
+                        callback_url: Optional[str] = None,
+                        app_hash: Optional[str] = None) -> SendResult:
+        if not self.configured():
+            return SendResult(ok=False, error_code="not_configured", permanent=True)
+        import hashlib
+        idem = hashlib.sha256(f"fyona-otp:{to_e164}:{code}".encode()).hexdigest()[:40]
+        try:
+            resp = await outbound_http.request(
+                "POST", f"{settings.SMS_QUICKCONNECT_BASE_URL.rstrip('/')}/messages",
+                idempotent=False, label="quickconnect",
+                headers={"Authorization": f"Bearer {settings.SMS_QUICKCONNECT_API_KEY}",
+                         "Content-Type": "application/json", "Idempotency-Key": idem},
+                json=self.build_payload(to_e164, code, locale, app_hash),
+            )
+        except outbound_http.OutboundError as exc:
+            return SendResult(ok=False, error_code=f"transport_{exc.kind}", permanent=True)
+        try:
+            data = resp.json()
+        except ValueError:
+            data = {}
+        data = data if isinstance(data, dict) else {}
+        message_id = data.get("message_id") or data.get("id")
+        if 200 <= resp.status_code < 300 and message_id:
+            logger.info("sms_accepted", provider="quickconnect", to=mask_e164(to_e164))
+            return SendResult(ok=True, message_id=str(message_id))
+        logger.warning("sms_send_failed", provider="quickconnect",
+                       to=mask_e164(to_e164), http=resp.status_code)
+        return SendResult(ok=False, error_code=f"qc_http_{resp.status_code}",
+                          error_title=str(data.get("error") or data.get("message") or "")[:200],
+                          permanent=True)
+
+
+def _qc_dial_codes() -> tuple[str, ...]:
+    return tuple(c.strip().lstrip("+") for c in
+                 (settings.SMS_QUICKCONNECT_DIAL_CODES or "").split(",") if c.strip())
+
+
+class SmsRouter:
+    """The single "sms" provider the engine sees: Yemen (+967) goes through
+    Quick Connect, every other country through SMS.to. If Quick Connect cannot
+    send (e.g. no balance) and SMS.to is configured, SMS.to delivers instead so
+    sign-in never stops."""
+    name = "sms_router"
+    channel = "sms"
+
+    def __init__(self, local=None, world=None):
+        self.local = local or QuickConnectProvider()
+        self.world = world or SmsToProvider()
+
+    def configured(self) -> bool:
+        return self.local.configured() or self.world.configured()
+
+    def routes_local(self, to_e164: str) -> bool:
+        digits = "".join(ch for ch in to_e164 if ch.isdigit())
+        return self.local.configured() and any(digits.startswith(d) for d in _qc_dial_codes())
+
+    async def send_code(self, *, to_e164: str, code: str, locale: str,
+                        callback_url: Optional[str] = None,
+                        app_hash: Optional[str] = None) -> SendResult:
+        extra = {"app_hash": app_hash} if app_hash else {}
+        if self.routes_local(to_e164):
+            result = await self.local.send_code(to_e164=to_e164, code=code, locale=locale, **extra)
+            if result.ok or not self.world.configured():
+                return result
+            logger.warning("sms_local_fallback_world", to=mask_e164(to_e164))
+        return await self.world.send_code(to_e164=to_e164, code=code, locale=locale,
+                                          callback_url=callback_url, **extra)
+
+
 # Meta's health answer, kept a few minutes (one probe, not one per code).
 _WA_HEALTH_TTL = 300.0
 _wa_health: dict = {"at": None, "ok": None}
@@ -356,7 +449,7 @@ def reset_defaults() -> None:
     reset_whatsapp_health()
     _REGISTRY.clear()
     register(WhatsAppCloudProvider())
-    register(SmsToProvider())
+    register(SmsRouter())
 
 
 reset_defaults()

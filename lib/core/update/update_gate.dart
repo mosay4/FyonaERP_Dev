@@ -25,7 +25,10 @@ Future<UpdateRoute?> probeRoute(String platform, AppUpdateInfo u) async {
       if (i != null && (i.available || i.inProgress) && (u.forced ? i.immediate : (i.flexible || i.immediate))) {
         return UpdateRoute.play;
       }
-      return u.storeUrl != null ? UpdateRoute.store : null;
+      // No in-app update (e.g. installed outside Play) and no link set in
+      // the panel: the app's own Play listing (owner, 02-12: a release with
+      // an empty link used to show nothing at all).
+      return UpdateRoute.store;
     case 'ios':
       return u.storeUrl != null ? UpdateRoute.store : null;
     case 'windows':
@@ -355,7 +358,11 @@ class _UpdatePromptState extends ConsumerState<_UpdatePrompt> with TickerProvide
   }
 
   Future<void> _openStore() async {
-    final url = u.storeUrl;
+    var url = u.storeUrl;
+    if (url == null && Platform.isAndroid) {
+      final pkg = (await PackageInfo.fromPlatform()).packageName;
+      if (pkg.isNotEmpty) url = 'https://play.google.com/store/apps/details?id=$pkg';
+    }
     if (url == null) return;
     await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
   }

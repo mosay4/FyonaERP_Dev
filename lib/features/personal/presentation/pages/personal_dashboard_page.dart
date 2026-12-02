@@ -33,6 +33,8 @@ import '../../domain/services/personal_country_cash.dart';
 import '../../di/personal_providers.dart' show personalFinanceServiceProvider;
 import '../../../../shared/providers/current_user_provider.dart';
 import '../../../../core/utils/time_format.dart';
+import 'package:fyona_flutter/core/tour/fyona_tour.dart';
+import 'package:fyona_flutter/features/onboarding/fyona_tours.dart';
 
 class PersonalDashboardPage extends ConsumerStatefulWidget {
   const PersonalDashboardPage({super.key});
@@ -54,6 +56,9 @@ class _PersonalDashboardPageState extends ConsumerState<PersonalDashboardPage>
   @override
   void initState() {
     super.initState();
+    afterFirstFrame(() {
+      if (mounted) FyonaTours.personal(context);
+    });
     _animCtrl = AnimationController(
       duration: const Duration(milliseconds: 500),
       vsync: this,

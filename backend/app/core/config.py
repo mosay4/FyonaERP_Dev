@@ -189,6 +189,13 @@ class Settings(BaseSettings):
         default="https://api.sms.to",
         validation_alias=AliasChoices("SMS_TO_BASE_URL", "SMS_BASE_URL"),
     )
+    # ── QuickConnect (Yemen +967 SMS, owner 02-12) ──
+    # The key lives only in the server's private provider env file.
+    SMS_QUICKCONNECT_API_KEY: Optional[str] = None
+    SMS_QUICKCONNECT_BASE_URL: str = (
+        "https://aalcgjgocszngpcqzjih.supabase.co/functions/v1/public-api")
+    # Dial codes routed to QuickConnect; every other country uses SMS.to.
+    SMS_QUICKCONNECT_DIAL_CODES: str = "967"
     # Optional Android SMS Retriever app hash appended to the SMS text.
     SMS_ANDROID_APP_HASH: Optional[str] = None
 

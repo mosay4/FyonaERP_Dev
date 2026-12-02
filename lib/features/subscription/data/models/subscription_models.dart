@@ -89,6 +89,8 @@ class StripePlan extends Equatable {
   final String? id;
   final String name;
   final String? nameEn;
+  /// personal | business | premium (server canonical); '' on old servers.
+  final String packageType;
   final String? description;
   final double priceMonthly;
   final double priceYearly;
@@ -116,6 +118,7 @@ class StripePlan extends Equatable {
     this.id,
     required this.name,
     this.nameEn,
+    this.packageType = '',
     this.description,
     this.priceMonthly = 0,
     this.priceYearly = 0,
@@ -143,6 +146,7 @@ class StripePlan extends Equatable {
         id: json['id'] as String?,
         name: json['name'] as String? ?? '',
         nameEn: json['name_en'] as String?,
+        packageType: (json['package_type'] as String? ?? '').toLowerCase(),
         description: json['description'] as String?,
         priceMonthly: (json['price_monthly'] as num?)?.toDouble() ?? 0,
         priceYearly: (json['price_yearly'] as num?)?.toDouble() ?? 0,

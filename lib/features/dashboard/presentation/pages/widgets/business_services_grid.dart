@@ -19,6 +19,7 @@ import '../../../../core_business/presentation/widgets/business_online_gate.dart
 
 import '../../../../../shared/widgets/two_tone_icon.dart';
 import '../../../../../shared/widgets/two_tone_icons.dart';
+import 'package:fyona_flutter/core/tour/fyona_tour.dart';
 
 /// Business services grid — the 9 shell buttons from the approved PDF design
 /// (`FYONA_Main_Screen.pdf`).
@@ -254,7 +255,9 @@ class BusinessServicesGrid extends ConsumerWidget {
                   Expanded(
                     child: Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 4),
-                      child: _BusinessActionCard(labelKey: rows[r][i]),
+                      child: rows[r][i] == 'bizSara'
+                          ? TourAnchor(id: 'biz.sara', child: _BusinessActionCard(labelKey: rows[r][i]))
+                          : _BusinessActionCard(labelKey: rows[r][i]),
                     ),
                   ),
               ],

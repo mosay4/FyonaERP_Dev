@@ -1914,6 +1914,7 @@ final goRouterProvider = Provider<GoRouter>((ref) {
           planPrice: state.uri.queryParameters['plan_price'] ?? '',
           planCurrency: state.uri.queryParameters['plan_currency'] ?? '',
           period: state.uri.queryParameters['period'] ?? 'monthly',
+          renew: state.uri.queryParameters['renew'] == '1',
         ),
       ),
       GoRoute(

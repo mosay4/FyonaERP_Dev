@@ -41,6 +41,9 @@ class PaymentPage extends ConsumerStatefulWidget {
   final String planPrice;
   final String planCurrency;
   final String period;
+  /// Opened from «تجديد» on the current plan: same flow, renewal wording;
+  /// the server adds the period on top of the current end date.
+  final bool renew;
 
   const PaymentPage({
     super.key,
@@ -49,6 +52,7 @@ class PaymentPage extends ConsumerStatefulWidget {
     this.planPrice = '',
     this.planCurrency = '',
     this.period = 'yearly',
+    this.renew = false,
   });
   @override
   ConsumerState<PaymentPage> createState() => _PaymentPageState();
@@ -93,17 +97,7 @@ class _PaymentPageState extends ConsumerState<PaymentPage> {
       final service = ref.read(subscriptionServiceProvider);
       final state = await service.getStripePaymentState(currency: _chargeCurrency);
       if (!mounted) return;
-      StripePlan? match;
-      final active = state.plans.where((p) => p.isActive).toList();
-      for (final p in active) {
-        if (widget.planName.isEmpty ||
-            p.name == widget.planName ||
-            (p.nameEn != null && p.nameEn == widget.planName)) {
-          match = p;
-          break;
-        }
-      }
-      match ??= active.isNotEmpty ? active.first : null;
+      final match = _matchStripePlan(state.plans);
       setState(() {
         _stripeEnabled = state.enabled;
         _stripePlan = match;
@@ -123,7 +117,7 @@ class _PaymentPageState extends ConsumerState<PaymentPage> {
       backgroundColor: AppColors.background,
       appBar: AppBar(
         title: Text(
-          AppLocalizations.of(context).translate('subPayMethodsTitle'),
+          AppLocalizations.of(context).translate(widget.renew ? 'subRenewTitle' : 'subPayMethodsTitle'),
           style: TextStyle(
             fontFamily: 'Cairo',
             fontSize: R.fontSize(context, 17),
@@ -292,6 +286,29 @@ class _PaymentPageState extends ConsumerState<PaymentPage> {
         ],
       ),
     );
+  }
+
+  /// The Stripe plan for THIS package. Matched by its canonical package
+  /// (personal|business|premium), then by display name. Never "the first
+  /// plan": renewing Premium used to charge for Business, which the server
+  /// then refused (owner, 02-12).
+  StripePlan? _matchStripePlan(List<StripePlan> plans) {
+    final active = plans.where((p) => p.isActive).toList();
+    final want = subscriptionIdentityKey(widget.planId.isNotEmpty ? widget.planId : widget.planName);
+    if (want.isNotEmpty) {
+      for (final p in active) {
+        final key = p.packageType.isNotEmpty
+            ? subscriptionIdentityKey(p.packageType)
+            : subscriptionIdentityKey(p.name);
+        if (key == want) return p;
+      }
+    }
+    for (final p in active) {
+      if (p.name == widget.planName || (p.nameEn != null && p.nameEn == widget.planName)) {
+        return p;
+      }
+    }
+    return want.isEmpty && widget.planName.isEmpty && active.isNotEmpty ? active.first : null;
   }
 
   /// Live plan from the backend catalog (same source as the plans page),
@@ -713,7 +730,7 @@ class _PaymentPageState extends ConsumerState<PaymentPage> {
                   Icon(Icons.lock_outline, size: 16),
                   SizedBox(width: 8),
                   Text(
-                    AppLocalizations.of(context).translate('subPayNow'),
+                    AppLocalizations.of(context).translate(widget.renew ? 'subRenewPayNow' : 'subPayNow'),
                     style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 14),
                   ),
                 ],
@@ -744,17 +761,7 @@ class _PaymentPageState extends ConsumerState<PaymentPage> {
     if (stripePlanId == null) {
       try {
         final service = ref.read(subscriptionServiceProvider);
-        final plans = await service.getStripePlans();
-        final activePlans = plans.where((p) => p.isActive).toList();
-        for (final p in activePlans) {
-          if (widget.planName.isEmpty ||
-              p.name == widget.planName ||
-              (p.nameEn != null && p.nameEn == widget.planName)) {
-            stripePlanId = p.id;
-            break;
-          }
-        }
-        stripePlanId ??= activePlans.isNotEmpty ? activePlans.first.id : null;
+        stripePlanId = _matchStripePlan(await service.getStripePlans())?.id;
       } catch (_) {}
     }
     if (!mounted || stripePlanId == null) {
@@ -1346,7 +1353,7 @@ class _PaymentPageState extends ConsumerState<PaymentPage> {
       AppLocalizations.of(context).translate('subPayLocalNetworkTransfer'),
       [
         _nameRow(AppLocalizations.of(context).translate('subPayNameLabel'), 'عبدالرحمن عادل عبده مجاهد القرشي'),
-        _nameRow(AppLocalizations.of(context).translate('subPayAccountLabel'), '٧٧٩٢٠٩٢١٨'),
+        _nameRow(AppLocalizations.of(context).translate('subPayAccountLabel'), '٧٨٥٧١٧٥٦٠'),
         Padding(
           padding: const EdgeInsets.only(top: 8),
           child: Wrap(
@@ -1623,7 +1630,7 @@ class _PaymentPageState extends ConsumerState<PaymentPage> {
                   Icon(Icons.send_rounded, size: 16),
                   SizedBox(width: 8),
                   Text(
-                    AppLocalizations.of(context).translate('subPaySubmit'),
+                    AppLocalizations.of(context).translate(widget.renew ? 'subRenewSubmit' : 'subPaySubmit'),
                     style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 14),
                   ),
                 ],

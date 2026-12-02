@@ -38,6 +38,9 @@ import '../../features/employees/presentation/providers/employee_providers.dart'
 import '../../features/employees/presentation/widgets/employee_avatar.dart';
 import '../../core/services/section_scope.dart';
 import '../../features/branches/data/branch_pictures.dart';
+import 'package:fyona_flutter/core/tour/fyona_tour.dart';
+import 'package:fyona_flutter/features/onboarding/fyona_tours.dart';
+import 'fyona_dev_credit.dart';
 
 class AppDrawer extends ConsumerStatefulWidget {
   final UserModel? user;
@@ -51,6 +54,19 @@ class AppDrawer extends ConsumerStatefulWidget {
 
 class _AppDrawerState extends ConsumerState<AppDrawer> {
   bool _contactExpanded = false;
+
+  @override
+  void initState() {
+    super.initState();
+    // First time the side menu opens in Business: the branches explainer,
+    // over a dimmed app (once per device).
+    if (!widget.currentRoute.startsWith('/personal') &&
+        ref.read(employeeWorkspaceCompanyProvider) == null) {
+      afterFirstFrame(() {
+        if (mounted) FyonaTours.branches(context);
+      });
+    }
+  }
   final GlobalKey _branchSwitchKey = GlobalKey();
   final Set<String> _precachedBranches = <String>{};
   final Map<String, String> _branchLabels = {};
@@ -95,7 +111,8 @@ class _AppDrawerState extends ConsumerState<AppDrawer> {
                   _buildModeToggle(),
 
                   if (_shouldShowEmployment()) _buildJobRequestsItem(),
-                  if (!_isEmployeeWorkspace()) _buildBranchManagementItem(),
+                  if (!_isEmployeeWorkspace())
+                    TourAnchor(id: 'drawer.branches', child: _buildBranchManagementItem()),
                   if (!_isEmployeeWorkspace()) _buildSubscriptionItem(),
                   if (!_isEmployeeWorkspace()) _buildSuggestionsItem(),
                   _buildContactSupportItem(),
@@ -106,7 +123,10 @@ class _AppDrawerState extends ConsumerState<AppDrawer> {
               padding: EdgeInsets.symmetric(horizontal: 16),
               child: Divider(color: AppColors.border, height: 1),
             ),
-            SizedBox(height: 8),
+            const SizedBox(height: 4),
+            // The company that built the app (owner, 02-12).
+            const FyonaDevCredit(),
+            const SizedBox(height: 6),
           ],
         ),
       ),

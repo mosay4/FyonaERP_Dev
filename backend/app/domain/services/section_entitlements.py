@@ -65,6 +65,13 @@ def validate_purchase(org, plan, now=None):
         raise ValueError("Premium already includes Personal and Business; individual plans cannot be added")
 
 
+def renewal_base(org, plan, now=None):
+    """End date of the SAME package still running, or None. A purchase on a
+    running package is a renewal: its invoice covers [this, this + days]."""
+    current = active_subscriptions(org, now or datetime.now(timezone.utc)).get(package_key(plan))
+    return aware(current.get("end_date")) if current else None
+
+
 def activate(org, plan, *, days=None, start=None, end=None, now=None):
     """Activate only the paid section; Premium replaces individual access.
 
