@@ -274,7 +274,7 @@ async def single_writer_for_the_pilot_ledger(request, call_next):
     return await call_next(request)
 
 uvicorn.run(main.app, host='127.0.0.1', port=int(os.environ['FYONA_QA_API_PORT']),
-            forwarded_allow_ips='127.0.0.1', limit_concurrency=40,
+            forwarded_allow_ips='127.0.0.1,187.77.84.224', limit_concurrency=40,
             timeout_keep_alive=10)
 """
 

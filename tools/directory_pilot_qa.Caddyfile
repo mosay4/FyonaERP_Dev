@@ -16,11 +16,26 @@ https://qa.fyonacompany.com:18443 {
 		X-Content-Type-Options "nosniff"
 		Referrer-Policy "no-referrer"
 	}
-	@blocked path /metrics /docs /docs/* /redoc /redoc/* /openapi.json /fyona-admin /fyona-admin/* /api/v1/admin /api/v1/admin/* /api/v1/payments /api/v1/payments/*
+	@blocked path /metrics /docs /docs/* /redoc /redoc/* /openapi.json /api/v1/admin /api/v1/admin/* /api/v1/payments /api/v1/payments/*
 	respond @blocked 404
 	@health path /version /health /api/v1/health/ready
 	handle @health {
 		reverse_proxy {$FYONA_QA_UPSTREAM:127.0.0.1:18084}
+	}
+	@panel path /fyona-admin /fyona-admin/*
+	handle @panel {
+		request_body {
+			max_size 60MB
+		}
+		reverse_proxy {$FYONA_QA_UPSTREAM:127.0.0.1:18084} {
+			# Production api.dssdfs.fun forwards here (owner, 02-12): its nginx sets
+			# X-Forwarded-For to the real client; trusted from that host only.
+			trusted_proxies 187.77.84.224/32
+			transport http {
+				dial_timeout 4s
+				response_header_timeout 120s
+			}
+		}
 	}
 	@app path /api/v1 /api/v1/* /uploads/*
 	handle @app {
@@ -28,6 +43,9 @@ https://qa.fyonacompany.com:18443 {
 			max_size 10MB
 		}
 		reverse_proxy {$FYONA_QA_UPSTREAM:127.0.0.1:18084} {
+			# Production api.dssdfs.fun forwards here (owner, 02-12): its nginx sets
+			# X-Forwarded-For to the real client; trusted from that host only.
+			trusted_proxies 187.77.84.224/32
 			transport http {
 				dial_timeout 4s
 				response_header_timeout 25s
