@@ -475,8 +475,12 @@ class _BusinessActionCardState extends State<_BusinessActionCard>
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     return Consumer(builder: (context, ref, _) {
+    // Watch only when the app already holds the controls, so building the
+    // grid never starts a fetch of its own.
+    final live = ProviderScope.containerOf(context, listen: false)
+        .exists(platformControlsProvider);
     final stopped = isUnderMaintenance(
-      ref.watch(platformControlsProvider).valueOrNull,
+      live ? ref.watch(platformControlsProvider).valueOrNull : null,
       kBusinessTileMaintenanceKey[widget.labelKey] ?? '',
     );
     return GestureDetector(

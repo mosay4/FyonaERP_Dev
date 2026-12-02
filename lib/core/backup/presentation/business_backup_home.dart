@@ -815,13 +815,13 @@ class _Hero extends StatelessWidget {
               Row(children: [
                 const Icon(Icons.phone_android_rounded, size: 15, color: Colors.white),
                 const SizedBox(width: 6),
-                Text(lastDevice, style: const TextStyle(fontFamily: _font, fontSize: 14, fontWeight: FontWeight.w800, color: Colors.white)),
+                Flexible(child: Text(lastDevice, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontFamily: _font, fontSize: 14, fontWeight: FontWeight.w800, color: Colors.white))),
               ]),
               if (lastCloud != null)
                 Row(children: [
                   const Icon(Icons.cloud_done_rounded, size: 15, color: Colors.white),
                   const SizedBox(width: 6),
-                  Text(lastCloud!, style: const TextStyle(fontFamily: _font, fontSize: 14, fontWeight: FontWeight.w800, color: Colors.white)),
+                  Flexible(child: Text(lastCloud!, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontFamily: _font, fontSize: 14, fontWeight: FontWeight.w800, color: Colors.white))),
                 ]),
             ]),
           ),

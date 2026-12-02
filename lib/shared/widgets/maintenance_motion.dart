@@ -49,9 +49,12 @@ Future<bool> blockIfMaintenance(
   String key, {
   String? label,
 }) async {
-  final ctrl = ProviderScope.containerOf(context, listen: false)
-      .read(platformControlsProvider)
-      .valueOrNull;
+  final container = ProviderScope.containerOf(context, listen: false);
+  // Only use controls the app already loaded (the maintenance gate keeps them
+  // alive): a tap must never be what starts a network fetch.
+  final ctrl = container.exists(platformControlsProvider)
+      ? container.read(platformControlsProvider).valueOrNull
+      : null;
   if (!isUnderMaintenance(ctrl, key)) return false;
   await showMaintenanceMotion(context, label: label);
   return true;
