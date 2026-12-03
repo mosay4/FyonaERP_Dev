@@ -88,3 +88,52 @@ async def test_table_setup_never_needs_a_second_pooled_connection(engine):
     finally:
         await tight.dispose()
     assert installed == [1]
+
+
+# Personal: the same acknowledgement race (fixed the same way).
+from app.domain.services import personal_relay as prelay  # noqa: E402
+from tests.unit.test_personal_relay import _devices, _op as _pop, _ops as _pops, _user  # noqa: E402
+
+
+@pytest.mark.asyncio
+async def test_personal_devices_acknowledging_at_once_leave_nothing_behind(engine):
+    user = await _user(engine)
+    a, b, c = uuid4(), uuid4(), uuid4()
+    x = _pop("race")
+    async with engine.begin() as conn:
+        await _devices(conn, user, a, b, c)
+        await prelay.push(conn, user=user, replica_id=a, items=[x])
+
+    async def ack(rid):
+        async with engine.begin() as conn:
+            await prelay.ack(conn, user=user, replica_id=rid, op_ids=[UUID(x["id"])])
+
+    async with engine.connect() as first:
+        tx = await first.begin()
+        await prelay.ack(first, user=user, replica_id=b, op_ids=[UUID(x["id"])])
+        second = asyncio.create_task(ack(c))  # same moment, still uncommitted
+        await asyncio.sleep(0.3)
+        await tx.commit()
+        await second
+    async with engine.connect() as conn:
+        assert await _pops(conn, user) == 0
+        # A resend of the same operation still gets its original number.
+        again = await prelay.push(conn, user=user, replica_id=a, items=[x])
+        assert again[0]["seq"] == 1
+
+
+@pytest.mark.asyncio
+async def test_personal_delivered_leftovers_go_but_waiting_operations_stay(engine):
+    user = await _user(engine)
+    a, b = uuid4(), uuid4()
+    left, waiting = _pop("left"), _pop("waiting")
+    async with engine.begin() as conn:
+        await _devices(conn, user, a, b)
+        await prelay.push(conn, user=user, replica_id=a, items=[left, waiting])
+        await conn.execute(text("DELETE FROM personal_relay_inbox WHERE op_id = :i"), {"i": UUID(left["id"])})
+        await conn.execute(text("UPDATE personal_relay_ops SET created_us = created_us - 7200000000"
+                                " WHERE user_id = :u"), {"u": user})
+        await prelay.purge_expired(conn)
+        kept = (await conn.execute(text("SELECT id FROM personal_relay_ops WHERE user_id = :u"),
+                                   {"u": user})).scalars().all()
+    assert kept == [UUID(waiting["id"])]

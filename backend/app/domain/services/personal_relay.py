@@ -252,13 +252,17 @@ async def _forget(conn: AsyncConnection, user: UUID, op_id: UUID,
 
 async def _forget_if_done(conn: AsyncConnection, user: UUID,
                           op_id: UUID) -> bool:
+    """Delete an operation once no device waits for it any more. The row is
+    locked first: two devices acknowledging the same operation at the same
+    moment each still saw the other's inbox row, and the payload stayed until
+    the retention. The second one now waits, then sees the first one's commit."""
+    row = (await conn.execute(select(ops.c.seq).where(
+        ops.c.id == op_id, ops.c.user_id == user).with_for_update())).first()
+    if row is None:
+        return False
     left = await conn.scalar(select(func.count()).select_from(inbox)
                              .where(inbox.c.op_id == op_id))
     if left:
-        return False
-    row = (await conn.execute(select(ops.c.seq).where(
-        ops.c.id == op_id, ops.c.user_id == user))).first()
-    if row is None:
         return False
     await _forget(conn, user, op_id, row.seq)
     return True
@@ -301,7 +305,8 @@ async def ack(conn: AsyncConnection, *, user: UUID, replica_id: UUID,
               op_ids: Iterable[UUID]) -> int:
     source = await _replica(conn, user, replica_id)
     purged = 0
-    for op_id in op_ids:
+    # One order for every request: two acknowledgements never wait on each other.
+    for op_id in sorted({UUID(str(i)) for i in op_ids}, key=str):
         await conn.execute(delete(inbox).where(
             inbox.c.op_id == op_id, inbox.c.replica_id == source["id"]))
         if await _forget_if_done(conn, user, op_id):
@@ -423,7 +428,7 @@ async def _retire(conn: AsyncConnection, user: UUID, rid: UUID) -> None:
     waiting = (await conn.execute(select(inbox.c.op_id)
                                   .where(inbox.c.replica_id == rid))).scalars().all()
     await conn.execute(delete(inbox).where(inbox.c.replica_id == rid))
-    for op_id in waiting:
+    for op_id in sorted(set(waiting), key=str):
         await _forget_if_done(conn, user, op_id)
 
 
@@ -441,8 +446,17 @@ async def purge_expired(conn: AsyncConnection, *, now: datetime | None = None,
             await conn.execute(update(replicas).where(replicas.c.id.in_(missed))
                                .values(resync_required=True))
         await _forget(conn, user, op_id, seq)
+    # Delivered to every device but left behind by the old acknowledgement
+    # race: nothing waits for it, so it goes now (an hour's margin).
+    settled = _now_us(now) - 3600 * 1_000_000
+    done = (await conn.execute(select(ops.c.id, ops.c.user_id).where(
+        ops.c.seq.is_not(None), ops.c.created_us < settled,
+        ~select(inbox.c.op_id).where(inbox.c.op_id == ops.c.id).exists(),
+    ).limit(5000))).all()
+    for op_id, user in done:
+        await _forget_if_done(conn, user, op_id)
     await conn.execute(delete(delivered).where(delivered.c.created_us < cutoff))
-    return len(expired)
+    return len(expired) + len(done)
 
 
 async def install(conn: AsyncConnection) -> None:

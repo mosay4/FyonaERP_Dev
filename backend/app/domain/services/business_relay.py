@@ -270,18 +270,17 @@ async def push(conn: AsyncConnection, *, org: UUID, user: UUID,
             raise RelayInvalid("Unknown operation kind")
         payload = _payload(item.get("payload"), MAX_PAYLOAD)
         branch = UUID(str(item["branch_id"])) if item.get("branch_id") else None
-        seen = (await conn.execute(select(ops.c.seq, ops.c.organization_id)
-                                   .where(ops.c.id == op_id))).first()
+        # A retry: still waiting (any account: refused if not this one), or
+        # already delivered (this account) — one look instead of two.
+        seen = (await conn.execute(text(
+            "SELECT seq, organization_id, 0 AS src FROM business_relay_ops WHERE id = :id"
+            + (" UNION ALL SELECT seq, organization_id, 1 FROM business_relay_delivered"
+               " WHERE id = :id AND organization_id = :org" if await _delivered_table(conn) else "")
+            + " ORDER BY src LIMIT 1"), {"id": op_id, "org": org})).first()
         if seen is not None:
             if seen.organization_id != org:
                 raise RelayAccessDenied
             result.append({"id": str(op_id), "seq": seen.seq})
-            continue
-        prior = await conn.scalar(text(
-            "SELECT seq FROM business_relay_delivered WHERE id = :id AND organization_id = :org"
-        ), {"id": op_id, "org": org}) if await _delivered_table(conn) else None
-        if prior is not None:
-            result.append({"id": str(op_id), "seq": prior})
             continue
         if not await _can_use(conn, org, user, branch, access):
             raise RelayRevoked
@@ -298,8 +297,10 @@ async def push(conn: AsyncConnection, *, org: UUID, user: UUID,
         else:
             await _forget(conn, org, op_id, seq)
         result.append({"id": str(op_id), "seq": seq})
-    await conn.execute(update(replicas).where(replicas.c.id == source["id"])
-                       .values(last_seen_us=stamp))
+    # «Last seen» is kept to the minute, as on pull.
+    if stamp - (source["last_seen_us"] or 0) >= SEEN_EVERY_US:
+        await conn.execute(update(replicas).where(replicas.c.id == source["id"])
+                           .values(last_seen_us=stamp))
     return result
 
 
