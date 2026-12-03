@@ -47,26 +47,18 @@ class BusinessServicesGrid extends ConsumerWidget {
   static Widget _glyph(BuildContext context, String key) {
     switch (key) {
       case 'bizSaleInvoice':
+        // Sale invoice: a receipt with the money mark — one clear outline, no red marks (owner, 02-12).
         return TwoToneIcon(
-          data: TwoToneIcons.receiptDollar,
+          data: const TwoToneIconData(outline: HugeIcons.strokeRoundedReceiptDollar),
           size: 32,
           outlineColor: AppColors.textSecondary,
-          detailColor: AppColors.primary,
         );
       case 'bizPurchaseInvoice':
-        // Purchase invoice: a distinct invoice variant + the shopping-bag
-        // purchase symbol as the burgundy detail (same two-tone language).
+        // Purchase invoice: the shopping cart — one clear outline, no red marks (owner, 02-12).
         return TwoToneIcon(
-          data: const TwoToneIconData(
-            outline: HugeIcons.strokeRoundedInvoice03,
-            detail: HugeIcons.strokeRoundedShoppingBag01,
-            detailScale: 0.36,
-            detailOffsetX: 1,
-            detailOffsetY: 2,
-          ),
+          data: const TwoToneIconData(outline: HugeIcons.strokeRoundedShoppingCart01),
           size: 32,
           outlineColor: AppColors.textSecondary,
-          detailColor: AppColors.primary,
         );
       case 'bizReturns':
         return TwoToneIcon(
@@ -90,17 +82,11 @@ class BusinessServicesGrid extends ConsumerWidget {
           detailColor: AppColors.primary,
         );
       case 'bizWarehouse':
-        // Inventory (owner, 02-12): a warehouse with a parcel in its door.
+        // Inventory: a stock box — one clear outline, no red marks (owner, 02-12).
         return TwoToneIcon(
-          data: const TwoToneIconData(
-            outline: HugeIcons.strokeRoundedWarehouse,
-            detail: HugeIcons.strokeRoundedPackage,
-            detailScale: 0.34,
-            detailOffsetY: 3.5,
-          ),
+          data: const TwoToneIconData(outline: HugeIcons.strokeRoundedPackage),
           size: 32,
           outlineColor: AppColors.textSecondary,
-          detailColor: AppColors.primary,
         );
       case 'bizExpenses':
         // Expense / income: a wallet with money going in and out.
@@ -124,46 +110,25 @@ class BusinessServicesGrid extends ConsumerWidget {
           detailColor: AppColors.primary,
         );
       case 'bizInvoices':
-        // All invoices: a stack of papers with the money mark.
+        // All invoices: a stack of papers — one clear outline, no red marks (owner, 02-12).
         return TwoToneIcon(
-          data: const TwoToneIconData(
-            outline: HugeIcons.strokeRoundedFiles02,
-            detail: HugeIcons.strokeRoundedDollar01,
-            detailScale: 0.32,
-            detailOffsetX: 1.5,
-            detailOffsetY: 2,
-          ),
+          data: const TwoToneIconData(outline: HugeIcons.strokeRoundedFiles02),
           size: 32,
           outlineColor: AppColors.textSecondary,
-          detailColor: AppColors.primary,
         );
       case 'bizTransactions':
-        // Transactions: a receipt with money moving both ways.
+        // Transactions: money moving — one clear outline, no red marks (owner, 02-12).
         return TwoToneIcon(
-          data: const TwoToneIconData(
-            outline: HugeIcons.strokeRoundedReceiptText,
-            detail: HugeIcons.strokeRoundedExchange01,
-            detailScale: 0.36,
-            detailOffsetY: 2,
-          ),
+          data: const TwoToneIconData(outline: HugeIcons.strokeRoundedTransaction),
           size: 32,
           outlineColor: AppColors.textSecondary,
-          detailColor: AppColors.primary,
         );
       case 'bizEmployees':
-        // Employees: a person-group with the burgundy add-badge detail —
-        // the SAME two-tone language as every other tile.
+        // Employees: a staff ID card — one clear outline, no red marks (owner, 02-12).
         return TwoToneIcon(
-          data: const TwoToneIconData(
-            outline: HugeIcons.strokeRoundedUserGroup,
-            detail: HugeIcons.strokeRoundedUserAdd01,
-            detailScale: 0.36,
-            detailOffsetX: 1,
-            detailOffsetY: -1,
-          ),
+          data: const TwoToneIconData(outline: HugeIcons.strokeRoundedIdentityCard),
           size: 32,
           outlineColor: AppColors.textSecondary,
-          detailColor: AppColors.primary,
         );
       case 'bizSara':
       default:

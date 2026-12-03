@@ -63,9 +63,18 @@ class PrintService {
             thermal: thermal);
   }
 
+  /// [onSheet]: a receipt template going to an office (A4) printer.
   Future<Uint8List> buildPdf(Map<String, dynamic> invoice,
-          InvoiceDesignPreset design, String templateId, bool isPurchase) =>
-      buildInvoicePdf(invoice, design, templateId: templateId, isPurchase: isPurchase);
+          InvoiceDesignPreset design, String templateId, bool isPurchase,
+          {bool onSheet = false}) =>
+      buildInvoicePdf(invoice, design,
+          templateId: templateId, isPurchase: isPurchase, onSheet: onSheet);
+
+  /// An office printer (IPP / Windows / network, not a receipt printer)
+  /// takes A4 sheets only.
+  static bool sheetOnly(PrinterDevice p) =>
+      !p.thermal &&
+      (p.kind == PrinterKind.ipp || p.kind == PrinterKind.windows || p.kind == PrinterKind.network);
 
   /// Prints [invoice] on [printer]; see [PrintEngine.run] for the events.
   Stream<PrintProgress> print({
@@ -84,7 +93,8 @@ class PrintService {
     return engine.run(PrintRequest(
       printer: printer,
       paper: paper,
-      pdf: () => buildPdf(invoice, design, templateId, isPurchase),
+      pdf: () => buildPdf(invoice, design, templateId, isPurchase,
+          onSheet: paper.isThermal && sheetOnly(printer)),
       copies: copies,
       autoCut: autoCut,
       force: force,
@@ -107,7 +117,8 @@ class PrintService {
       printer: printer,
       paper: paper,
       color: color,
-      pdf: () => buildPdf(sample, design, templateId, false),
+      pdf: () => buildPdf(sample, design, templateId, false,
+          onSheet: paper.isThermal && sheetOnly(printer)),
       fingerprint: 'test|${DateTime.now().microsecondsSinceEpoch}',
       jobName: 'FYONA test',
     ));

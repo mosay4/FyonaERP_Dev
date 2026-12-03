@@ -7,7 +7,6 @@ import 'package:hugeicons/hugeicons.dart';
 import '../../../../core/localization/app_localizations.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../services/debt_reminder_service.dart';
-import '../../services/smart_insights/sara_notice_composer.dart';
 import '../../services/smart_insights/sara_smart_scheduler.dart';
 import '../../services/smart_insights/sara_smart_settings.dart';
 import '../../../../core/utils/time_format.dart';
@@ -271,25 +270,6 @@ class _SaraNotifStatusState extends State<_SaraNotifStatus> {
     return l10n.translate('saraSmartNotifNext').replaceAll('{time}', when);
   }
 
-  Future<void> _test() async {
-    final l10n = AppLocalizations.of(context);
-    final messenger = ScaffoldMessenger.maybeOf(context);
-    final ok = await DebtReminderService.ensureNotificationPermission();
-    if (!ok) {
-      messenger?.showSnackBar(
-          SnackBar(content: Text(l10n.translate('saraSmartNotifBlocked'))));
-      return;
-    }
-    await SaraSmartScheduler.scheduleTest(SaraNotice(
-      kind: 'test',
-      title: l10n.translate('saraSmartNotifTestTitle'),
-      body: l10n.translate('saraSmartNotifTestBody'),
-      route: SaraRoutes.transactions,
-    ));
-    messenger?.showSnackBar(
-        SnackBar(content: Text(l10n.translate('saraSmartNotifTestDone'))));
-  }
-
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
@@ -305,21 +285,6 @@ class _SaraNotifStatusState extends State<_SaraNotifStatus> {
                 fontFamily: 'Cairo',
                 fontSize: 11.5,
                 color: AppColors.textSecondary,
-              ),
-            ),
-          ),
-          TextButton.icon(
-            key: const Key('saraSmartNotifTest'),
-            onPressed: _test,
-            icon: const Icon(Icons.notifications_active_outlined,
-                size: 16, color: AppColors.primary),
-            label: Text(
-              l10n.translate('saraSmartNotifTest'),
-              style: const TextStyle(
-                fontFamily: 'Cairo',
-                fontSize: 11.5,
-                fontWeight: FontWeight.w700,
-                color: AppColors.primary,
               ),
             ),
           ),

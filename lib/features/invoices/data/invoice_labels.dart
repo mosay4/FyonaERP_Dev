@@ -49,7 +49,7 @@ class InvoiceLabels {
 
   String get viewInvoice => ar ? 'عرض الفاتورة' : 'View invoice';
   String get scanHint =>
-      ar ? 'امسح الرمز لعرضها والتحقق منها.' : 'Scan to view and verify.';
+      ar ? 'امسح الرمز لفتح الفاتورة.' : 'Scan to open the invoice.';
   String get notes => ar ? 'ملاحظات' : 'Notes';
   String get signature => ar ? 'التوقيع' : 'Signature';
   String get stamp => ar ? 'الختم' : 'Stamp';

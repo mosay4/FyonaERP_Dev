@@ -244,26 +244,17 @@ class WhatsAppCloudProvider:
 
 
 def sms_text(code: str, locale: str, app_hash: Optional[str] = None) -> str:
-    """The code message, written as from a company (owner, 01-12): the name,
-    the code on its own line (the phone offers «copy code» / fills it), how
-    long it lasts and a safety line. The Android app's hash goes on the last
-    line so the app fills the code by itself (SMS Retriever)."""
+    """The code message (owner, 02-12):
+
+        FYONA ERP
+        رمز التحقق 858679 صالح لمدة 5 دقائق.
+
+    One short SMS and nothing else: no app hash line (the owner did not want
+    the extra code under it). [app_hash] is accepted and ignored."""
     minutes = max(1, round(settings.AUTH_OTP_TTL_SECONDS / 60))
-    # One SMS only (owner, 02-12): Arabic is sent as UCS-2, where one message
-    # holds 70 characters, so the text + hash stay under that (a split
-    # message also stops the phone from filling the code by itself).
     if (locale or "").lower().startswith("en"):
-        text = (f"FYONA\n"
-                f"Your verification code: {code}\n"
-                f"Valid for {minutes} minutes.")
-    else:
-        text = (f"فيونا FYONA\n"
-                f"رمز التحقق: {code}\n"
-                f"صالح لمدة {minutes} دقائق.")
-    app_hash = app_hash or settings.SMS_ANDROID_APP_HASH
-    if app_hash:
-        text = f"{text}\n{app_hash}"
-    return text
+        return f"FYONA ERP\nVerification code {code}, valid for {minutes} minutes."
+    return f"FYONA ERP\nرمز التحقق {code} صالح لمدة {minutes} دقائق."
 
 
 class SmsToProvider:

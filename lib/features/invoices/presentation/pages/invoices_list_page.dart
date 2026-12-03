@@ -11,6 +11,7 @@ import '../../../../shared/widgets/business_widgets.dart';
 import '../../../sales/domain/sale_totals.dart' show parseMoney;
 import '../../../../core/utils/currency_formatter.dart' show currencyLabel;
 import '../../../returns/presentation/providers/returns_providers.dart';
+import '../widgets/invoice_qr_scan.dart';
 import '../providers/invoices_providers.dart';
 import '../../../core_business/data/local_directory/directory_pilot.dart';
 import '../../../core_business/data/local_directory/directory_scope.dart';
@@ -86,6 +87,35 @@ class _InvoicesListPageState extends ConsumerState<InvoicesListPage> {
         _error = e;
       });
     }
+  }
+
+  /// A scanned invoice QR: search for its number and open it directly.
+  Future<void> _openScanned(String number) async {
+    _searchCtrl.text = number;
+    _search = number;
+    _date = null;
+    await _load();
+    if (!mounted) return;
+    final exact = [
+      for (final m in _items)
+        if (sameInvoiceNumber(m['invoice_number'] ?? m['return_number'] ?? m['number'], number)) m
+    ];
+    final hit = exact.length == 1 ? exact.first : (_items.length == 1 ? _items.first : null);
+    if (hit == null) {
+      if (_items.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(AppLocalizations.of(context).translate('invQrNotFound'),
+                style: const TextStyle(fontFamily: 'Cairo'))));
+      }
+      return;
+    }
+    await openCommerceRecord(
+      context,
+      _type == 'return' ? RouteNames.returnsView : RouteNames.invoicesView,
+      '${hit['id']}',
+      kind: '${_type == 'return' ? hit['kind'] : (hit['invoice_type'] ?? _type)}',
+      fromLocal: _loadedScope,
+    );
   }
 
   bool _matchesDate(Map<String, dynamic> inv) {
@@ -183,14 +213,22 @@ class _InvoicesListPageState extends ConsumerState<InvoicesListPage> {
               ),
             ]),
           ),
-          SearchBarWidget(
-            controller: _searchCtrl,
-            hintText: l10n.translate('invListSearchHint'),
-            onChanged: (v) {
-              _search = v.trim();
-              _load();
-            },
-          ),
+          Row(children: [
+            Expanded(
+              child: SearchBarWidget(
+                controller: _searchCtrl,
+                hintText: l10n.translate('invListSearchHint'),
+                onChanged: (v) {
+                  _search = v.trim();
+                  _load();
+                },
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsetsDirectional.only(end: 8),
+              child: InvoiceQrButton(onNumber: _openScanned),
+            ),
+          ]),
           // Date filter.
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),

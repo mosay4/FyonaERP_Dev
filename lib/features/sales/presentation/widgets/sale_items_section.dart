@@ -5,6 +5,7 @@ import '../../../employees/presentation/providers/employee_providers.dart';
 import '../../../core_business/presentation/widgets/business_number_field.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fyona_flutter/shared/widgets/biz_currency_items.dart';
+import '../../../../shared/widgets/quick_product_dialog.dart';
 import '../../../../../core/localization/app_localizations.dart';
 import '../../../../../core/responsive/r_api.dart';
 import '../../../../../core/theme/app_colors.dart';
@@ -334,7 +335,7 @@ class _SaleItemsSectionState extends ConsumerState<SaleItemsSection> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDState) => AlertDialog(
+        builder: (ctx, setDState) => QuickProductDialog(
           title: Text(l10n.translate('saleQuickProduct'),
               style: const TextStyle(
                   fontFamily: 'Cairo', fontWeight: FontWeight.w700)),
@@ -350,9 +351,10 @@ class _SaleItemsSectionState extends ConsumerState<SaleItemsSection> {
                     style: const TextStyle(fontFamily: 'Cairo')),
                 const SizedBox(height: 12),
                 if (!save) ...[
-                  Row(children: [
-                    Expanded(
-                        child: BusinessNumberField(
+                  // One field per line: nothing squeezed, no label cut.
+                  Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                    (
+                        BusinessNumberField(
                             controller: qtyCtrl,
                             keyboardType:
                                 const TextInputType.numberWithOptions(
@@ -361,9 +363,9 @@ class _SaleItemsSectionState extends ConsumerState<SaleItemsSection> {
                                 labelText: l10n.translate('saleQty')),
                             style:
                                 const TextStyle(fontFamily: 'Cairo'))),
-                    const SizedBox(width: 12),
-                    Expanded(
-                        child: BusinessNumberField(
+                    const SizedBox(height: 12),
+                    (
+                        BusinessNumberField(
                             controller: priceCtrl,
                             keyboardType:
                                 const TextInputType.numberWithOptions(
@@ -439,10 +441,9 @@ class _SaleItemsSectionState extends ConsumerState<SaleItemsSection> {
                     ),
                   ]),
                   const SizedBox(height: 12),
-                  Row(key: ccyKey, children: [
-                    Expanded(
-                        flex: 2,
-                        child: BusinessNumberField(
+                  Column(key: ccyKey, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                    (
+                        BusinessNumberField(
                             controller: priceCtrl,
                             keyboardType:
                                 const TextInputType.numberWithOptions(
@@ -453,15 +454,12 @@ class _SaleItemsSectionState extends ConsumerState<SaleItemsSection> {
                                     _priceLabel(l10n, unitName)),
                             style:
                                 const TextStyle(fontFamily: 'Cairo'))),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      flex: 1,
-                      child: _ccyBox(ctx, setDState, sellCurrency,
-                          (v) {
-                        sellCurrency = v;
-                        ccyError = false;
-                      }, showError: ccyError),
-                    ),
+                    const SizedBox(height: 12),
+                    _ccyBox(ctx, setDState, sellCurrency,
+                        (v) {
+                      sellCurrency = v;
+                      ccyError = false;
+                    }, showError: ccyError),
                   ]),
                 ],
                 const SizedBox(height: 8),

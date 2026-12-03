@@ -70,10 +70,9 @@ def test_renewal_base_is_the_running_package_end():
     assert end == first_end + timedelta(days=365)
 
 
-def test_code_sms_fits_one_message_with_the_app_hash():
-    for loc in ("ar", "en"):
-        text = providers.sms_text("034180", loc, "jgbz5yH+rlW")
-        assert len(text) <= 70 and text.endswith("\njgbz5yH+rlW") and "034180" in text
+def test_code_sms_is_the_owners_two_lines_without_hash():
+    assert providers.sms_text("858679", "ar", "jgbz5yH+rlW") == "FYONA ERP\nرمز التحقق 858679 صالح لمدة 5 دقائق."
+    assert "jgbz" not in providers.sms_text("858679", "en", "jgbz5yH+rlW")
 
 
 def test_quickconnect_201_with_nested_id_is_success():

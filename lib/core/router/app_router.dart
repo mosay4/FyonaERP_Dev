@@ -7,6 +7,7 @@ import 'dart:convert';
 import 'dart:async';
 import '../services/section_scope.dart';
 import 'package:flutter/material.dart';
+import '../../shared/widgets/design_exit_guard.dart';
 import '../../shared/widgets/liquid_glass_nav_bar.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
@@ -2578,10 +2579,12 @@ class _MainShellState extends ConsumerState<MainShell>
           child: isPersonal
               ? HomeBottomNav(
                   currentIndex: navIndex,
-                  onTap: (i) {
-                    if (i < activeNav.length) {
-                      context.go(activeNav[i].route);
-                    }
+                  onTap: (i) async {
+                    if (i >= activeNav.length) return;
+                    // A design editor open with changes asks first.
+                    final guard = designLeaveGuard;
+                    if (guard != null && !await guard(context)) return;
+                    if (context.mounted) context.go(activeNav[i].route);
                   },
                 )
               : const BusinessBottomNav(),

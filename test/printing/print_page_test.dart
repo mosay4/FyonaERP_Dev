@@ -103,8 +103,8 @@ void main() {
 
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
-  testWidgets('a Wi-Fi office printer (IPP) never gets an 80 mm roll: A4 by itself '
-      '(owner, 01-12: Epson L3250 «الطابعة رفضت المهمة»)', (tester) async {
+  testWidgets('a Wi-Fi office printer keeps the receipt size the merchant chose '
+      '(owner, 02-12: Epson L3250 — it prints the receipt on the A4 sheet)', (tester) async {
     tester.view.physicalSize = const Size(1080, 2000);
     tester.view.devicePixelRatio = 3;
     addTearDown(tester.view.reset);
@@ -125,7 +125,7 @@ void main() {
       if (scene.evaluate().isNotEmpty && tester.widget<PrinterScene>(scene).state == SceneState.failed) break;
     }
     final prefs = await tester.runAsync(() => store.load());
-    expect(prefs!.paper, PrintPaper.a4);
+    expect(prefs!.paper, PrintPaper.thermal80);
   });
 
   testWidgets('«طباعة الآن» scrolls up to the printer and shows "printed" only '

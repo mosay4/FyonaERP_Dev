@@ -68,7 +68,10 @@ class InvoiceDesignNotifier
     } catch (_) {}
     final map = <String, InvoiceDesignPreset>{};
     for (final id in _ids) {
-      if (shared[id] is Map) {
+      // This device's saved design wins: it is written first on every
+      // change, the server copy only follows (and may lag or fail).
+      final local = p.getString(_key(id));
+      if (shared[id] is Map && (local == null || local.isEmpty)) {
         map[id] = InvoiceDesignPreset.fromJson(
           Map<String, dynamic>.from(shared[id]),
         );
@@ -109,17 +112,18 @@ class InvoiceDesignNotifier
         InvoiceDesignPreset.defaults(templateId, phone: _phone),
   );
 
+  /// Saves on this device first (owner, 02-12: saving never failed because
+  /// the server copy did). The shared copy for linked parties / staff is
+  /// best-effort and may come later.
   Future<void> savePreset(InvoiceDesignPreset preset) async {
-    await _ref.read(projectSettingsApiProvider).save({
-      'invoice_design': {preset.templateId: preset.toJson()},
-    });
-    _ref.invalidate(projectSettingsProvider);
     final p = await SharedPreferences.getInstance();
     await p.setString(_key(preset.templateId), jsonEncode(preset.toJson()));
-    state = {...state, preset.templateId: preset};
-    // Sync to the server so a LINKED customer/supplier sees the exact same A4
-    // design (logo, colours, signature, stamp, footer). Best-effort: a failed
-    // upload must never block saving locally.
+    if (mounted) state = {...state, preset.templateId: preset};
+    try {
+      await _ref.read(projectSettingsApiProvider).save({
+        'invoice_design': {preset.templateId: preset.toJson()},
+      });
+    } catch (_) {}
   }
 
   Future<void> resetToDefaults(String templateId) async {

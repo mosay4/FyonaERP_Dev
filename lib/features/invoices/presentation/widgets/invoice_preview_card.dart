@@ -85,7 +85,7 @@ class InvoicePreviewCard extends StatelessWidget {
   }
 
   Widget _qr(double size) => QrImageView(
-        data: invoice['invoice_number'].toString(),
+        data: '${invoice['invoice_number'] ?? invoice['return_number'] ?? 'FYONA'}',
         size: size,
         version: QrVersions.auto,
         backgroundColor: Colors.white,
@@ -395,9 +395,10 @@ class InvoicePreviewCard extends StatelessWidget {
           padding: const EdgeInsets.symmetric(vertical: 3),
           child: Row(children: [
             Text(l, style: _t(base, color: _secondary)),
-            const Spacer(),
+            const SizedBox(width: 8),
+            // Full value, wrapping if long — never shrunk or cut.
             Expanded(
-              child: FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.center, child: Text.rich(
+              child: Text.rich(
                 TextSpan(
                   text: v,
                   children: [
@@ -409,12 +410,11 @@ class InvoicePreviewCard extends StatelessWidget {
                               weight: FontWeight.w600)),
                   ],
                 ),
-                textAlign: TextAlign.center,
-                textDirection: TextDirection.ltr,
+                textAlign: TextAlign.end,
                 style: _t(strong ? base + 2 : base,
                     color: c ?? _text,
                     weight: strong ? FontWeight.w800 : FontWeight.w500),
-              )),
+              ),
             ),
           ]),
         );
@@ -423,13 +423,6 @@ class InvoicePreviewCard extends StatelessWidget {
         height: 0.6,
         color: const Color(0xFFE3DADD),
         margin: const EdgeInsets.symmetric(vertical: 5));
-
-    Widget headerCell(String t, {int flex = 1}) => Expanded(
-          flex: flex,
-          child: Text(t,
-              textAlign: TextAlign.center,
-              style: _t(base, color: Colors.white, weight: FontWeight.w700)),
-        );
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -469,32 +462,52 @@ class InvoicePreviewCard extends StatelessWidget {
         if (doc.isReturn && doc.originalInvoice.isNotEmpty)
           row('الفاتورة الأصلية', doc.originalInvoice),
         divider(),
+        // Receipt layout: nothing cut on 58/80 mm (same as the PDF).
         Container(
           color: _primary,
-          padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 3),
+          padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 5),
           child: Row(children: [
-            headerCell('المنتج', flex: 4),
-            headerCell('الكمية'),
-            headerCell('السعر'),
-            headerCell('الإجمالي'),
+            Text('المنتج', style: _t(base, color: Colors.white, weight: FontWeight.w700)),
+            const Spacer(),
+            Text('الإجمالي', style: _t(base, color: Colors.white, weight: FontWeight.w700)),
           ]),
         ),
         for (final it in doc.items)
           Container(
-            padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 3),
+            padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 5),
             decoration: const BoxDecoration(
                 border: Border(
                     bottom: BorderSide(color: Color(0xFFE3DADD), width: 0.5))),
-            child: Row(children: [
-              Expanded(
-                  flex: 4,
-                  child: Text(it.description, style: _t(base))),
-              Expanded(
-                  child: InvoiceAmount(it.quantityText, style: _t(base))),
-              Expanded(
-                  child: InvoiceAmount(_money(it.unitPrice), style: _t(base))),
-              Expanded(
-                  child: InvoiceAmount(_money(it.total), style: _t(base))),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Text(it.description, style: _t(base, weight: FontWeight.w700)),
+              const SizedBox(height: 1.5),
+              // «الكمية × السعر» … الإجمالي — huge amounts shrink to fit,
+              // never spill or get cut.
+              Row(children: [
+                Flexible(
+                  flex: 2,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    textDirection: TextDirection.ltr,
+                    children: [
+                      Text('${it.quantityText} × ',
+                          style: _t(base - .5, color: _secondary)),
+                      Flexible(
+                        child: InvoiceAmount(_money(it.unitPrice),
+                            style: _t(base - .5, color: _secondary)),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 10),
+                const Spacer(),
+                Flexible(
+                  flex: 2,
+                  child: InvoiceAmount(_money(it.total),
+                      alignment: AlignmentDirectional.centerEnd,
+                      style: _t(base, weight: FontWeight.w800)),
+                ),
+              ]),
             ]),
           ),
         const SizedBox(height: 6),

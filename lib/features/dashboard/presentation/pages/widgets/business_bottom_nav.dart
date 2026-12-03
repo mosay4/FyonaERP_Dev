@@ -1,3 +1,4 @@
+import '../../../../../shared/widgets/design_exit_guard.dart';
 import '../../../../workspace/presentation/workspace_providers.dart';
 import 'package:flutter/material.dart';
 import '../../../../employees/presentation/providers/employee_navigation_guard.dart';
@@ -8,12 +9,10 @@ import '../../../../../shared/widgets/maintenance_motion.dart';
 import '../../../../../core/localization/app_localizations.dart';
 import '../../../../../shared/widgets/liquid_glass_nav_bar.dart';
 import '../../../../../core/router/route_names.dart';
-import '../../../../../core/theme/app_colors.dart';
 import 'business_icon_theme.dart';
 import '../../../../personal/presentation/providers/merchant_unread_provider.dart';
 import '../../../../purchases/presentation/providers/purchase_providers.dart';
 import '../../../../sales/presentation/providers/sale_providers.dart';
-import '../../../../invoices/presentation/providers/invoice_design_provider.dart';
 import '../../../../../shared/widgets/unsaved_exit_dialog.dart';
 import '../../../../employees/presentation/providers/employee_providers.dart';
 
@@ -108,59 +107,8 @@ class _BusinessBottomNavState extends ConsumerState<BusinessBottomNav> {
     final isSale = path == RouteNames.salesAdd;
     final isPurchase = path == RouteNames.purchasesAdd;
     final isDesign = path == RouteNames.invoicesDesignEdit;
-    if (isDesign && ref.read(invoiceDesignDirtyProvider)) {
-      final l10n = AppLocalizations.of(context);
-      final action = await showDialog<String>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          backgroundColor: AppColors.surface,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16),
-          ),
-          title: Text(
-            l10n.translate('invUnsavedTitle'),
-            style: const TextStyle(
-              fontFamily: 'Cairo',
-              fontWeight: FontWeight.w800,
-            ),
-          ),
-          content: Text(
-            l10n.translate('invUnsavedBody'),
-            style: const TextStyle(fontFamily: 'Cairo', height: 1.4),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, 'cancel'),
-              child: Text(
-                l10n.translate('cancel'),
-                style: const TextStyle(fontFamily: 'Cairo'),
-              ),
-            ),
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, 'discard'),
-              child: Text(
-                l10n.translate('invExitWithoutSave'),
-                style: const TextStyle(fontFamily: 'Cairo'),
-              ),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(ctx, 'save'),
-              child: Text(
-                l10n.translate('invSaveAndExit'),
-                style: const TextStyle(fontFamily: 'Cairo'),
-              ),
-            ),
-          ],
-        ),
-      );
-      if (action == null || action == 'cancel') return false;
-      if (action == 'save') {
-        try {
-          await invoiceDesignSaveAndExitCallback?.call();
-        } catch (_) {}
-      }
-      ref.read(invoiceDesignDirtyProvider.notifier).state = false;
-      return true;
+    if (isDesign && designLeaveGuard != null) {
+      return designLeaveGuard!(context);
     }
     if (!isSale && !isPurchase) return true;
     final hasData = isSale

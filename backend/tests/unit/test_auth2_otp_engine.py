@@ -493,15 +493,13 @@ class TestProviders:
         p = SmsToProvider.build_payload("+966501234567", "654321", "ar", "https://cb")
         assert p["to"] == "+966501234567" and p["sender_id"] == "FYONA"
         assert p["callback_url"] == "https://cb" and "654321" in p["message"]
-        # A company message (owner, 01-12): name, the code on its own line,
-        # how long it lasts — at most two UCS-2 parts, even with the hash.
+        # The owner's two lines (02-12), no app hash.
         lines = p["message"].split("\n")
-        assert lines[0] == "فيونا FYONA" and lines[1].endswith("654321")
-        assert "5 دقائق" in p["message"]
+        assert lines == ["FYONA ERP", "رمز التحقق 654321 صالح لمدة 5 دقائق."]
         h = SmsToProvider.build_payload("+966501234567", "654321", "ar", None, "AbCdEfGhIj+")
-        assert h["message"].endswith("\nAbCdEfGhIj+") and len(h["message"]) <= 70
+        assert "AbCdEfGhIj+" not in h["message"]
         en = SmsToProvider.build_payload("+966501234567", "654321", "en", None, "AbCdEfGhIj+")
-        assert "Your verification code: 654321" in en["message"] and len(en["message"]) <= 160
+        assert "654321" in en["message"] and len(en["message"]) <= 160
 
     def test_meta_error_classification(self):
         for code in (131026, 131049, 131050, 132001, 100, 190):

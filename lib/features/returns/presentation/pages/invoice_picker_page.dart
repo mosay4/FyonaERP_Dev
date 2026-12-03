@@ -5,6 +5,7 @@ import 'package:fyona_flutter/core/utils/document_number.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../invoices/presentation/widgets/invoice_qr_scan.dart';
 import '../../../../core/localization/app_localizations.dart';
 import '../../../../core/responsive/r_api.dart';
 import '../../../../core/theme/app_colors.dart';
@@ -149,6 +150,11 @@ class _InvoicePickerPageState extends ConsumerState<InvoicePickerPage> {
                     size: 20,
                     color: AppColors.textSecondary,
                   ),
+                  // Scan the printed invoice QR (hidden when QR is off).
+                  suffixIcon: InvoiceQrButton(onNumber: (n) {
+                    _ctrl.text = n;
+                    _search(n);
+                  }),
                   filled: true,
                   fillColor: AppColors.surface,
                   isDense: true,

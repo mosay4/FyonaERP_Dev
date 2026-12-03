@@ -12,6 +12,7 @@ import '../../../core_business/presentation/widgets/business_number_field.dart';
 import '../../../invoices/data/invoice_design_models.dart';
 import '../../../invoices/presentation/providers/invoice_design_provider.dart';
 import '../../../invoices/presentation/widgets/invoice_preview_card.dart';
+import '../../data/print_service.dart';
 import '../../data/printer_discovery.dart';
 import '../../domain/printer_models.dart';
 import '../providers/printing_providers.dart';
@@ -91,7 +92,6 @@ class _InvoicePrintPageState extends ConsumerState<InvoicePrintPage> {
       _autoCut = prefs.autoCut;
       _color = prefs.color;
       _selected = prefs.printer;
-      _fitPaper();
       _devices = [
         if (prefs.printer != null) prefs.printer!,
         for (final d in saved)
@@ -128,24 +128,13 @@ class _InvoicePrintPageState extends ConsumerState<InvoicePrintPage> {
   void _select(PrinterDevice d) {
     HapticFeedback.selectionClick();
     setState(() {
+      // Switching to an office printer starts on A4; a receipt size picked
+      // afterwards stays and prints at its real width on the sheet.
+      if (_selected?.id != d.id && PrintService.sheetOnly(d)) _paper = PrintPaper.a4;
       _selected = d;
-      _fitPaper();
     });
     _persist();
   }
-
-  /// An office printer (Wi-Fi IPP / Windows / network, not a receipt
-  /// printer) takes sheets, never an 80 mm roll: a receipt-sized page sent
-  /// to it is refused (owner, 01-12: Epson L3250 «الطابعة رفضت المهمة»).
-  /// Such a printer gets A4 by itself.
-  void _fitPaper() {
-    final p = _selected;
-    if (p != null && sheetOnly(p) && _paper.isThermal) _paper = PrintPaper.a4;
-  }
-
-  static bool sheetOnly(PrinterDevice p) =>
-      !p.thermal &&
-      (p.kind == PrinterKind.ipp || p.kind == PrinterKind.windows || p.kind == PrinterKind.network);
 
   void _persist() {
     ref.read(printServiceProvider).savePrefs(PrintPrefs(
@@ -176,7 +165,6 @@ class _InvoicePrintPageState extends ConsumerState<InvoicePrintPage> {
       return;
     }
     HapticFeedback.mediumImpact();
-    setState(_fitPaper);
     _persist();
     // Up to the printer: the receipt comes out where the eye is.
     if (_scroll.hasClients && _scroll.offset > 0) {

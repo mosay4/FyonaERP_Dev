@@ -7,6 +7,8 @@ import 'package:fyona_flutter/core/utils/document_number.dart';
 /// same products, quantities, prices and payment details.
 class InvoiceDoc {
   final String number;
+  /// The full, unique number: what the printed QR carries.
+  final String qrData;
   final String type; // 'sale' | 'purchase'
   final String dateRaw;
   final DateTime? date;
@@ -33,6 +35,7 @@ class InvoiceDoc {
 
   const InvoiceDoc({
     required this.number,
+    this.qrData = '',
     required this.type,
     required this.dateRaw,
     required this.date,
@@ -124,6 +127,7 @@ class InvoiceDoc {
         type == 'purchase' || type == 'purchase_return';
     return InvoiceDoc(
       number: shortDocumentNumber(inv['invoice_number']),
+      qrData: _s(inv['invoice_number'] ?? inv['return_number']),
       type: type,
       dateRaw: dateRaw,
       date: DateTime.tryParse(dateRaw),

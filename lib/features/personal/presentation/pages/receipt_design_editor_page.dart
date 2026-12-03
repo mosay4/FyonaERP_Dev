@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -9,6 +10,7 @@ import '../../../../core/theme/app_radius.dart';
 import '../../../../shared/widgets/receipt/receipt_data.dart';
 import '../../../../shared/widgets/receipt/receipt_card.dart';
 import 'package:fyona_flutter/core/responsive/r_api.dart';
+import '../../../../shared/widgets/design_exit_guard.dart';
 import '../providers/receipt_design_provider.dart';
 import '../providers/receipt_design_models.dart';
 import 'package:fyona_flutter/shared/widgets/fyona_text_field.dart';
@@ -23,17 +25,56 @@ class ReceiptDesignEditorPage extends ConsumerStatefulWidget {
 
 class _ReceiptDesignEditorPageState extends ConsumerState<ReceiptDesignEditorPage> {
   late ReceiptDesignPreset _preset;
+  /// The design as it was on opening: «خروج بدون حفظ» puts it back.
+  late ReceiptDesignPreset _original;
   bool _hasChanged = false;
+  Timer? _autosave;
 
   @override
   void initState() {
     super.initState();
     final presets = ref.read(personalReceiptDesignProvider);
     _preset = presets[widget.section.id] ?? ReceiptDesignPreset.defaults(widget.section.id);
+    _original = _preset;
+    designLeaveGuard = _leaveGuard;
+  }
+
+  @override
+  void dispose() {
+    _autosave?.cancel();
+    if (designLeaveGuard == _leaveGuard) designLeaveGuard = null;
+    super.dispose();
   }
 
   void _update(ReceiptDesignPreset p) {
     setState(() { _preset = p; _hasChanged = true; });
+    // Autosave (owner, 02-12): every change is kept right away.
+    _autosave?.cancel();
+    _autosave = Timer(const Duration(milliseconds: 400), () {
+      ref.read(personalReceiptDesignProvider.notifier).savePreset(_preset);
+    });
+  }
+
+  Future<void> _finish({required bool keep}) async {
+    _autosave?.cancel();
+    await ref
+        .read(personalReceiptDesignProvider.notifier)
+        .savePreset(keep ? _preset : _original);
+    _hasChanged = false;
+  }
+
+  /// Back key, back arrow and the bottom navigation: the same question as
+  /// in Business (حفظ وخروج / خروج بدون حفظ / إلغاء).
+  Future<bool> _leaveGuard(BuildContext context) async {
+    if (!_hasChanged) return true;
+    final action = await showDesignExitDialog(context);
+    if (action == null) return false;
+    await _finish(keep: action == 'save');
+    return true;
+  }
+
+  Future<void> _back() async {
+    if (await _leaveGuard(context) && mounted) context.pop();
   }
 
   Future<void> _pickLogo() async {
@@ -46,8 +87,9 @@ class _ReceiptDesignEditorPageState extends ConsumerState<ReceiptDesignEditorPag
 
   Future<void> _save() async {
     final l10n = AppLocalizations.of(context);
-    await ref.read(personalReceiptDesignProvider.notifier).savePreset(_preset);
-    setState(() => _hasChanged = false);
+    await _finish(keep: true);
+    if (!mounted) return;
+    setState(() {});
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(l10n.translate('receiptDesignSaved'), style: TextStyle(fontFamily: 'Cairo')), backgroundColor: AppColors.success),
@@ -58,7 +100,12 @@ class _ReceiptDesignEditorPageState extends ConsumerState<ReceiptDesignEditorPag
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
-    return Scaffold(
+    return PopScope(
+      canPop: !_hasChanged,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _back();
+      },
+      child: Scaffold(
       backgroundColor: AppColors.background,
       appBar: AppBar(
         backgroundColor: Colors.transparent,
@@ -67,7 +114,7 @@ class _ReceiptDesignEditorPageState extends ConsumerState<ReceiptDesignEditorPag
           icon: Icon(Icons.arrow_back_ios_new,
               color: AppColors.textPrimary, size: 20),
           // Back to the customization hub (this editor is pushed on top).
-          onPressed: () => context.pop(),
+          onPressed: _back,
         ),
         title: Text(l10n.translate(widget.section.nameKey),
             style: TextStyle(
@@ -132,6 +179,7 @@ class _ReceiptDesignEditorPageState extends ConsumerState<ReceiptDesignEditorPag
           SizedBox(height: R.spacing(context, 32)),
         ],
       ),
+    ),
     );
   }
 

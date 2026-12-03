@@ -5,6 +5,7 @@ import '../../../employees/presentation/providers/employee_providers.dart';
 import '../../../core_business/presentation/widgets/business_number_field.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fyona_flutter/shared/widgets/biz_currency_items.dart';
+import '../../../../shared/widgets/quick_product_dialog.dart';
 import '../../../../../core/localization/app_localizations.dart';
 import '../../../../../core/responsive/r_api.dart';
 import '../../../../../core/theme/app_colors.dart';
@@ -456,27 +457,22 @@ class PurchaseItemsSection extends ConsumerWidget {
             );
             if (picked != null && ctx.mounted) setSt(() => unitName = picked);
           }
-          Widget stepBtn(IconData icon, int delta) => SizedBox(
-                width: 30,
-                height: 48,
-                child: IconButton(
-                  padding: EdgeInsets.zero,
-                  iconSize: 18,
-                  onPressed: () {
-                    final d = double.tryParse(qtyCtrl.text.trim()) ?? 1;
-                    final n = (d + delta).clamp(1.0, 999999.0);
-                    final t = n == n.roundToDouble()
-                        ? n.toInt().toString()
-                        : n.toString();
-                    qtyCtrl.text = t;
-                    qtyCtrl.selection =
-                        TextSelection.collapsed(offset: t.length);
-                  },
-                  icon: Icon(icon),
-                ),
+          Widget stepBtn(IconData icon, int delta) => QuickStepButton(
+                icon: icon,
+                onTap: () {
+                  final d = double.tryParse(qtyCtrl.text.trim()) ?? 1;
+                  final n = (d + delta).clamp(1.0, 999999.0);
+                  final t = n == n.roundToDouble()
+                      ? n.toInt().toString()
+                      : n.toString();
+                  qtyCtrl.text = t;
+                  qtyCtrl.selection =
+                      TextSelection.collapsed(offset: t.length);
+                },
               );
           Widget qtyBox() => Row(children: [
                 stepBtn(Icons.add, 1),
+                const SizedBox(width: 10),
                 Expanded(
                   child: BusinessNumberField(
                     controller: qtyCtrl,
@@ -488,9 +484,10 @@ class PurchaseItemsSection extends ConsumerWidget {
                     style: const TextStyle(fontFamily: 'Cairo'),
                   ),
                 ),
+                const SizedBox(width: 10),
                 stepBtn(Icons.remove, -1),
               ]);
-          return AlertDialog(
+          return QuickProductDialog(
           title: Text(l10n.translate('saleQuickProduct'),
               style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.w700)),
           content: SingleChildScrollView(
@@ -505,17 +502,16 @@ class PurchaseItemsSection extends ConsumerWidget {
                     style: const TextStyle(fontFamily: 'Cairo')),
                 const SizedBox(height: 12),
                 if (!save) ...[
-                  Row(children: [
-                    Expanded(flex: 3, child: qtyBox()),
-                    const SizedBox(width: 8),
-                    Expanded(flex: 2, child: BusinessNumberField(
+                  // One field per line: nothing squeezed, no label cut.
+                  qtyBox(),
+                  const SizedBox(height: 12),
+                  BusinessNumberField(
                       controller: costCtrl,
                       keyboardType: const TextInputType.numberWithOptions(decimal: true),
                       inputFormatters: [AmountInputFormatter()],
                       decoration: InputDecoration(
                           labelText: buyLabel),
-                      style: const TextStyle(fontFamily: 'Cairo'))),
-                  ]),
+                      style: const TextStyle(fontFamily: 'Cairo')),
                   const SizedBox(height: 12),
                   SizedBox(
                     width: double.infinity,
@@ -543,25 +539,19 @@ class PurchaseItemsSection extends ConsumerWidget {
                     ),
                   ]),
                   const SizedBox(height: 12),
-                  Row(key: buyCcyKey, children: [
-                    Expanded(
-                      flex: 2,
-                      child: BusinessNumberField(
-                          controller: costCtrl,
-                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                          inputFormatters: [AmountInputFormatter()],
-                          decoration: InputDecoration(
-                              labelText: buyLabel),
-                          style: const TextStyle(fontFamily: 'Cairo')),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      flex: 1,
-                      child: _ccyBox(ref, ctx, setSt, buyCurrency, (v) {
-                        buyCurrency = v;
-                        buyCcyError = false;
-                      }, showError: buyCcyError),
-                    ),
+                  Column(key: buyCcyKey, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                    BusinessNumberField(
+                        controller: costCtrl,
+                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                        inputFormatters: [AmountInputFormatter()],
+                        decoration: InputDecoration(
+                            labelText: buyLabel),
+                        style: const TextStyle(fontFamily: 'Cairo')),
+                    const SizedBox(height: 12),
+                    _ccyBox(ref, ctx, setSt, buyCurrency, (v) {
+                      buyCurrency = v;
+                      buyCcyError = false;
+                    }, showError: buyCcyError),
                   ]),
                 ],
                 const SizedBox(height: 8),

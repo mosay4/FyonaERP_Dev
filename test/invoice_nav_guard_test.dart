@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'package:fyona_flutter/shared/widgets/design_exit_guard.dart';
 import 'package:fyona_flutter/core/localization/app_localizations.dart';
 import 'package:fyona_flutter/features/dashboard/presentation/pages/widgets/business_bottom_nav.dart';
 import 'package:fyona_flutter/features/personal/presentation/providers/merchant_unread_provider.dart';
@@ -97,6 +98,14 @@ void main() {
     ]);
     addTearDown(container.dispose);
     container.read(invoiceDesignDirtyProvider.notifier).state = true;
+    // The mounted editor's guard: the same three-choice question.
+    var discarded = false;
+    designLeaveGuard = (context) async {
+      final action = await showDesignExitDialog(context);
+      if (action == 'discard') discarded = true;
+      return action != null;
+    };
+    addTearDown(() => designLeaveGuard = null);
     final router = GoRouter(initialLocation: '/invoices/design/edit', routes: [
       GoRoute(
           path: '/invoices/design/edit',
@@ -121,5 +130,6 @@ void main() {
     await tester.tap(find.text('خروج بدون حفظ'));
     await tester.pumpAndSettle();
     expect(find.text('dashboard'), findsOneWidget);
+    expect(discarded, isTrue);
   });
 }

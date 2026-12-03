@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -10,6 +11,7 @@ import '../../../../core/localization/app_localizations.dart';
 import '../../../../core/responsive/r_api.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../data/invoice_design_models.dart';
+import '../../../../shared/widgets/design_exit_guard.dart';
 import '../providers/invoice_design_provider.dart';
 import '../widgets/invoice_preview_card.dart';
 import '../widgets/signature_pad_dialog.dart';
@@ -30,13 +32,18 @@ class InvoiceDesignEditorPage extends ConsumerStatefulWidget {
 class _InvoiceDesignEditorPageState
     extends ConsumerState<InvoiceDesignEditorPage> {
   late InvoiceDesignPreset _preset;
+  /// The design as it was on opening: «خروج بدون حفظ» puts it back.
+  late InvoiceDesignPreset _original;
   bool _hasChanged = false;
+  Timer? _autosave;
   final _scrollCtrl = ScrollController();
   bool _attachedHint = false;
 
   @override
   void dispose() {
+    _autosave?.cancel();
     invoiceDesignSaveAndExitCallback = null;
+    if (designLeaveGuard == _leaveGuard) designLeaveGuard = null;
     ref.read(invoiceDesignDirtyProvider.notifier).state = false;
     _scrollCtrl.dispose();
     super.dispose();
@@ -48,12 +55,14 @@ class _InvoiceDesignEditorPageState
     _preset = ref
         .read(invoiceDesignProvider.notifier)
         .getPreset(widget.templateId);
+    _original = _preset;
     ref.read(invoiceDesignDirtyProvider.notifier).state = false;
     invoiceDesignSaveAndExitCallback = () async {
-      await ref.read(invoiceDesignProvider.notifier).savePreset(_preset);
+      await _flush();
       _hasChanged = false;
       ref.read(invoiceDesignDirtyProvider.notifier).state = false;
     };
+    designLeaveGuard = _leaveGuard;
     // English locale → use the English default footer when untouched.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -71,6 +80,33 @@ class _InvoiceDesignEditorPageState
       _hasChanged = true;
     });
     ref.read(invoiceDesignDirtyProvider.notifier).state = true;
+    // Autosave (owner, 02-12): every change is kept right away.
+    _autosave?.cancel();
+    _autosave = Timer(const Duration(milliseconds: 400), _flush);
+  }
+
+  Future<void> _flush() async {
+    _autosave?.cancel();
+    _autosave = null;
+    await ref.read(invoiceDesignProvider.notifier).savePreset(_preset);
+  }
+
+  /// Bottom navigation: same question as the back button.
+  Future<bool> _leaveGuard(BuildContext context) async {
+    if (!_hasChanged) return true;
+    final action = await showDesignExitDialog(context);
+    if (action == null) return false;
+    await _finish(keep: action == 'save');
+    return true;
+  }
+
+  Future<void> _finish({required bool keep}) async {
+    _autosave?.cancel();
+    await ref
+        .read(invoiceDesignProvider.notifier)
+        .savePreset(keep ? _preset : _original);
+    _hasChanged = false;
+    ref.read(invoiceDesignDirtyProvider.notifier).state = false;
   }
 
   /// After attaching a signature/stamp: scroll up to the LIVE preview and show
@@ -97,10 +133,9 @@ class _InvoiceDesignEditorPageState
 
   Future<void> _save() async {
     final l10n = AppLocalizations.of(context);
-    await ref.read(invoiceDesignProvider.notifier).savePreset(_preset);
+    await _finish(keep: true);
     if (!mounted) return;
-    setState(() => _hasChanged = false);
-    ref.read(invoiceDesignDirtyProvider.notifier).state = false;
+    setState(() {});
     final messenger = ScaffoldMessenger.of(context);
     // Return to the customization hub, then confirm success (green).
     context.pop();
@@ -115,41 +150,12 @@ class _InvoiceDesignEditorPageState
   }
 
   Future<void> _confirmExit() async {
-    final l10n = AppLocalizations.of(context);
-    final action = await showDialog<String>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: AppColors.surface,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: Text(l10n.translate('invUnsavedTitle'),
-            style: const TextStyle(
-                fontFamily: 'Cairo', fontWeight: FontWeight.w800)),
-        content: Text(l10n.translate('invUnsavedBody'),
-            style: const TextStyle(fontFamily: 'Cairo', height: 1.4)),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, 'cancel'),
-            child: Text(l10n.translate('cancel'),
-                style: const TextStyle(fontFamily: 'Cairo')),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, 'discard'),
-            child: Text(l10n.translate('invExitWithoutSave'),
-                style: const TextStyle(fontFamily: 'Cairo')),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, 'save'),
-            child: Text(l10n.translate('invSaveAndExit'),
-                style: const TextStyle(fontFamily: 'Cairo')),
-          ),
-        ],
-      ),
-    );
-    if (!mounted) return;
+    final action = await showDesignExitDialog(context);
+    if (!mounted || action == null) return;
     if (action == 'save') {
       await _save();
-    } else if (action == 'discard') {
-      ref.read(invoiceDesignDirtyProvider.notifier).state = false;
+    } else {
+      await _finish(keep: false);
       if (mounted) context.pop();
     }
   }

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../invoices/presentation/widgets/invoice_qr_scan.dart';
 import '../../../../core/localization/app_localizations.dart';
 import '../../../../core/router/route_names.dart';
 import '../../../../core/theme/app_colors.dart';
@@ -163,6 +164,21 @@ class _PartyOperationsPageState extends ConsumerState<PartyOperationsPage> {
         '${d.day.toString().padLeft(2, '0')}';
   }
 
+  /// A scanned invoice QR: open that invoice/return of this party.
+  Future<void> _openScanned(String number) async {
+    final hit = [
+      for (final o in _ops ?? const <Map<String, Object?>>[])
+        if (sameInvoiceNumber(o['number'], number)) o
+    ];
+    if (hit.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(AppLocalizations.of(context).translate('invQrNotFound'),
+              style: const TextStyle(fontFamily: 'Cairo'))));
+      return;
+    }
+    await _open(hit.first);
+  }
+
   Future<void> _open(Map<String, Object?> op) async {
     final type = '${op['type']}';
     final local = widget.localParty;
@@ -286,6 +302,9 @@ class _PartyOperationsPageState extends ConsumerState<PartyOperationsPage> {
         backgroundColor: AppColors.background,
         surfaceTintColor: Colors.transparent,
         centerTitle: true,
+        actions: [
+          if (all != null && all.isNotEmpty) InvoiceQrButton(onNumber: _openScanned),
+        ],
         title: Column(
           mainAxisSize: MainAxisSize.min,
           children: [

@@ -24,6 +24,7 @@ Future<Uint8List> buildInvoicePdf(
   required String templateId,
   required bool isPurchase,
   Map<String, Uint8List>? images,
+  bool onSheet = false,
 }) async {
   final doc = InvoiceDoc.from(inv);
   final reg = pw.Font.ttf(await rootBundle.load('assets/fonts/Cairo-400.ttf'));
@@ -32,7 +33,23 @@ Future<Uint8List> buildInvoicePdf(
   final file = pw.Document();
   final theme = pw.ThemeData.withFont(base: reg, bold: bold);
 
-  if (templateId.contains('thermal')) {
+  if (templateId.contains('thermal') && onSheet) {
+    // A receipt on an office (A4) printer (owner, 02-12: Epson L3250): the
+    // receipt at its real width, centred at the top of the sheet. Parts
+    // flow to a next sheet when long.
+    final widthMm = templateId.contains('thermal58') ? 58.0 : 80.0;
+    final width = widthMm * PdfPageFormat.mm - 20;
+    file.addPage(pw.MultiPage(
+      pageFormat: PdfPageFormat.a4,
+      textDirection: pw.TextDirection.rtl,
+      theme: theme,
+      margin: const pw.EdgeInsets.fromLTRB(24, 28, 24, 24),
+      build: (ctx) => [
+        for (final part in _thermalParts(doc, d, narrow: widthMm < 70))
+          pw.Center(child: pw.SizedBox(width: width, child: part)),
+      ],
+    ));
+  } else if (templateId.contains('thermal')) {
     final widthMm = templateId.contains('thermal58') ? 58.0 : 80.0;
     final width = widthMm * PdfPageFormat.mm;
     final height = _thermalHeight(doc, d, width, widthMm < 70);
@@ -99,7 +116,7 @@ pw.Widget _logoOrBrand(InvoiceDesignPreset d, double size) {
 pw.Widget _qr(InvoiceDesignPreset d, InvoiceDoc doc, double size) =>
     pw.BarcodeWidget(
       barcode: pw.Barcode.qrCode(),
-      data: doc.number.isEmpty ? 'FYONA' : doc.number,
+      data: doc.qrData.isNotEmpty ? doc.qrData : (doc.number.isEmpty ? 'FYONA' : doc.number),
       width: size,
       height: size,
       color: _c(d.textColor),
@@ -541,7 +558,7 @@ double _thermalHeight(
   h += 14; // divider
   h += 18; // items header
   for (final it in doc.items) {
-    h += (lines(it.description) * 14) + 16;
+    h += (lines(it.description) * 14) + 14 + 10; // name, qty × price, padding
   }
   h += 12;
   h += 130; // totals block (with payments)
@@ -554,6 +571,13 @@ double _thermalHeight(
 }
 
 pw.Widget _thermal(InvoiceDoc doc, InvoiceDesignPreset d,
+        {required bool narrow}) =>
+    pw.Column(
+      crossAxisAlignment: pw.CrossAxisAlignment.stretch,
+      children: _thermalParts(doc, d, narrow: narrow),
+    );
+
+List<pw.Widget> _thermalParts(InvoiceDoc doc, InvoiceDesignPreset d,
     {required bool narrow}) {
   final primary = _c(d.primaryColor);
   final text = _c(d.textColor);
@@ -602,9 +626,7 @@ pw.Widget _thermal(InvoiceDoc doc, InvoiceDesignPreset d,
       color: _c(0xFFE3DADD),
       margin: const pw.EdgeInsets.symmetric(vertical: 4));
 
-  return pw.Column(
-    crossAxisAlignment: pw.CrossAxisAlignment.stretch,
-    children: [
+  return [
       pw.Container(height: 4, color: primary),
       pw.SizedBox(height: 8),
       pw.Row(children: [
@@ -647,65 +669,60 @@ pw.Widget _thermal(InvoiceDoc doc, InvoiceDesignPreset d,
       if (doc.isReturn && doc.originalInvoice.isNotEmpty)
         row('الفاتورة الأصلية', doc.originalInvoice),
       divider(),
+      // Receipt layout (owner, 02-12: nothing cut on 58/80 mm): two header
+      // words, then each product on its own full line with «الكمية × السعر»
+      // and the line total under it.
       pw.Container(
         color: primary,
-        padding: const pw.EdgeInsets.symmetric(vertical: 4, horizontal: 3),
-        child: pw.Row(children: [
-          pw.Expanded(
-              flex: 4,
-              child: pw.Text('المنتج',
-                  style: pw.TextStyle(
-                      color: PdfColors.white,
-                      fontWeight: pw.FontWeight.bold,
-                      fontSize: baseFont))),
-          pw.Expanded(
-              child: pw.Text('الكمية',
-                  textAlign: pw.TextAlign.center,
-                  style: pw.TextStyle(
-                      color: PdfColors.white,
-                      fontWeight: pw.FontWeight.bold,
-                      fontSize: baseFont))),
-          pw.Expanded(
-              child: pw.Text('السعر',
-                  textAlign: pw.TextAlign.center,
-                  style: pw.TextStyle(
-                      color: PdfColors.white,
-                      fontWeight: pw.FontWeight.bold,
-                      fontSize: baseFont))),
-          pw.Expanded(
-              child: pw.Text('الإجمالي',
-                  textAlign: pw.TextAlign.center,
-                  style: pw.TextStyle(
-                      color: PdfColors.white,
-                      fontWeight: pw.FontWeight.bold,
-                      fontSize: baseFont))),
-        ]),
+        padding: const pw.EdgeInsets.symmetric(vertical: 4, horizontal: 5),
+        child: pw.Row(
+          mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+          children: [
+            pw.Text('المنتج',
+                style: pw.TextStyle(
+                    color: PdfColors.white,
+                    fontWeight: pw.FontWeight.bold,
+                    fontSize: baseFont)),
+            pw.Text('الإجمالي',
+                style: pw.TextStyle(
+                    color: PdfColors.white,
+                    fontWeight: pw.FontWeight.bold,
+                    fontSize: baseFont)),
+          ],
+        ),
       ),
       for (final it in doc.items)
         pw.Container(
-          padding: const pw.EdgeInsets.symmetric(vertical: 4, horizontal: 3),
+          padding: const pw.EdgeInsets.symmetric(vertical: 4, horizontal: 5),
           decoration: pw.BoxDecoration(
               border: pw.Border(
                   bottom:
                       pw.BorderSide(color: _c(0xFFE3DADD), width: 0.5))),
-          child: pw.Row(children: [
-            pw.Expanded(
-                flex: 4,
-                child: pw.Text(it.description,
-                    style: pw.TextStyle(color: text, fontSize: baseFont))),
-            pw.Expanded(
-                child: pw.Text(it.quantityText,
-                    textAlign: pw.TextAlign.center,
-                    style: pw.TextStyle(color: text, fontSize: baseFont))),
-            pw.Expanded(
-                child: pw.Text(_money(it.unitPrice),
-                    textAlign: pw.TextAlign.center,
-                    style: pw.TextStyle(color: text, fontSize: baseFont))),
-            pw.Expanded(
-                child: pw.Text(_money(it.total),
-                    textAlign: pw.TextAlign.center,
-                    style: pw.TextStyle(color: text, fontSize: baseFont))),
-          ]),
+          child: pw.Column(
+            crossAxisAlignment: pw.CrossAxisAlignment.stretch,
+            children: [
+              pw.Text(it.description,
+                  style: pw.TextStyle(
+                      color: text,
+                      fontWeight: pw.FontWeight.bold,
+                      fontSize: baseFont)),
+              pw.SizedBox(height: 1.5),
+              pw.Row(
+                mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+                children: [
+                  pw.Text('${it.quantityText} × ${_money(it.unitPrice)}',
+                      textDirection: pw.TextDirection.ltr,
+                      style: pw.TextStyle(color: secondary, fontSize: baseFont - .5)),
+                  pw.Text(_money(it.total),
+                      textDirection: pw.TextDirection.ltr,
+                      style: pw.TextStyle(
+                          color: text,
+                          fontWeight: pw.FontWeight.bold,
+                          fontSize: baseFont)),
+                ],
+              ),
+            ],
+          ),
         ),
       pw.SizedBox(height: 6),
       pw.Container(
@@ -784,7 +801,7 @@ pw.Widget _thermal(InvoiceDoc doc, InvoiceDesignPreset d,
                       style: pw.TextStyle(
                           color: primary, fontWeight: pw.FontWeight.bold, fontSize: 9)),
                   pw.SizedBox(height: 3),
-                  pw.Text('امسح الرمز لعرضها والتحقق منها.',
+                  pw.Text('امسح الرمز لفتح الفاتورة.',
                       style: pw.TextStyle(color: secondary, fontSize: 7.5)),
                 ],
               ),
@@ -794,6 +811,5 @@ pw.Widget _thermal(InvoiceDoc doc, InvoiceDesignPreset d,
       ],
       pw.SizedBox(height: 6),
       pw.Container(height: 4, color: primary),
-    ],
-  );
+  ];
 }
