@@ -129,10 +129,21 @@ async def _user_can_use_branch(conn: AsyncConnection, org: UUID, user: UUID,
         return False
 
 
+# Tables that exist stay: once seen, not asked again on every operation.
+_present: set[str] = set()
+
+
+async def _table_exists(conn: AsyncConnection, name: str) -> bool:
+    if name in _present:
+        return True
+    found = await conn.scalar(text("SELECT to_regclass(:t) IS NOT NULL"), {"t": f"public.{name}"}) is True
+    if found:
+        _present.add(name)
+    return found
+
+
 async def _has_members(conn: AsyncConnection) -> bool:
-    return await conn.scalar(text(
-        "SELECT to_regclass('public.branch_members') IS NOT NULL"
-    )) is True
+    return await _table_exists(conn, "branch_members")
 
 
 async def _replica(conn: AsyncConnection, org: UUID, user: UUID,
@@ -188,7 +199,7 @@ async def register(conn: AsyncConnection, *, org: UUID, user: UUID,
 
 
 async def _destinations(conn: AsyncConnection, org: UUID, branch: UUID | None,
-                        exclude: UUID) -> list[UUID]:
+                        exclude: UUID, access: dict | None = None) -> list[UUID]:
     rows = (await conn.execute(select(replicas.c.id, replicas.c.user_id).where(
         replicas.c.organization_id == org,
         replicas.c.retired.is_(False),
@@ -196,20 +207,51 @@ async def _destinations(conn: AsyncConnection, org: UUID, branch: UUID | None,
     ))).all()
     out = []
     for rid, uid in rows:
-        if await _user_can_use_branch(conn, org, uid, branch):
+        if await _can_use(conn, org, uid, branch, access):
             out.append(rid)
     return sorted(out, key=str)
 
 
+async def _can_use(conn: AsyncConnection, org: UUID, user: UUID, branch: UUID | None,
+                   access: dict | None) -> bool:
+    """_user_can_use_branch, asked once per user and branch within one push
+    (one transaction: the answer cannot change in between)."""
+    if access is None:
+        return await _user_can_use_branch(conn, org, user, branch)
+    key = (user, branch)
+    if key not in access:
+        access[key] = await _user_can_use_branch(conn, org, user, branch)
+    return access[key]
+
+
 async def _next_seq(conn: AsyncConnection, org: UUID) -> int:
-    current = await conn.scalar(select(heads.c.last_seq).where(
-        heads.c.organization_id == org).with_for_update())
-    if current is None:
-        await conn.execute(insert(heads).values(organization_id=org, last_seq=1))
-        return 1
-    await conn.execute(update(heads).where(heads.c.organization_id == org)
-                       .values(last_seq=current + 1))
-    return current + 1
+    """One statement: the row lock keeps arrival order, and the first two
+    operations of a new organization can no longer both try to create the
+    counter (HTTP 500, stress test 03-12)."""
+    return await conn.scalar(text("""
+        INSERT INTO business_relay_heads (organization_id, last_seq) VALUES (:org, 1)
+        ON CONFLICT (organization_id)
+        DO UPDATE SET last_seq = business_relay_heads.last_seq + 1
+        RETURNING last_seq
+    """), {"org": org})
+
+
+async def _forget_if_delivered(conn: AsyncConnection, org: UUID, op_id: UUID) -> bool:
+    """Delete an operation once no device waits for it any more. The row is
+    locked first: two devices acknowledging the same operation at the same
+    moment each still saw the other's inbox row, and the payload stayed until
+    the retention (stress test 03-12). The second one now waits, then sees
+    the first one's commit."""
+    row = (await conn.execute(select(ops.c.seq).where(
+        ops.c.id == op_id, ops.c.organization_id == org).with_for_update())).first()
+    if row is None:
+        return False
+    left = await conn.scalar(select(func.count()).select_from(inbox)
+                             .where(inbox.c.op_id == op_id))
+    if left:
+        return False
+    await _forget(conn, org, op_id, row.seq)
+    return True
 
 
 async def push(conn: AsyncConnection, *, org: UUID, user: UUID,
@@ -220,6 +262,7 @@ async def push(conn: AsyncConnection, *, org: UUID, user: UUID,
     source = await _replica(conn, org, user, replica_id)
     stamp = _now_us(now)
     result = []
+    access: dict = {}
     for item in list(items)[:MAX_BATCH]:
         op_id = UUID(str(item["id"]))
         kind = str(item.get("kind") or "ops")
@@ -240,10 +283,10 @@ async def push(conn: AsyncConnection, *, org: UUID, user: UUID,
         if prior is not None:
             result.append({"id": str(op_id), "seq": prior})
             continue
-        if not await _user_can_use_branch(conn, org, user, branch):
+        if not await _can_use(conn, org, user, branch, access):
             raise RelayRevoked
         seq = await _next_seq(conn, org)
-        audience = await _destinations(conn, org, branch, source["id"])
+        audience = await _destinations(conn, org, branch, source["id"], access)
         await conn.execute(insert(ops).values(
             id=op_id, organization_id=org, branch_id=branch, seq=seq, kind=kind,
             replica_id=source["id"], actor_user_id=user, payload=payload,
@@ -276,9 +319,7 @@ def _payload(value, limit: int) -> bytes:
 
 
 async def _delivered_table(conn: AsyncConnection) -> bool:
-    return await conn.scalar(text(
-        "SELECT to_regclass('public.business_relay_delivered') IS NOT NULL"
-    )) is True
+    return await _table_exists(conn, "business_relay_delivered")
 
 
 async def _forget(conn: AsyncConnection, org: UUID, op_id: UUID,
@@ -335,17 +376,12 @@ async def ack(conn: AsyncConnection, *, org: UUID, user: UUID,
               replica_id: UUID, op_ids: Iterable[UUID]) -> int:
     source = await _replica(conn, org, user, replica_id)
     purged = 0
-    for op_id in op_ids:
+    # Same order in every transaction: no deadlock between two devices.
+    for op_id in sorted({UUID(str(i)) for i in op_ids}, key=str):
         await conn.execute(delete(inbox).where(
             inbox.c.op_id == op_id, inbox.c.replica_id == source["id"]))
-        left = await conn.scalar(select(func.count()).select_from(inbox)
-                                 .where(inbox.c.op_id == op_id))
-        if not left:
-            row = (await conn.execute(select(ops.c.seq).where(
-                ops.c.id == op_id, ops.c.organization_id == org))).first()
-            if row is not None:
-                await _forget(conn, org, op_id, row.seq)
-                purged += 1
+        if await _forget_if_delivered(conn, org, op_id):
+            purged += 1
     return purged
 
 
@@ -464,12 +500,8 @@ async def _retire(conn: AsyncConnection, org: UUID, rid: UUID) -> None:
     waiting = (await conn.execute(select(inbox.c.op_id)
                                   .where(inbox.c.replica_id == rid))).scalars().all()
     await conn.execute(delete(inbox).where(inbox.c.replica_id == rid))
-    for op_id in waiting:
-        left = await conn.scalar(select(func.count()).select_from(inbox)
-                                 .where(inbox.c.op_id == op_id))
-        if not left:
-            seq = await conn.scalar(select(ops.c.seq).where(ops.c.id == op_id))
-            await _forget(conn, org, op_id, seq)
+    for op_id in sorted(set(waiting), key=str):
+        await _forget_if_delivered(conn, org, op_id)
 
 
 async def reset_organization(conn: AsyncConnection, *, org: UUID, user: UUID,
@@ -521,11 +553,20 @@ async def purge_expired(conn: AsyncConnection, *, now: datetime | None = None,
             await conn.execute(update(replicas).where(replicas.c.id.in_(missed))
                                .values(resync_required=True))
         await _forget(conn, org, op_id, seq)
+    # Delivered to every device but left behind by the old acknowledgement
+    # race: nothing waits for it, so it goes now (an hour's margin).
+    settled = _now_us(now) - 3600 * 1_000_000
+    done = (await conn.execute(select(ops.c.id, ops.c.organization_id).where(
+        ops.c.kind == "ops", ops.c.seq.is_not(None), ops.c.created_us < settled,
+        ~select(inbox.c.op_id).where(inbox.c.op_id == ops.c.id).exists(),
+    ).limit(5000))).all()
+    for op_id, org in done:
+        await _forget_if_delivered(conn, org, op_id)
     if await _delivered_table(conn):
         await conn.execute(text(
             "DELETE FROM business_relay_delivered WHERE created_us < :cutoff"
         ), {"cutoff": cutoff})
-    return len(expired)
+    return len(expired) + len(done)
 
 
 DELIVERED_DDL = """

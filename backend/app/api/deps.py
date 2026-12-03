@@ -269,20 +269,38 @@ async def get_current_user_uuid(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid user ID format"
         )
-    # Instant revocation: reject access tokens issued before a global kick.
+    # Both revocation facts come in ONE round trip (stress test 03-12); the
+    # checks, their order and their best-effort behaviour are unchanged.
     iat = payload.get("iat")
-    if iat is not None:
+    session_id = payload.get("sid")
+    sid = None
+    if session_id:
+        try:
+            sid = UUID(session_id)
+        except (ValueError, TypeError, AttributeError):
+            sid = None  # malformed sid: no session check (as before)
+    fetched, tokens_valid_after, is_active = False, None, None
+    if iat is not None or sid is not None:
+        try:
+            from sqlalchemy import select
+
+            from ..domain.entities.auth_entities import User, UserSession
+
+            cols = [select(User.tokens_valid_after).where(User.id == uid).scalar_subquery()]
+            if sid is not None:
+                cols.append(select(UserSession.is_active).where(UserSession.id == sid).scalar_subquery())
+            row = (await db.execute(select(*cols))).one()
+            tokens_valid_after = row[0]
+            is_active = row[1] if sid is not None else None
+            fetched = True
+        except Exception:
+            fetched = False  # revocation gate is best-effort; never break auth on it
+
+    # Instant revocation: reject access tokens issued before a global kick.
+    if iat is not None and fetched:
         try:
             from datetime import datetime, timezone
 
-            from sqlalchemy import select
-
-            from ..domain.entities.auth_entities import User
-
-            row = await db.execute(
-                select(User.tokens_valid_after).where(User.id == uid)
-            )
-            tokens_valid_after = row.scalar_one_or_none()
             if isinstance(tokens_valid_after, datetime):
                 issued_at = datetime.fromtimestamp(int(iat), tz=timezone.utc)
                 if issued_at < tokens_valid_after:
@@ -293,32 +311,17 @@ async def get_current_user_uuid(
         except HTTPException:
             raise
         except Exception:
-            pass  # revocation gate is best-effort; never break auth on it
+            pass
 
     # Per-session revocation: if the JWT carries a session_id (sid), verify
     # that the session is still active.  This catches single-session logout
     # where tokens_valid_after is NOT updated.
-    session_id = payload.get("sid")
     if session_id:
-        try:
-            from uuid import UUID as _UUID
-            from sqlalchemy import select
-            from ..domain.entities.auth_entities import UserSession
-
-            sid = _UUID(session_id)
-            row = await db.execute(
-                select(UserSession.is_active).where(UserSession.id == sid)
+        if sid is not None and fetched and (is_active is False or is_active is None):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="تم إنهاء هذه الجلسة، يرجى تسجيل الدخول مرة أخرى",
             )
-            is_active = row.scalar_one_or_none()
-            if is_active is False or is_active is None:
-                raise HTTPException(
-                    status_code=status.HTTP_401_UNAUTHORIZED,
-                    detail="تم إنهاء هذه الجلسة، يرجى تسجيل الدخول مرة أخرى",
-                )
-        except HTTPException:
-            raise
-        except Exception:
-            pass  # best-effort; never break auth on DB errors
     else:
         # Legacy token without session_id: if user has zero active sessions,
         # all sessions were revoked → reject.

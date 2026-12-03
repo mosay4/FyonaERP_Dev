@@ -182,7 +182,14 @@ if managed:
         return {'country': None, 'region': None, 'city': None}
     auth._geo_lookup = no_geo
 
-@main.app.middleware('http')
+# Pre-request guards as plain ASGI layers (same checks, same order; see
+# app.core.asgi_layers): BaseHTTPMiddleware cost half the CPU per request.
+from app.core.asgi_layers import guard as _asgi_guard
+def _http_guard(f):
+    main.app.add_middleware(_asgi_guard(f))
+    return f
+
+@_http_guard
 async def qa_private_accounts_only(request, call_next):
     if not managed and not qa_directory.INVITES:
         return await call_next(request)
@@ -242,7 +249,7 @@ async def qa_private_accounts_only(request, call_next):
         return JSONResponse({'detail': 'Not found'}, status_code=404)
     return await call_next(request)
 
-@main.app.middleware('http')
+@_http_guard
 async def single_writer_for_the_pilot_directory(request, call_next):
     path = request.url.path.rstrip('/')
     if request.method not in ('GET', 'HEAD', 'OPTIONS') and (
@@ -256,7 +263,7 @@ async def single_writer_for_the_pilot_directory(request, call_next):
             return JSONResponse({'detail': 'غير مصرح بالوصول'}, status_code=403)
     return await call_next(request)
 
-@main.app.middleware('http')
+@_http_guard
 async def single_writer_for_the_pilot_ledger(request, call_next):
     # The trial branch's financial ledger is written by its device only.
     path = request.url.path.rstrip('/')
@@ -291,6 +298,36 @@ if WORKERS > 1:
     main.init_db = serialized_init_db
 app = main.app
 if __name__ in ('__main__', '<string>') and WORKERS == 1:
+    # Isolated load lab only: sampled CPU profile of the server (off unless set).
+    _profile = os.environ.get('FYONA_QA_PROFILE')
+    if _profile:
+        import collections, sys as _sys, threading, time as _time
+        _main = threading.main_thread().ident
+        _own, _incl, _n = collections.Counter(), collections.Counter(), [0]
+        def _sample():
+            last = _time.monotonic()
+            while True:
+                _time.sleep(0.002)
+                f = _sys._current_frames().get(_main)
+                _n[0] += 1
+                seen, top = set(), True
+                while f is not None:
+                    k = f'{f.f_code.co_filename.rsplit("site-packages/", 1)[-1]}:{f.f_code.co_name}'
+                    if top:
+                        _own[k] += 1
+                        top = False
+                    if k not in seen:
+                        _incl[k] += 1
+                        seen.add(k)
+                    f = f.f_back
+                if _time.monotonic() - last > 10:
+                    last = _time.monotonic()
+                    with open(_profile, 'w') as out:
+                        out.write(f'samples {_n[0]}\\n== self\\n')
+                        out.writelines(f'{c} {k}\\n' for k, c in _own.most_common(60))
+                        out.write('== inclusive\\n')
+                        out.writelines(f'{c} {k}\\n' for k, c in _incl.most_common(150))
+        threading.Thread(target=_sample, daemon=True).start()
     uvicorn.run(main.app, host='127.0.0.1', port=int(os.environ['FYONA_QA_API_PORT']),
                 forwarded_allow_ips='127.0.0.1,187.77.84.224',
                 limit_concurrency=int(os.environ.get('FYONA_QA_API_CONCURRENCY', '40')),
@@ -460,6 +497,7 @@ def main():
                          f"{db_password}@127.0.0.1:{pg}/directory_pilot"),
         "REDIS_URL": f"redis://127.0.0.1:{redis}/0",
         "FYONA_QA_API_WORKERS": os.environ.get("FYONA_QA_API_WORKERS", "1"),
+        "FYONA_QA_PROFILE": os.environ.get("FYONA_QA_PROFILE", ""),
         "RATE_LIMIT_PER_MINUTE": os.environ.get("FYONA_QA_RATE_LIMIT", "300"),
         "FYONA_QA_API_CONCURRENCY": os.environ.get("FYONA_QA_API_CONCURRENCY", "40"),
         "DATABASE_POOL_SIZE": os.environ.get("FYONA_QA_DB_POOL", "4"),

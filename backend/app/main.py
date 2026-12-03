@@ -17,7 +17,7 @@ from .core.database import init_db, close_db, async_session_factory
 from .core.redis import close_redis
 from .core.firebase import initialize_firebase
 from .domain.services.role_bootstrap import ensure_system_role_permissions
-from .core.security_middleware import SecurityHeadersMiddleware
+from .core import asgi_layers as _asgi_layers
 from .core.rate_limiter import RateLimitMiddleware
 from .core.all_branches_guard import AllBranchesReadOnlyMiddleware
 from .core.employee_response_guard import EmployeeBankResponseGuard
@@ -172,6 +172,13 @@ async def lifespan(app: FastAPI):
         asyncio.create_task(_exclusive("personal-maintenance", _personal_maintenance.scheduler))
     except Exception:
         pass
+    # Hourly Business relay retention (90 days) and delivered clean-up.
+    try:
+        from app.workers import relay_maintenance as _relay_maintenance
+
+        asyncio.create_task(_exclusive("business-relay-maintenance", _relay_maintenance.scheduler))
+    except Exception:
+        pass
     # Auth v2 OTP worker (due sends, WhatsApp retries, SMS fallback
     # deadlines, expiry, primary transfers). Restart-safe: state is in DB.
     otp_task = None
@@ -317,7 +324,7 @@ app.add_middleware(
 )
 app.add_middleware(AllBranchesReadOnlyMiddleware)
 app.add_middleware(EmployeeBankResponseGuard)
-app.add_middleware(SecurityHeadersMiddleware)
+app.add_middleware(_asgi_layers.SecurityHeaders)
 app.add_middleware(PrometheusMiddleware)
 if settings.RATE_LIMIT_ENABLED:
     app.add_middleware(
@@ -330,48 +337,25 @@ if settings.RATE_LIMIT_ENABLED:
     logger.info("rate_limit_enabled", per_minute=settings.RATE_LIMIT_PER_MINUTE)
 
 
+# Plain ASGI layers (app.core.asgi_layers): same checks and headers as the
+# former @app.middleware("http") functions, in the same order, at half the
+# CPU per request (stress test 03-12).
 from .core.business_local_guard import guard as _business_local_guard
+from .core.personal_local_guard import guard as _personal_local_guard
 
 
-@app.middleware("http")
 async def business_data_stays_on_devices(request, call_next):
     return await _business_local_guard(request, call_next)
 
 
-from .core.personal_local_guard import guard as _personal_local_guard
-
-
-@app.middleware("http")
 async def personal_data_stays_on_devices(request, call_next):
     return await _personal_local_guard(request, call_next)
 
 
-@app.middleware("http")
-async def strip_metrics_cors(request, call_next):
-    """Strip CORS headers from /metrics responses (Prometheus doesn't need them)."""
-    response = await call_next(request)
-    if request.url.path == "/metrics":
-        for header in ("access-control-allow-origin", "access-control-allow-methods",
-                        "access-control-allow-headers", "access-control-allow-credentials"):
-            response.headers.pop(header, None)
-    return response
-
-
-@app.middleware("http")
-async def add_request_id_middleware(request, call_next):
-    if _shutting_down:
-        return JSONResponse(
-            content={"success": False, "message": "Server is shutting down"},
-            status_code=503,
-        )
-    correlation_id = request.headers.get("X-Correlation-ID", str(uuid4()))
-    request_id = str(uuid4())
-    set_correlation_id(correlation_id)
-    set_request_id(request_id)
-    response = await call_next(request)
-    response.headers["X-Correlation-ID"] = correlation_id
-    response.headers["X-Request-ID"] = request_id
-    return response
+app.add_middleware(_asgi_layers.guard(business_data_stays_on_devices))
+app.add_middleware(_asgi_layers.guard(personal_data_stays_on_devices))
+app.add_middleware(_asgi_layers.StripMetricsCors)
+app.add_middleware(_asgi_layers.RequestId, shutting_down=lambda: _shutting_down)
 
 
 # ── Routers ──

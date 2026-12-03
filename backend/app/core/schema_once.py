@@ -3,7 +3,11 @@ restart many devices arrive together; each used to run CREATE TABLE IF NOT
 EXISTS at the same moment and PostgreSQL refused the duplicates (HTTP 500).
 Now: one coroutine per process (asyncio lock), one process at a time
 (PostgreSQL advisory lock), in its own committed transaction, before the
-request goes on."""
+request goes on.
+
+The setup connection never comes from the request pool: under load every
+waiting request already holds a pooled connection, so borrowing one more
+from the same pool could wait for ever (stress test 03-12)."""
 from __future__ import annotations
 
 import asyncio
@@ -27,7 +31,8 @@ async def ensure(name: str, conn, install: Callable[[object], Awaitable[None]]) 
     async with lock:
         if name in _done:
             return
-        async with conn.engine.begin() as own:
+        from .leader import _lock_engine
+        async with _lock_engine(conn.engine).begin() as own:
             if own.dialect.name == "postgresql":
                 await own.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": _key(name)})
             await install(own)
