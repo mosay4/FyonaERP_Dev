@@ -36,18 +36,24 @@ class UnreadNotificationBell extends ConsumerStatefulWidget {
 class _UnreadNotificationBellState extends ConsumerState<UnreadNotificationBell> with WidgetsBindingObserver {
   Timer? _timer;
   bool _allowed = false;
+  // Not asked while the app is in the background (nobody sees the badge);
+  // on return it refreshes at once, as before (server load, 03-12).
+  bool _foreground = true;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    final life = WidgetsBinding.instance.lifecycleState;
+    _foreground = life == null || life == AppLifecycleState.resumed;
     _timer = Timer.periodic(widget.pollInterval, (_) {
-      if (mounted && _allowed) ref.invalidate(unreadCountProvider);
+      if (mounted && _allowed && _foreground) ref.invalidate(unreadCountProvider);
     });
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    _foreground = state == AppLifecycleState.resumed;
     if (state == AppLifecycleState.resumed) {
       if (mounted && _allowed) ref.invalidate(unreadCountProvider);
     }

@@ -173,3 +173,19 @@ final localInvoiceDesignProvider = FutureProvider.autoDispose
 /// Set by the design editor while mounted. Lets the bottom navigation offer
 /// the same «حفظ وخروج» action without the editor's local state leaking.
 Future<void> Function()? invoiceDesignSaveAndExitCallback;
+
+/// Whether a printed invoice carries the QR (and the QR search shows). On a
+/// device-ledger branch it is read from this device's saved designs only —
+/// the returns/invoices screens never wait on or call the server for it.
+/// A design never saved is the default one, which prints the QR.
+final invoiceQrPrintedProvider = Provider<bool>((ref) {
+  final scope = ref.watch(businessLocalLedgerScopeProvider);
+  if (scope != null) {
+    final saved = ref.watch(localInvoiceDesignProvider(scope)).value;
+    if (saved == null) return true;
+    return saved.length < InvoiceDesignNotifier._ids.length || saved.values.any((p) => p.showQR);
+  }
+  final presets = ref.watch(invoiceDesignProvider);
+  if (presets.isEmpty) return true; // the default design prints it
+  return presets.values.any((p) => p.showQR);
+});

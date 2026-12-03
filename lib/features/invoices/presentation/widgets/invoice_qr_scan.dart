@@ -11,11 +11,7 @@ import '../providers/invoice_design_provider.dart';
 /// When the merchant turns «رمز QR» on in the invoice design, the QR prints
 /// and the QR search shows in invoices, returns and customer/supplier
 /// operations; turned off everywhere, the QR search hides too.
-final invoiceQrEnabledProvider = Provider<bool>((ref) {
-  final presets = ref.watch(invoiceDesignProvider);
-  if (presets.isEmpty) return true; // the default design prints it
-  return presets.values.any((p) => p.showQR);
-});
+final invoiceQrEnabledProvider = invoiceQrPrintedProvider;
 
 /// The invoice number read from a printed QR (plain number, or a link /
 /// label ending with it).

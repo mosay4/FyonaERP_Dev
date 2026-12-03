@@ -140,6 +140,44 @@ def _note_fail(ip: str, now: float) -> None:
         _fails[ip] = []
 
 
+async def _shared_locked_for(ip: str, now: float) -> int:
+    """The lock is shared by every server process (Redis); this process's
+    own memory is the fallback when Redis is unreachable."""
+    try:
+        from app.core.redis import get_redis
+        ttl = await (await get_redis()).ttl(f"fyona:admin-panel:lock:{ip}")
+        if ttl and ttl > 0:
+            return int(ttl)
+    except Exception:
+        pass
+    return _locked_for(ip, now)
+
+
+async def _shared_note_fail(ip: str, now: float) -> None:
+    _note_fail(ip, now)
+    try:
+        from app.core.redis import get_redis
+        r = await get_redis()
+        key = f"fyona:admin-panel:fails:{ip}"
+        n = await r.incr(key)
+        if n == 1:
+            await r.expire(key, int(_FAIL_WINDOW))
+        if n >= _MAX_FAILS:
+            await r.set(f"fyona:admin-panel:lock:{ip}", "1", ex=int(_LOCK_SECONDS))
+            await r.delete(key)
+    except Exception:
+        pass
+
+
+async def _shared_clear_fails(ip: str) -> None:
+    _fails.pop(ip, None)
+    try:
+        from app.core.redis import get_redis
+        await (await get_redis()).delete(f"fyona:admin-panel:fails:{ip}")
+    except Exception:
+        pass
+
+
 async def _ensure_admin_identity(app_settings) -> None:
     """The in-process master key resolves to one platform-admin user."""
     from sqlalchemy import select
@@ -235,7 +273,7 @@ def mount_admin_web(app: FastAPI) -> None:
     @app.post(PREFIX + "/session", include_in_schema=False)
     async def _login(request: Request):
         ip, now = _client_ip(request), time.time()
-        wait = _locked_for(ip, now)
+        wait = await _shared_locked_for(ip, now)
         if wait:
             return JSONResponse({"detail": f"محاولات كثيرة — حاول بعد {max(wait // 60, 1)} دقيقة"},
                                 status_code=429)
@@ -247,9 +285,9 @@ def mount_admin_web(app: FastAPI) -> None:
         pw = str(body.get("password") or "")
         ok_user = hmac.compare_digest(user.lower(), _panel_user().lower())
         if not (ok_user and check_password(pw, _panel_hash())):
-            _note_fail(ip, now)
+            await _shared_note_fail(ip, now)
             return JSONResponse({"detail": "اسم المستخدم أو كلمة المرور غير صحيحة"}, status_code=401)
-        _fails.pop(ip, None)
+        await _shared_clear_fails(ip)
         resp = JSONResponse({"signed_in": True, "user": _panel_user()})
         _set_cookie(resp, make_token(_panel_user()))
         return resp

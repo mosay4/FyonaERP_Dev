@@ -348,6 +348,8 @@ async def reset_all_business(
             await db.rollback()
             raise HTTPException(status_code=400, detail=str(e))
         await db.commit()
+        from app.core import relay_wake
+        await relay_wake.notify(relay_wake.business_key(org_id))
         return ok({**svc.branch_dict(branch), "devices_told": told}, "تم تصفير حساب الأعمال بالكامل")
     org = (await db.execute(select(Organization).where(
         Organization.id == UUID(org_id)))).scalar_one_or_none()

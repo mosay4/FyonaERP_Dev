@@ -16,6 +16,7 @@ from app.api.deps import (
     get_current_user_uuid,
 )
 from app.core.database import get_db
+from app.core import relay_wake, schema_once
 from app.domain.services import business_relay as relay
 
 router = APIRouter()
@@ -51,15 +52,11 @@ class SnapshotBody(_Body):
     payload: Any
 
 
-_installed = False
 
 
 async def _ready(db: AsyncSession):
-    global _installed
     conn = await db.connection()
-    if not _installed:
-        await relay.install(conn)
-        _installed = True
+    await schema_once.ensure("business-relay", conn, relay.install)
     return conn
 
 
@@ -79,6 +76,7 @@ async def register(body: _Body, org_id: str = Depends(get_current_org_id),
     except relay.RelayAccessDenied as exc:
         raise _denied(exc) from exc
     await db.commit()
+    await relay_wake.notify(relay_wake.business_key(org_id))
     return ok(data)
 
 
@@ -99,6 +97,7 @@ async def push(body: PushBody, org_id: str = Depends(get_current_org_id),
     except relay.RelayInvalid as exc:
         raise HTTPException(422, "حمولة غير صالحة") from exc
     await db.commit()
+    await relay_wake.notify(relay_wake.business_key(org_id))
     return ok({"items": data})
 
 
@@ -114,18 +113,25 @@ async def pull(body: PullBody, org_id: str = Depends(get_current_org_id),
                db: AsyncSession = Depends(get_db)):
     import asyncio
 
-    deadline = asyncio.get_running_loop().time() + body.wait
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + body.wait
     while True:
-        try:
-            data = await relay.pull(await _ready(db), org=UUID(org_id),
-                                    user=user_id, replica_id=body.replica_id)
-        except relay.RelayAccessDenied as exc:
-            raise _denied(exc) from exc
-        await db.commit()
-        if (data["items"] or data["resync_required"]
-                or asyncio.get_running_loop().time() >= deadline):
-            return ok(data)
-        await asyncio.sleep(1)
+        # Registered before the read: a commit in between still wakes us.
+        with relay_wake.listen(relay_wake.business_key(org_id)) as woke:
+            try:
+                data = await relay.pull(await _ready(db), org=UUID(org_id),
+                                        user=user_id, replica_id=body.replica_id)
+            except relay.RelayAccessDenied as exc:
+                raise _denied(exc) from exc
+            await db.commit()
+            left = deadline - loop.time()
+            if data["items"] or data["resync_required"] or left <= 0:
+                return ok(data)
+            woken = await relay_wake.sleep(woke, min(left, relay_wake.recheck()))
+            # Nothing came and the wake-up channel was live all along: the
+            # answer is still «nothing», no need to read the database again.
+            if not woken and relay_wake.live() and deadline - loop.time() <= 0.05:
+                return ok(data)
 
 
 @router.post("/ack", summary="إقرار الحفظ المحلي")
@@ -153,6 +159,7 @@ async def snapshot_request(body: _Body, org_id: str = Depends(get_current_org_id
     except relay.RelayAccessDenied as exc:
         raise _denied(exc) from exc
     await db.commit()
+    await relay_wake.notify(relay_wake.business_key(org_id))
     return ok(data)
 
 
@@ -171,6 +178,7 @@ async def snapshot_serve(body: SnapshotBody,
     except relay.RelayInvalid as exc:
         raise HTTPException(422, "حمولة غير صالحة") from exc
     await db.commit()
+    await relay_wake.notify(relay_wake.business_key(org_id))
     return ok({"sent": sent})
 
 
@@ -184,6 +192,7 @@ async def snapshot_applied(body: _Body, org_id: str = Depends(get_current_org_id
     except relay.RelayAccessDenied as exc:
         raise _denied(exc) from exc
     await db.commit()
+    await relay_wake.notify(relay_wake.business_key(org_id))
     return ok({})
 
 
@@ -197,6 +206,7 @@ async def retire(body: _Body, org_id: str = Depends(get_current_org_id),
     except relay.RelayAccessDenied as exc:
         raise _denied(exc) from exc
     await db.commit()
+    await relay_wake.notify(relay_wake.business_key(org_id))
     return ok({})
 
 

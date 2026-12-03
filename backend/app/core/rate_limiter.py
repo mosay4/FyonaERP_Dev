@@ -204,10 +204,12 @@ class RateLimitMiddleware:
             ip_limiter, user_limiter = self.backup_ip, self.backup_user
 
         try:
-            # The deployed port-80 TCP forwarder presents loopback for all
-            # clients. Verified user identities must not share one global IP
-            # bucket; never trust a caller-provided forwarding header instead.
-            identity = f'{ip}:user:{user_id}' if user_id and not auth_sensitive and ip in ('127.0.0.1', '::1') else ip
+            # Verified users never share one IP bucket (owner, 03-12): a
+            # mobile carrier (CGNAT), a shop's Wi-Fi or the port-80 forwarder
+            # puts thousands of people behind one address, and their sync
+            # must not be throttled by each other. Each still has its own
+            # user bucket; anonymous and login/OTP traffic stays per IP.
+            identity = f'{ip}:user:{user_id}' if user_id and not auth_sensitive else ip
             await ip_limiter.check(identity)
             if user_id:
                 await user_limiter.check(user_id)

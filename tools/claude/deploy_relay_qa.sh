@@ -6,7 +6,7 @@ set -euo pipefail
 umask 077
 work=/root/.local/share/fyona-erp/qa/phase-one-6193/implementation
 base=/opt/fyona-directory-qa
-drop=/run/systemd/system/fyona-directory-qa-enroll.service.d/60-business-6193.conf
+drop=/etc/systemd/system/fyona-directory-qa-enroll.service.d/60-business-6193.conf  # persistent since 03-12
 previous=$(sed -n "s#.*\($base/releases/[^/]*\)/tools.*#\1#p" "$drop" | head -1)
 test -d "$previous"
 cd "$work"

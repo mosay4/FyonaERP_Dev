@@ -36,6 +36,8 @@ RETENTION = timedelta(days=90)
 MAX_PAYLOAD = 16 * 1024 * 1024
 MAX_SNAPSHOT = 48 * 1024 * 1024
 MAX_BATCH = 200
+# How often an idle pull refreshes the replica's «last seen» (µs).
+SEEN_EVERY_US = 60 * 1_000_000
 OP_KINDS = frozenset({"ops"})
 CONTROL_KINDS = frozenset({"snapshot_request", "snapshot", "reset"})
 
@@ -304,13 +306,17 @@ async def pull(conn: AsyncConnection, *, org: UUID, user: UUID,
         ).order_by(ops.c.seq.is_(None).desc(), ops.c.seq, ops.c.created_us)
         .limit(max(1, min(limit, MAX_BATCH)))
     )).mappings().all()
-    remaining = await conn.scalar(
+    # A short page is the whole inbox: no count needed (most pulls).
+    remaining = len(rows) if len(rows) < max(1, min(limit, MAX_BATCH)) else (await conn.scalar(
         select(func.count()).select_from(inbox)
-        .where(inbox.c.replica_id == source["id"])) or 0
+        .where(inbox.c.replica_id == source["id"])) or 0)
     head = await conn.scalar(select(heads.c.last_seq)
                              .where(heads.c.organization_id == org)) or 0
-    await conn.execute(update(replicas).where(replicas.c.id == source["id"])
-                       .values(last_seen_us=_now_us(now)))
+    # «Last seen» is kept to the minute: no write on every idle look.
+    stamp = _now_us(now)
+    if stamp - (source["last_seen_us"] or 0) >= SEEN_EVERY_US:
+        await conn.execute(update(replicas).where(replicas.c.id == source["id"])
+                           .values(last_seen_us=stamp))
     return {
         "items": [{
             "id": str(r["id"]), "seq": r["seq"], "kind": r["kind"],

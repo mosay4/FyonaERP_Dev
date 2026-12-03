@@ -123,6 +123,7 @@ import uvicorn
 from app.core import version
 from starlette.responses import JSONResponse
 managed = os.environ['FYONA_QA_REMOTE'] == '1'
+WORKERS = max(1, int(os.environ.get('FYONA_QA_API_WORKERS', '1')))
 scenarios = os.environ.get('FYONA_QA_BUSINESS_SCENARIOS') == '1'
 existing_business_qa = os.environ.get('FYONA_QA_KEEP_EXISTING_DATA') == '1'
 if managed or scenarios:
@@ -273,9 +274,27 @@ async def single_writer_for_the_pilot_ledger(request, call_next):
                                 status_code=403)
     return await call_next(request)
 
-uvicorn.run(main.app, host='127.0.0.1', port=int(os.environ['FYONA_QA_API_PORT']),
-            forwarded_allow_ips='127.0.0.1,187.77.84.224', limit_concurrency=40,
-            timeout_keep_alive=10)
+# Several server processes (owner, 03-12): each worker imports this same
+# file (fyona_qa_server.py, written by the launcher) and applies the same
+# patches; schema setup is serialized by a PostgreSQL advisory lock and the
+# background jobs run in one process (app.core.leader).
+if WORKERS > 1:
+    from sqlalchemy import text as _text
+    _setup = main.init_db
+    async def serialized_init_db():
+        async with engine.connect() as _c:
+            await _c.execute(_text('SELECT pg_advisory_lock(61930312)'))
+            try:
+                await _setup()
+            finally:
+                await _c.execute(_text('SELECT pg_advisory_unlock(61930312)'))
+    main.init_db = serialized_init_db
+app = main.app
+if __name__ in ('__main__', '<string>') and WORKERS == 1:
+    uvicorn.run(main.app, host='127.0.0.1', port=int(os.environ['FYONA_QA_API_PORT']),
+                forwarded_allow_ips='127.0.0.1,187.77.84.224',
+                limit_concurrency=int(os.environ.get('FYONA_QA_API_CONCURRENCY', '40')),
+                timeout_keep_alive=10)
 """
 
 
@@ -389,7 +408,9 @@ def main():
                  "--auth-host=scram-sha-256")
     postgres("pg_ctl", "-D", str(cluster / "data"), "-l", str(cluster / "pg.log"),
              "-o", (f"-p {pg} -h 127.0.0.1 -k {cluster} "
-                    "-c shared_buffers=32MB -c max_connections=24"), "-w", "start")
+                    f"-c shared_buffers={os.environ.get('FYONA_QA_PG_SHARED_BUFFERS', '32MB')} "
+                    f"-c max_connections={os.environ.get('FYONA_QA_PG_MAX_CONNECTIONS', '24')}"),
+             "-w", "start")
 
     def close_pg():
         postgres("pg_ctl", "-D", str(cluster / "data"), "-m", "fast", "-w", "stop")
@@ -438,8 +459,11 @@ def main():
         "DATABASE_URL": ("postgresql+asyncpg://directory_pilot:"
                          f"{db_password}@127.0.0.1:{pg}/directory_pilot"),
         "REDIS_URL": f"redis://127.0.0.1:{redis}/0",
-        "DATABASE_POOL_SIZE": "4",
-        "DATABASE_MAX_OVERFLOW": "4",
+        "FYONA_QA_API_WORKERS": os.environ.get("FYONA_QA_API_WORKERS", "1"),
+        "RATE_LIMIT_PER_MINUTE": os.environ.get("FYONA_QA_RATE_LIMIT", "300"),
+        "FYONA_QA_API_CONCURRENCY": os.environ.get("FYONA_QA_API_CONCURRENCY", "40"),
+        "DATABASE_POOL_SIZE": os.environ.get("FYONA_QA_DB_POOL", "4"),
+        "DATABASE_MAX_OVERFLOW": os.environ.get("FYONA_QA_DB_OVERFLOW", "4"),
         "STORAGE_BACKEND": "local",
         "CELERY_BROKER_URL": "memory://",
         "CELERY_RESULT_BACKEND": "cache+memory://",
@@ -599,7 +623,16 @@ def main():
     if not managed or invites:
         # This is private to the run directory, never proxied by Caddy.
         (root / "mailpit-url").write_text(f"http://127.0.0.1:{mail}\n")
-    api = spawn("api", [python, "-c", SERVER])
+    workers = max(1, int(os.environ.get("FYONA_QA_API_WORKERS", "1")))
+    if workers == 1:
+        api = spawn("api", [python, "-c", SERVER])
+    else:
+        (root / "fyona_qa_server.py").write_text(SERVER)
+        api = spawn("api", [python, "-m", "uvicorn", "fyona_qa_server:app", "--app-dir", str(root),
+                            "--workers", str(workers), "--host", "127.0.0.1", "--port", str(api_port),
+                            "--forwarded-allow-ips", "127.0.0.1,187.77.84.224",
+                            "--limit-concurrency", os.environ.get("FYONA_QA_API_CONCURRENCY", "40"),
+                            "--timeout-keep-alive", "10"])
     base = f"http://127.0.0.1:{api_port}/api/v1"
     opener = build_opener(ProxyHandler({}))
     deadline = time.monotonic() + 45

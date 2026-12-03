@@ -12,10 +12,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user_uuid
 from app.core.database import get_db
+from app.core import schema_once
 from app.domain.services import business_peer_relay as peer
 
 router = APIRouter()
-_installed = False
 
 
 def ok(data):
@@ -55,11 +55,8 @@ class AckBody(_Device):
 
 
 async def _conn(db: AsyncSession):
-    global _installed
     conn = await db.connection()
-    if not _installed:
-        await peer.install(conn)
-        _installed = True
+    await schema_once.ensure("peer-relay", conn, peer.install)
     return conn
 
 

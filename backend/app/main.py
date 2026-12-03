@@ -154,12 +154,14 @@ async def lifespan(app: FastAPI):
     except Exception as exc:  # pragma: no cover - startup resilience
         logger.warning("role_permissions_bootstrap_failed", error=str(exc))
     # Warm exchange rates in the background (populates the per-currency store)
-    rate_task = asyncio.create_task(_warm_currency_rates())
+    # Background jobs run in ONE server process (app.core.leader).
+    from app.core.leader import run_exclusive as _exclusive
+    rate_task = asyncio.create_task(_exclusive("currency-rates", _warm_currency_rates))
     # Daily server-side expiry notifications (Business warehouses).
     try:
         from app.domain.services import inventory_expiry_jobs as _expiry_jobs
 
-        asyncio.create_task(_expiry_jobs.expiry_scheduler())
+        asyncio.create_task(_exclusive("inventory-expiry", _expiry_jobs.expiry_scheduler))
     except Exception:
         pass
     # Hourly Personal maintenance in-process (QA runs no Celery beat): the
@@ -167,7 +169,7 @@ async def lifespan(app: FastAPI):
     try:
         from app.workers import personal_maintenance as _personal_maintenance
 
-        asyncio.create_task(_personal_maintenance.scheduler())
+        asyncio.create_task(_exclusive("personal-maintenance", _personal_maintenance.scheduler))
     except Exception:
         pass
     # Auth v2 OTP worker (due sends, WhatsApp retries, SMS fallback
@@ -176,7 +178,8 @@ async def lifespan(app: FastAPI):
     try:
         from app.domain.services.otp import worker as _otp_worker
 
-        otp_task = asyncio.create_task(_otp_worker.scheduler())
+        # One process polls the due OTP work; another takes over within 5 s.
+        otp_task = asyncio.create_task(_exclusive("otp-worker", _otp_worker.scheduler, retry=5))
     except Exception:
         pass
     # Advertise on the LAN (mDNS) so phones find the backend with zero
