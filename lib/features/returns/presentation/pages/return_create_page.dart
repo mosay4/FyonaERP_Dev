@@ -506,11 +506,24 @@ class _ReturnCreatePageState extends ConsumerState<ReturnCreatePage> {
       ref.invalidate(businessRecentProvider);
       ref.invalidate(businessAccountsProvider);
       ref.invalidate(returnAccountsProvider);
-      await showDialog(
+      final choice = await showDialog<String>(
         context: context,
         barrierDismissible: false,
         builder: (_) => ReturnSuccessDialog(result: res, isSale: _isSale),
       );
+      if (choice == 'view' && _current) {
+        final ret = Map<String, dynamic>.from((res['return'] as Map?) ?? const {});
+        final id = '${ret['id'] ?? ''}';
+        if (id.isNotEmpty) {
+          await openCommerceRecord(
+            context,
+            RouteNames.returnsView,
+            id,
+            kind: '${ret['kind'] ?? (_isSale ? 'sale_return' : 'purchase_return')}',
+            replace: true,
+          );
+        }
+      }
     } catch (e) {
       if (!_current) return;
       if (local != null && e is BusinessLedgerError &&

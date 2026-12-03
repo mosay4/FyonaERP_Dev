@@ -276,6 +276,11 @@ class TwoToneIcons {
 
   // ── Debts ──
   /// Debts: hand giving coins + alert badge.
+  /// «حساباتي مع التجار» (owner, 02-12): a plain shop front, no marks.
+  static const merchantAccounts = TwoToneIconData(
+    outline: HugeIcons.strokeRoundedStore02,
+  );
+
   static const debt = TwoToneIconData(
     outline: HugeIcons.strokeRoundedHandCoins,
     detail: HugeIcons.strokeRoundedAlert01,

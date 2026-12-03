@@ -194,7 +194,7 @@ import '../../features/personal/presentation/pages/personal_recurring_form_page.
 import '../../features/personal/presentation/pages/personal_recurring_detail_page.dart';
 import '../../features/personal/presentation/pages/personal_categories_page.dart';
 import '../../features/personal/presentation/pages/personal_category_form_page.dart';
-import '../../features/personal/presentation/pages/personal_backup_page.dart';
+import '../../features/personal/presentation/pages/personal_backup_home_page.dart';
 import '../../features/personal/presentation/pages/widgets/home_bottom_nav.dart';
 
 import 'role_config.dart';
@@ -1782,7 +1782,8 @@ final goRouterProvider = Provider<GoRouter>((ref) {
           GoRoute(
             path: RouteNames.personalBackup,
             name: 'personalBackup',
-            builder: (_, _) => const BackupPage(),
+            // Same backup as Business, for the Personal data (owner, 02-12).
+            builder: (_, _) => const PersonalBackupHomePage(),
           ),
           // Settings Sub-screens
           GoRoute(

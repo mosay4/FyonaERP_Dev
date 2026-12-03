@@ -38,6 +38,8 @@ class _InvoicesListPageState extends ConsumerState<InvoicesListPage> {
   bool _loading = true;
   Object? _error;
   int _generation = 0;
+  /// The search result already opened (a QR scan or the auto-open).
+  int _opened = -1;
   DirectoryAccess? _loadedScope;
   InvoicesApi? _loadingSource;
 
@@ -80,6 +82,7 @@ class _InvoicesListPageState extends ConsumerState<InvoicesListPage> {
         _loading = false;
         _loadedScope = scope;
       });
+      _openSingle(generation);
     } catch (e) {
       if (!current()) return;
       setState(() {
@@ -109,13 +112,29 @@ class _InvoicesListPageState extends ConsumerState<InvoicesListPage> {
       }
       return;
     }
-    await openCommerceRecord(
-      context,
-      _type == 'return' ? RouteNames.returnsView : RouteNames.invoicesView,
-      '${hit['id']}',
-      kind: '${_type == 'return' ? hit['kind'] : (hit['invoice_type'] ?? _type)}',
-      fromLocal: _loadedScope,
-    );
+    _opened = _generation;
+    await _openItem(hit);
+  }
+
+  Future<void> _openItem(Map<String, dynamic> hit) => openCommerceRecord(
+        context,
+        _type == 'return' ? RouteNames.returnsView : RouteNames.invoicesView,
+        '${hit['id']}',
+        kind: '${_type == 'return' ? hit['kind'] : (hit['invoice_type'] ?? _type)}',
+        fromLocal: _loadedScope,
+      );
+
+  /// A search that leaves exactly one invoice opens it directly (owner,
+  /// 02-12), after a short pause so typing is not interrupted.
+  void _openSingle(int generation) {
+    final q = _search;
+    if (q.length < 3 || _items.length != 1) return;
+    Future<void>.delayed(const Duration(milliseconds: 650), () {
+      if (!mounted || generation != _generation || _opened == generation ||
+          _search != q || _items.length != 1) return;
+      _opened = generation;
+      _openItem(_items.single);
+    });
   }
 
   bool _matchesDate(Map<String, dynamic> inv) {
@@ -221,6 +240,9 @@ class _InvoicesListPageState extends ConsumerState<InvoicesListPage> {
                 onChanged: (v) {
                   _search = v.trim();
                   _load();
+                },
+                onSubmitted: (_) {
+                  if (_items.isNotEmpty) _openItem(_items.first);
                 },
               ),
             ),

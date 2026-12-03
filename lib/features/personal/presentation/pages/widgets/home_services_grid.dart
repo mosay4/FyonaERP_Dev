@@ -35,7 +35,7 @@ final allActionItems = [
   _ActionItem('homeServiceAccountTree', TwoToneIcons.layers, RouteNames.financialTree),
   // Reports took the Banks tile (Banks stays in the Personal bottom bar).
   _ActionItem('homeServiceReports', TwoToneIcons.chart, RouteNames.personalReports, art: ReportArtKind.personal),
-  _ActionItem('homeServiceMerchantAccounts', TwoToneIcons.debt, RouteNames.personalMerchantAccounts),
+  _ActionItem('homeServiceMerchantAccounts', TwoToneIcons.merchantAccounts, RouteNames.personalMerchantAccounts),
   _ActionItem('homeServiceSara', TwoToneIcons.sara, RouteNames.personalAi),
   _ActionItem('homeServiceTransactions', TwoToneIcons.transfer, RouteNames.personalTransactions),
   _ActionItem('homeServiceDebts', TwoToneIcons.debt, RouteNames.personalDebts),

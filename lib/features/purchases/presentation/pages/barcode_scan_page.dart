@@ -13,7 +13,11 @@ import '../../../../../shared/services/scan_sfx.dart';
 /// error builder shows a friendly message and the caller keeps manual entry
 /// working — the app never crashes.
 class BarcodeScanPage extends StatefulWidget {
-  const BarcodeScanPage({super.key});
+  const BarcodeScanPage({super.key, this.qr = false});
+
+  /// Invoice QR (owner, 02-12): a square frame like the code itself;
+  /// products keep the wide barcode frame.
+  final bool qr;
 
   @override
   State<BarcodeScanPage> createState() => _BarcodeScanPageState();
@@ -123,8 +127,8 @@ class _BarcodeScanPageState extends State<BarcodeScanPage> {
           IgnorePointer(
             child: Center(
               child: Container(
-                width: 240,
-                height: 140,
+                width: widget.qr ? 230 : 240,
+                height: widget.qr ? 230 : 140,
                 decoration: BoxDecoration(
                   border: Border.all(color: AppColors.primary, width: 3),
                   borderRadius: BorderRadius.circular(16),

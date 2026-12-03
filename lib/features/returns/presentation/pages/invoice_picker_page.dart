@@ -69,6 +69,17 @@ class _InvoicePickerPageState extends ConsumerState<InvoicePickerPage> {
     );
   }
 
+  /// A search (or a scanned QR) that leaves exactly one invoice opens it
+  /// directly, after a short pause so typing is not interrupted.
+  void _openSingle(String q, int id, {bool now = false}) {
+    if (q.length < 3 || _results.length != 1) return;
+    Future<void>.delayed(Duration(milliseconds: now ? 0 : 650), () {
+      if (_current && id == _reqId && _results.length == 1 && _ctrl.text.trim() == q) {
+        context.pop(_results.single);
+      }
+    });
+  }
+
   Future<void> _search(String q) async {
     if (!_current) return;
     final id = ++_reqId;
@@ -85,6 +96,8 @@ class _InvoicePickerPageState extends ConsumerState<InvoicePickerPage> {
         ];
         _loading = false;
       });
+      // One invoice found: open it directly (owner, 02-12).
+      _openSingle(q, id);
     } catch (e) {
       if (!_current || id != _reqId) return;
       setState(() {

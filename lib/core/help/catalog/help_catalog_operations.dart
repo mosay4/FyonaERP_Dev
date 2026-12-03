@@ -905,6 +905,15 @@ const List<HelpEntry> kHelpOperations = [
     enHow: ['How fast it sells and how long it sits', 'When to reorder it', 'Whether its price needs a change'],
   ),
   HelpEntry(
+    id: 'o.inv.statusAll',
+    ids: ['inv.filter.all'],
+    arTitle: 'الكل',
+    enTitle: 'All',
+    icon: Icons.filter_list_rounded,
+    ar: 'يعرض لك كل منتجاتك: اللي لها تصنيف واللي بدون تصنيف.',
+    en: 'Shows all your products, with or without a category.',
+  ),
+  HelpEntry(
     id: 'o.inv.noCategory',
     keys: ['invNoCategory'],
     icon: Icons.inventory_2_outlined,

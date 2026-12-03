@@ -8,15 +8,14 @@ import '../../../../core/localization/app_localizations.dart';
 import '../../../../core/responsive/r_api.dart';
 import '../../../../core/router/route_names.dart';
 import '../../../../core/theme/app_colors.dart';
+import '../../../../shared/widgets/invoice_success_mark.dart';
 import '../../../invoices/data/invoice_design_models.dart';
 import '../../../invoices/presentation/pdf/invoice_pdf.dart';
 import '../../../invoices/presentation/providers/invoice_design_provider.dart';
 import '../../../printing/presentation/pages/print_page.dart';
 import '../../../core_business/data/local_directory/directory_pilot.dart';
-import '../../../core_business/presentation/providers/local_commerce_navigation.dart';
 import '../providers/returns_providers.dart';
 import '../../data/returns_api.dart';
-import 'return_view_page.dart';
 
 /// Post-confirm success card for a return — same design language as the
 /// sale/purchase success dialog: «تم تسجيل المرتجع» (NO amount), a primary
@@ -143,25 +142,9 @@ class _ReturnSuccessDialogState extends ConsumerState<ReturnSuccessDialog> {
     }
   }
 
-  Future<void> _openView() async {
-    final r = await _detail();
-    if (r == null || !mounted) return;
-    if (_scope != null) {
-      await openCommerceRecord(
-        context,
-        RouteNames.returnsView,
-        _id,
-        kind: _kind,
-        fromLocal: _scope,
-      );
-    } else {
-      await Navigator.of(context).push(
-        MaterialPageRoute(
-          builder: (_) => ReturnViewPage(kind: _kind, id: _id),
-        ),
-      );
-    }
-  }
+  /// «عرض»: the success card closes and the return opens directly (the
+  /// caller replaces the return screen with it — owner, 02-12).
+  void _openView() => Navigator.pop(context, 'view');
 
   void _snack(String message, Color color) {
     ScaffoldMessenger.of(context)
@@ -229,7 +212,7 @@ class _ReturnSuccessDialogState extends ConsumerState<ReturnSuccessDialog> {
     } else if (picked == 'share') {
       await _share();
     } else if (picked == 'view') {
-      await _openView();
+      _openView();
     }
   }
 
@@ -258,19 +241,8 @@ class _ReturnSuccessDialogState extends ConsumerState<ReturnSuccessDialog> {
               color: AppColors.textSecondary,
             ),
           ),
-          Container(
-            width: 64,
-            height: 64,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: AppColors.success.withAlpha(25),
-            ),
-            child: const Icon(
-              Icons.check_rounded,
-              size: 34,
-              color: AppColors.success,
-            ),
-          ),
+          // The same «done» motion and chime as a sale invoice.
+          const InvoiceSuccessMark(),
           const SizedBox(height: 12),
           Text(
             '${l10n.translate('retRecordedOk')} #$_no',

@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../shared/providers/current_user_provider.dart';
 import '../../../features/personal/domain/services/backup_service.dart';
+import '../../../features/personal/di/personal_providers.dart';
 import '../../../features/branches/data/branch_epoch.dart';
 import '../../../features/branches/data/branch_api.dart';
 import '../../../features/ai/domain/agent/chat_persistence.dart';
@@ -17,6 +18,9 @@ import '../../../features/core_business/data/local_ledger/business_local_backups
 import '../../../features/core_business/presentation/providers/business_backup_provider.dart';
 import '../../../features/core_business/presentation/widgets/business_online_gate.dart';
 import '../../../features/profile/presentation/pages/business_backup_file_actions.dart';
+import 'package:share_plus/share_plus.dart';
+import '../../config/app_config.dart';
+import '../../export/personal_export_service.dart';
 import '../../export/presentation/accounting_export_page.dart';
 import '../../import/presentation/smart_import_page.dart';
 import '../../localization/app_localizations.dart';
@@ -38,8 +42,15 @@ const _font = 'Cairo';
 /// Business backup, redesigned (owner's brief 27-11): one button to back up
 /// (device + FYONA cloud), two ways to restore — both list the backups
 /// right here, no code to type, no file manager.
+///
+/// Personal uses the SAME screen (owner, 02-12): same engine (device folder
+/// + encrypted copies straight to the cloud, never through the server),
+/// same design and motion — its own data, no smart import, and the export
+/// of the whole Personal section.
 class BusinessBackupHome extends ConsumerStatefulWidget {
-  const BusinessBackupHome({super.key});
+  const BusinessBackupHome({super.key, this.kind = BackupKind.business});
+
+  final BackupKind kind;
   @override
   ConsumerState<BusinessBackupHome> createState() => _BusinessBackupHomeState();
 }
@@ -63,6 +74,11 @@ class _BusinessBackupHomeState extends ConsumerState<BusinessBackupHome> {
 
   BackupCoordinator get _c => _box.read(backupCoordinatorProvider);
 
+  bool get _personal => widget.kind == BackupKind.personal;
+
+  /// The Personal wording where Business says «branch» / «products».
+  String _tk(String key) => _personal ? 'p$key' : key;
+
   @override
   void initState() {
     super.initState();
@@ -74,7 +90,7 @@ class _BusinessBackupHomeState extends ConsumerState<BusinessBackupHome> {
 
   Future<void> _load() async {
     if (!mounted) return;
-    final space = await _box.read(backupSpaceResolverProvider)(BackupKind.business);
+    final space = await _box.read(backupSpaceResolverProvider)(widget.kind);
     final status = space == null ? null : await _c.status(space.id);
     final media = space == null ? (up: 0, down: 0) : await _c.mediaPending(space);
     if (!mounted) return;
@@ -163,7 +179,7 @@ class _BusinessBackupHomeState extends ConsumerState<BusinessBackupHome> {
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Text(_t('bkhNewCopyWhere'), style: const TextStyle(fontFamily: _font, fontSize: 16, fontWeight: FontWeight.w800)),
             const SizedBox(height: 4),
-            Text(_t('bkhNewCopyHint'), style: TextStyle(fontFamily: _font, fontSize: 12.5, color: AppColors.textSecondary)),
+            Text(_t(_tk('bkhNewCopyHint')), style: TextStyle(fontFamily: _font, fontSize: 12.5, color: AppColors.textSecondary)),
             const SizedBox(height: 14),
             Row(children: [
               Expanded(
@@ -248,7 +264,7 @@ class _BusinessBackupHomeState extends ConsumerState<BusinessBackupHome> {
     List<DeviceBackupFile> packs = const [], legacy = const [];
     try {
       packs = await _c.deviceFiles(space);
-      legacy = await DeviceBackupFolder.list([businessBackupExtension]);
+      if (!_personal) legacy = await DeviceBackupFolder.list([businessBackupExtension]);
     } catch (_) {}
     if (!mounted) return;
     final items = [
@@ -369,13 +385,13 @@ class _BusinessBackupHomeState extends ConsumerState<BusinessBackupHome> {
 
   Future<void> _restore(MotionKind kind, BackupListItem item) async {
     final space = _space;
-    final scope = backupBusinessScope(_box.read);
-    if (space == null || scope == null) return;
+    final scope = _personal ? null : backupBusinessScope(_box.read);
+    if (space == null || (scope == null && !_personal)) return;
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(_t('bkhRestoreTitle', {'n': '${item.serial}'}), style: const TextStyle(fontFamily: _font)),
-        content: Text(_t('bkhRestoreBody'), style: const TextStyle(fontFamily: _font, fontSize: 13)),
+        content: Text(_t(_tk('bkhRestoreBody')), style: const TextStyle(fontFamily: _font, fontSize: 13)),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(_t('cancel'))),
           FilledButton(key: const Key('bkh-restore-confirm'), onPressed: () => Navigator.pop(ctx, true), child: Text(_t('bk2Restore'))),
@@ -405,6 +421,20 @@ class _BusinessBackupHomeState extends ConsumerState<BusinessBackupHome> {
         final copy = item.device != null
             ? await _c.restoreDeviceFile(space, item.device!, onProgress: stage)
             : await _c.rebuild(space, item.cloud!, onProgress: stage);
+        if (_personal) {
+          // Personal: the verified copy goes through the Personal restore
+          // (validation, merge by stable ids, then to the user's devices).
+          try {
+            final res = await BackupBridges.applyPersonal(_box.read(backupServiceProvider), copy.path, space.dbKeyHex,
+                copy.extras, appVersion: AppConfig.appVersion, onProgress: (_, f) => stage('applying', f));
+            if (!res.success) throw BackupRestoreFailure('apply_failed', res.message);
+          } finally {
+            final f = File(copy.path);
+            if (f.existsSync()) f.deleteSync();
+          }
+          return;
+        }
+        scope!;
         // The account's branches come back first (after a reset only the
         // first one is left), then every branch's records, then Sara.
         final branches = [
@@ -441,11 +471,11 @@ class _BusinessBackupHomeState extends ConsumerState<BusinessBackupHome> {
       if (item.cloud != null) {
         final pending = await _c.mediaPending(space);
         if (pending.down > 0) {
-          _snack(_t('bkhMediaComing', {'n': '${pending.down}'}), kind: BackupMessageKind.info);
+          _snack(_t(_tk('bkhMediaComing'), {'n': '${pending.down}'}), kind: BackupMessageKind.info);
           unawaited(_c.downloadMedia(space).then((_) => _load()));
         }
       }
-      if (skipped.isNotEmpty && mounted) {
+      if (skipped.isNotEmpty && mounted && !_personal) {
         final names = {for (final b in await _box.read(branchApiProvider).list().catchError((_) => <Map<String, dynamic>>[])) '${b['id']}': '${b['name']}'};
         if (!mounted) return;
         _snack(
@@ -461,7 +491,7 @@ class _BusinessBackupHomeState extends ConsumerState<BusinessBackupHome> {
       // Shown by the motion. A branch that already has records is never
       // overwritten; what the backup has and this account lacks can be
       // looked at instead (and the missing customers/suppliers added).
-      if (e is BusinessBackupRejected && e.problem == BusinessBackupProblem.notEmpty) offerMerge = true;
+      if (!_personal && e is BusinessBackupRejected && e.problem == BusinessBackupProblem.notEmpty) offerMerge = true;
     } finally {
       if (mounted) setState(() => _busy = false);
       await _load();
@@ -597,11 +627,12 @@ class _BusinessBackupHomeState extends ConsumerState<BusinessBackupHome> {
   }
 
   bool get _owner {
+    if (_personal) return true;
     final scope = ref.watch(businessLocalLedgerScopeProvider);
     return scope != null && !scope.member;
   }
 
-  void _openExport() => showFeatureIntro(
+  void _openExport() => _personal ? _openPersonalExport() : showFeatureIntro(
         context,
         title: _t('axTitle'),
         icon: Icons.ios_share_rounded,
@@ -619,6 +650,55 @@ class _BusinessBackupHomeState extends ConsumerState<BusinessBackupHome> {
         start: _t('axStart'),
         onStart: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const AccountingExportPage())),
       );
+
+  /// The whole Personal section in one Excel file, then the share sheet.
+  void _openPersonalExport() => showFeatureIntro(
+        context,
+        title: _t('pxTitle'),
+        icon: Icons.ios_share_rounded,
+        colors: _brand,
+        scenes: [
+          IntroScene(const [Icons.account_balance_rounded, Icons.receipt_long_rounded], _t('pxIntro1')),
+          IntroScene(const [Icons.table_view_rounded, Icons.ios_share_rounded], _t('pxIntro2')),
+        ],
+        points: [
+          (Icons.all_inbox_rounded, _t('pxPoint1')),
+          (Icons.table_view_rounded, _t('axPoint3')),
+        ],
+        start: _t('axStart'),
+        onStart: _runPersonalExport,
+      );
+
+  Future<void> _runPersonalExport() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    File? out;
+    try {
+      await OperationMotion.run(context, kind: MotionKind.backup, doneText: _t('pxDone'), failureText: (e) =>
+          e is PersonalExportEmpty ? _t('pxEmpty') : _failure(e), work: (m) async {
+        m.stage(_t('pxStage'), 0.2);
+        final tmp = await Directory.systemTemp.createTemp('fyona-px');
+        final now = DateTime.now();
+        final name = 'FYONA-Personal-${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}.xlsx';
+        final r = await exportPersonalData(
+          arabic: Localizations.localeOf(context).languageCode == 'ar',
+          work: Directory('${tmp.path}/work'),
+          into: File('${tmp.path}/$name'),
+          appVersion: AppConfig.appVersion,
+        );
+        out = r.file;
+        m.progress(1);
+      });
+      final f = out;
+      if (f != null && mounted) {
+        await Share.shareXFiles([XFile(f.path, mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')]);
+      }
+    } catch (_) {
+      // shown by the motion
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
 
   void _openImport() => showFeatureIntro(
         context,
@@ -767,6 +847,7 @@ class _BusinessBackupHomeState extends ConsumerState<BusinessBackupHome> {
                 onTap: _busy ? null : _openExport,
               ),
             ),
+            if (!_personal) ...[
             const SizedBox(width: 12),
             Expanded(
               child: _MoveSquare(
@@ -777,6 +858,7 @@ class _BusinessBackupHomeState extends ConsumerState<BusinessBackupHome> {
                 onTap: _busy ? null : _openImport,
               ),
             ),
+            ],
           ]),
         ],
       ]),

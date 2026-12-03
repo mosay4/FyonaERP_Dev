@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../../../shared/widgets/fyona_text_field.dart';
+import '../../../../core/help/help_target.dart';
 import '../../../../core/localization/app_localizations.dart';
 import '../../../../core/responsive/r_api.dart';
 import '../../../../core/theme/app_colors.dart';
@@ -197,7 +198,9 @@ List<Widget> inventoryStatusPills(
     onTap: () => onSelect(value),
   );
   return [
-    pill('all', 'invFilterAll'),
+    // «الكل» here means every product (owner, 02-12: it showed the debts
+    // text, the same word on another screen).
+    HelpTarget(id: 'inv.filter.all', child: pill('all', 'invFilterAll')),
     if (lowStock) pill('low', 'invFilterLow'),
     pill('out', 'invFilterOut'),
     if (expiry) ...[

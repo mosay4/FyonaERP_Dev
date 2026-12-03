@@ -81,6 +81,13 @@ class BackupSnapshotBuilder {
     'personal_recurring_transaction',
   ];
 
+  /// One table's rows, read exactly as a snapshot reads them (the Personal
+  /// export uses it).
+  static Future<List<Map<String, dynamic>>> readTable(String table) async =>
+      PersonalLedgerBackup.isLedgerTable(table)
+          ? await PersonalLedgerBackup.exportTable(table)
+          : [for (final r in await DatabaseHelper.query(table)) Map<String, dynamic>.from(r)];
+
   /// Builds the unsealed 4.0.0 snapshot map (caller seals via
   /// [BackupIntegrity.sealSnapshot]).
   static Future<Map<String, dynamic>> build({

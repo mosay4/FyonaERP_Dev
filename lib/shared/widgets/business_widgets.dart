@@ -74,6 +74,7 @@ class SearchBarWidget extends StatelessWidget {
   final ValueChanged<String> onChanged;
   final String? hintText;
   final VoidCallback? onFilter;
+  final ValueChanged<String>? onSubmitted;
 
    SearchBarWidget({
     super.key,
@@ -81,6 +82,7 @@ class SearchBarWidget extends StatelessWidget {
     required this.onChanged,
     this.hintText,
     this.onFilter,
+    this.onSubmitted,
   });
 
   @override
@@ -91,6 +93,8 @@ class SearchBarWidget extends StatelessWidget {
       child: FyonaTextField(
         controller: controller,
         onChanged: onChanged,
+        onSubmitted: onSubmitted,
+        textInputAction: onSubmitted == null ? null : TextInputAction.search,
         style: TextStyle(
           fontFamily: 'Cairo',
           fontSize: R.fontSize(context, 14),

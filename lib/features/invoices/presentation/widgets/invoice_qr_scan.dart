@@ -38,7 +38,7 @@ bool sameInvoiceNumber(Object? number, String scanned) {
 
 Future<String?> scanInvoiceQr(BuildContext context) async {
   final raw = await Navigator.of(context).push<String>(
-    MaterialPageRoute(builder: (_) => const BarcodeScanPage()),
+    MaterialPageRoute(builder: (_) => const BarcodeScanPage(qr: true)),
   );
   if (raw == null || raw.trim().isEmpty) return null;
   final n = invoiceNumberFromQr(raw);

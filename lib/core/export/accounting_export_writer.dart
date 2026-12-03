@@ -383,11 +383,22 @@ class AccountingExportWriter {
     'opening_accounts': 'أرصدة الحسابات', 'opening_parties': 'أرصدة العملاء والموردين',
     'opening_stock': 'المخزون الافتتاحي', 'documents': 'الفواتير والمستندات', 'document_lines': 'بنود الفواتير',
     'payments': 'الدفعات', 'returns': 'المرتجعات', 'bank_movements': 'حركات الحسابات',
+    // Personal export
+    'personal_bank_accounts': 'الحسابات البنكية', 'personal_bank_transactions': 'حركات الحسابات البنكية',
+    'personal_transactions': 'الدخل والمصروف', 'personal_wallets': 'المحافظ', 'personal_debts': 'الديون',
+    'personal_debt_payments': 'دفعات الديون', 'savings_goals': 'أهداف الادخار', 'personal_budgets': 'الميزانيات',
+    'budget_categories': 'تصنيفات الميزانية', 'spending_categories': 'التصنيفات',
+    'personal_recurring_transactions': 'العمليات المتكررة', 'personal_exchange_rates': 'أسعار الصرف',
   };
   static const _enSheets = {
     'opening_accounts': 'Account balances', 'opening_parties': 'Customer & supplier balances',
     'opening_stock': 'Opening stock', 'documents': 'Invoices & documents', 'document_lines': 'Invoice lines',
     'payments': 'Payments', 'returns': 'Returns', 'bank_movements': 'Account movements',
+    'personal_bank_accounts': 'Bank accounts', 'personal_bank_transactions': 'Bank movements',
+    'personal_transactions': 'Income & expenses', 'personal_wallets': 'Wallets', 'personal_debts': 'Debts',
+    'personal_debt_payments': 'Debt payments', 'savings_goals': 'Savings goals', 'personal_budgets': 'Budgets',
+    'budget_categories': 'Budget categories', 'spending_categories': 'Categories',
+    'personal_recurring_transactions': 'Recurring', 'personal_exchange_rates': 'Exchange rates',
   };
   static const _ar = {
     'account_id': 'معرف الحساب', 'bank': 'البنك', 'account_name': 'اسم الحساب', 'account_number': 'رقم الحساب',

@@ -740,6 +740,13 @@ const List<HelpEntry> kHelpPersonal = [
     enHow: ['Pick owed to you or by you.', 'Enter name, amount and due date.', 'Tap Add debt.'],
   ),
   HelpEntry(
+    id: 'p.backup.older',
+    keys: ['pbkOlder'],
+    icon: Icons.history_rounded,
+    ar: 'تفتح النسخ اللي سويتها قبل التحديث، تقدر تستعيد منها.',
+    en: 'Opens the copies made before this update, to restore from them.',
+  ),
+  HelpEntry(
     id: 'p.debts.filterAll',
     keys: ['debtAllFilter'],
     icon: Icons.filter_list_rounded,

@@ -7155,5 +7155,17 @@
   "bankType_central": "Central bank",
   "bankEditLogoUnavailable": "No verified official logo is available for this bank right now; nothing changed. Try later or pick a picture from your device.",
   "invQrScan": "Scan the invoice QR",
-  "invQrNotFound": "No invoice matches this QR"
+  "invQrNotFound": "No invoice matches this QR",
+  "pbkTitle": "Backup",
+  "pbkOlder": "Earlier copies",
+  "pbkhRestoreBody": "Your personal data is restored after a full check. Nothing existing is deleted and nothing is duplicated.",
+  "pbkhNewCopyHint": "A new numbered copy with all your personal data; later updates go into it.",
+  "pbkhMediaComing": "Your data is back and ready. Pictures ({n}) download in the background.",
+  "pxTitle": "Export Personal",
+  "pxIntro1": "All your accounts, transactions, debts, goals and budgets",
+  "pxIntro2": "One Excel file: a sheet per table, ready to share",
+  "pxPoint1": "Every Personal record, nothing left out",
+  "pxDone": "The export file is ready",
+  "pxEmpty": "No personal data to export yet",
+  "pxStage": "Preparing the Excel file"
 }
