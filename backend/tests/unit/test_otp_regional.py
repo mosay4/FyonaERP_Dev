@@ -246,6 +246,79 @@ class TestCountryFlow:
         assert {r.url.host for r in net.http.seen} == {"verifyapi.sms.to"}
 
 
+class TestSmsToVerifyWebhook(TestCountryFlow):
+    """The SMS.to Verify app callback (owner 04-12): unsigned, so only a hint;
+    the status applied is SMS.to's own, read back with our key."""
+
+    @staticmethod
+    def _url(token=None):
+        from app.api.v1.otp_webhooks import smsto_verify_callback_token
+        return f"/webhooks/smsto-verify/{token or smsto_verify_callback_token()}"
+
+    @staticmethod
+    def _sms(net):
+        # Paid sends only (a provider's status read is a GET).
+        return [r for r in net.http.seen
+                if r.url.host != "verifyapi.sms.to" and r.method == "POST"]
+
+    async def test_failed_whatsapp_sends_the_country_sms_once(self, env, net):
+        cid = await _start(env, phone=SY)
+        await drain(env)
+        body = {"trackingId": "t1", "status": "FAILED", "channel": "whatsapp"}
+        for _ in range(3):  # SMS.to retries: one SMS, never three
+            r = await env.client.post(self._url(), json=body)
+            assert r.status_code == 200
+            await drain(env)
+        ch = await _ch(env, cid)
+        assert ch.wa_status == "failed" and ch.sms_sent
+        assert [x.url.host for x in self._sms(net)] == ["sms.msgplus.tech"]
+        env.clock.advance(settings.AUTH_OTP_DELIVERY_DEADLINE_SECONDS + 1)
+        await drain(env)
+        assert len(self._sms(net)) == 1, "the deadline adds nothing either"
+
+    async def test_delivered_whatsapp_means_no_sms(self, env, net):
+        net.state["wa"] = "DELIVERED"
+        cid = await _start(env, phone=UK)
+        await drain(env)
+        r = await env.client.post(self._url(), json={"data": {"trackingId": "t1"}})
+        assert r.status_code == 200 and r.json()["applied"] == 1
+        env.clock.advance(settings.AUTH_OTP_DELIVERY_DEADLINE_SECONDS + 1)
+        await drain(env)
+        ch = await _ch(env, cid)
+        assert ch.status == "delivered" and not ch.sms_sent and self._sms(net) == []
+
+    async def test_a_forged_body_changes_nothing(self, env, net):
+        # The body says FAILED, SMS.to says still pending: no SMS.
+        net.state["wa"] = "PENDING"
+        cid = await _start(env, phone=YE)
+        await drain(env)
+        r = await env.client.post(self._url(), json={"trackingId": "t1", "status": "FAILED"})
+        assert r.status_code == 200 and r.json()["applied"] == 0
+        await drain(env)
+        assert not (await _ch(env, cid)).sms_sent and self._sms(net) == []
+        # The body says DELIVERED, SMS.to says FAILED: the user still gets the SMS.
+        net.state["wa"] = "FAILED"
+        await env.client.post(self._url(), json={"trackingId": "t1", "status": "DELIVERED"})
+        await drain(env)
+        ch = await _ch(env, cid)
+        assert ch.status != "delivered" and ch.sms_sent and len(self._sms(net)) == 1
+
+    async def test_wrong_token_or_unknown_id_reads_and_sends_nothing(self, env, net):
+        cid = await _start(env, phone=UK)
+        await drain(env)
+        before = len(net.http.seen)
+        r = await env.client.post(self._url("x" * 24), json={"trackingId": "t1"})
+        assert r.status_code == 404
+        for tid in ("other-id", "../../applications", "t1/../x"):
+            r = await env.client.post(self._url(), json={"trackingId": tid})
+            assert r.status_code == 200 and r.json()["applied"] == 0
+        r = await env.client.post(self._url(), content=b"not json",
+                                  headers={"content-type": "text/plain"})
+        assert r.status_code == 200 and r.json()["applied"] == 0
+        assert len(net.http.seen) == before, "SMS.to is not even asked"
+        assert not (await _ch(env, cid)).sms_sent
+
+
 class TestTawked:
     async def test_whatsapp_sends_our_code_in_the_template(self, keys, http):
         http.box["handler"] = lambda req: httpx.Response(

@@ -8,6 +8,10 @@
 * POST /webhooks/smsto/{token} — per-message callback URL; ``token`` =
   ``<delivery_id>.<HMAC(delivery_id)>`` (SMS.to has no global secret).
   Parsing is tolerant (JSON or form; several field spellings).
+* POST /webhooks/smsto-verify/{token} — the SMS.to Verify application
+  callback (WhatsApp, owner 04-12). SMS.to signs nothing, so the body is a
+  hint only: its tracking id must belong to one of our WhatsApp deliveries,
+  and the status applied is the one read back from SMS.to with our key.
 """
 
 from __future__ import annotations
@@ -15,18 +19,21 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import re
 from typing import Optional
 from urllib.parse import parse_qs
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse, PlainTextResponse
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.logging import get_logger
-from app.domain.services.otp import engine
-from app.domain.services.otp.secrets_box import check_token
+from app.domain.services.otp import engine, regional
+from app.domain.entities.auth2_entities import OtpDelivery
+from app.domain.services.otp.secrets_box import check_token, sign_token
 
 router = APIRouter(tags=["Webhooks"])
 logger = get_logger("otp_webhooks")
@@ -211,4 +218,62 @@ async def tawked_events(request: Request, db: AsyncSession = Depends(get_db)):
     if cid is not None:
         engine.kick(cid)
     logger.info("tawked_webhook", status=status)
+    return {"ok": True, "applied": 1}
+
+
+# ── SMS.to Verify (WhatsApp for every country, owner 04-12) ──
+SMSTO_VERIFY_LABEL = "smsto_verify"
+_TRACKING_ID = re.compile(r"[A-Za-z0-9_-]{1,80}")
+
+
+def smsto_verify_callback_token() -> str:
+    """The secret part of the callback URL set on the SMS.to Verify app."""
+    return sign_token(SMSTO_VERIFY_LABEL, "callback")
+
+
+def _smsto_fields(raw: bytes, query) -> dict:
+    data: dict = {}
+    try:
+        parsed = json.loads(raw.decode("utf-8") or "{}")
+        data = parsed if isinstance(parsed, dict) else {}
+    except ValueError:
+        data = {k: v for k, v in parse_qs(raw.decode("utf-8", "ignore")).items()}
+    for inner in ("data", "verification", "payload"):
+        if isinstance(data.get(inner), dict):
+            data = {**data[inner], **{k: v for k, v in data.items() if k != inner}}
+    data.update({k: v for k, v in query.items() if k not in data})
+    return data
+
+
+@router.api_route("/webhooks/smsto-verify/{token}", methods=["GET", "POST"])
+async def smsto_verify_events(token: str, request: Request,
+                              db: AsyncSession = Depends(get_db)):
+    if not check_token(SMSTO_VERIFY_LABEL, "callback", token):
+        return JSONResponse({"ok": False}, status_code=404)
+    raw = await request.body()
+    if len(raw) > MAX_BODY:
+        return JSONResponse({"ok": False}, status_code=413)
+    data = _smsto_fields(raw, request.query_params)
+    tracking = _first(data, "trackingId", "tracking_id", "verification_id",
+                      "verificationId", "id")
+    if not tracking or not _TRACKING_ID.fullmatch(tracking):
+        return {"ok": True, "applied": 0}
+    message_id = f"{regional.SMSTO_VERIFY}{tracking}"
+    known = (await db.execute(select(OtpDelivery.id).where(
+        OtpDelivery.provider_message_id == message_id,
+        OtpDelivery.channel == "whatsapp"))).first()
+    if known is None:
+        return {"ok": True, "applied": 0}  # not ours: nothing is read or sent
+    # The body is unsigned: the status comes from SMS.to itself.
+    found = await regional.SmsToVerifyWhatsApp().fetch_status(message_id)
+    if found is None or found[0] not in ("delivered", "read", "failed"):
+        return {"ok": True, "applied": 0}  # still pending / unreadable
+    status, code = found
+    cid = await engine.apply_whatsapp_status(db, message_id=message_id, status=status,
+                                             error_code=code)
+    engine.note_receipt()
+    await db.commit()
+    if cid is not None:
+        engine.kick(cid)
+    logger.info("smsto_verify_webhook", status=status)
     return {"ok": True, "applied": 1}
