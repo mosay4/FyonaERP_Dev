@@ -170,13 +170,20 @@ class _BusinessSetupPageState extends ConsumerState<BusinessSetupPage> {
         final sp = await SharedPreferences.getInstance();
         if (_activity != null) await sp.setString('biz_setup_activity', _activity!);
       } catch (_) {}
+      // The questions are done on the server FIRST, and the fresh status is
+      // awaited (not just invalidated): the router reads it — or the saved
+      // copy, still «not done» — and sent the first tap back here (owner,
+      // 04-12: «الدخول إلى الأعمال» needed two taps).
+      await ref.read(dioProvider).post('/subscription/business-setup/complete');
+      try {
+        ref.invalidate(subscriptionStatusProvider);
+        await ref.read(subscriptionStatusProvider.future);
+      } catch (_) {}
       // The cash goes to the branch's device ledger, never the old server path.
       if (await ref.read(branchApiProvider).ensureSelected()) {
         ref.read(branchEpochProvider.notifier).state++;
       }
       await _seedCountryCurrencies();
-      await ref.read(dioProvider).post('/subscription/business-setup/complete');
-      ref.invalidate(subscriptionStatusProvider);
       await ref.read(authProvider.notifier).setUsageMode('business');
       if (mounted) context.go(RouteNames.dashboard);
     } catch (_) {
@@ -238,6 +245,23 @@ class _BusinessSetupPageState extends ConsumerState<BusinessSetupPage> {
             icon: const Icon(Icons.close_rounded),
             onPressed: _saving ? null : _exit,
           ),
+          // «تخطي» at the top corner, opposite ✕ (owner, 04-12): it skips
+          // only this question and keeps all its features.
+          actions: [
+            Padding(
+              padding: const EdgeInsetsDirectional.only(end: 6),
+              child: TextButton(
+                key: const Key('ws-skip'),
+                style: TextButton.styleFrom(
+                    minimumSize: const Size(64, 44),
+                    foregroundColor: AppColors.textSecondary,
+                    padding: const EdgeInsets.symmetric(horizontal: 10)),
+                onPressed: _saving ? null : _skip,
+                child: Text(ws(context, 'skip'),
+                    style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.w800)),
+              ),
+            ),
+          ],
           title: Text(ws(context, 'title'),
               style: TextStyle(
                   fontFamily: 'Cairo', fontSize: 16, fontWeight: FontWeight.w800, color: AppColors.textPrimary)),
@@ -480,10 +504,10 @@ class _BusinessSetupPageState extends ConsumerState<BusinessSetupPage> {
   /// Back · Skip · Next — each button at its full size (the app theme's
   /// buttons are 52 high and full width: explicit sizes keep them whole).
   Widget _bar(BuildContext context, String current) {
-    // «التالي» needs a choice; «تخطي» keeps every feature of the question.
+    // «التالي» needs a choice. «تخطي» is at the top corner (owner, 04-12):
+    // the bar is «رجوع» + «التالي / الدخول إلى الأعمال».
     final q = _question;
     final canNext = q != null ? _picksOf(q).isNotEmpty : _activity != null;
-    const canSkip = true;
     const h = 52.0;
     final text = (String k) => Text(ws(context, k),
         maxLines: 1, softWrap: false, overflow: TextOverflow.visible,
@@ -504,20 +528,6 @@ class _BusinessSetupPageState extends ConsumerState<BusinessSetupPage> {
                     minimumSize: const Size(0, h), padding: const EdgeInsets.symmetric(horizontal: 8)),
                 onPressed: _saving ? null : () => _go(-1),
                 child: FittedBox(fit: BoxFit.scaleDown, child: text('back')),
-              ),
-            ),
-            const SizedBox(width: 8),
-          ],
-          if (canSkip) ...[
-            Expanded(
-              child: TextButton(
-                key: const Key('ws-skip'),
-                style: TextButton.styleFrom(
-                    minimumSize: const Size(0, h),
-                    foregroundColor: AppColors.textSecondary,
-                    padding: const EdgeInsets.symmetric(horizontal: 8)),
-                onPressed: _saving ? null : _skip,
-                child: FittedBox(fit: BoxFit.scaleDown, child: text('skip')),
               ),
             ),
             const SizedBox(width: 8),

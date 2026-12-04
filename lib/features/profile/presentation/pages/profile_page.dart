@@ -275,7 +275,8 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
       await ref.read(sectionProfileProvider.notifier).setAvatar(cropped);
       if (uid != null) {
         if (widget.business) {
-          await _syncBranchAvatar(cropped);
+          // The profile picture only (owner, 04-12): it follows the account
+          // on its own devices; each branch keeps the picture set for it.
           await _uploadOrgAvatarToServer(cropped, uid);
         } else {
           await _uploadAvatarToServer(cropped, uid);
@@ -909,15 +910,6 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
       allMode: false,
       organizationId: BranchScope.organizationId,
     );
-    ref.invalidate(branchesProvider);
-    ref.invalidate(branchAccessProvider);
-  }
-
-  Future<void> _syncBranchAvatar(Uint8List bytes) async {
-    if (!widget.business || BranchScope.allMode) return;
-    final id = BranchScope.branchId;
-    if (id == null || id.isEmpty) return;
-    await ref.read(branchApiProvider).uploadImage(id, bytes);
     ref.invalidate(branchesProvider);
     ref.invalidate(branchAccessProvider);
   }

@@ -269,7 +269,6 @@ class _AppDrawerState extends ConsumerState<AppDrawer> {
           {
             'id': '__main__',
             'name': l10n.translate('branchMain'),
-            'image': user?.organizationAvatar,
           },
         ],
       });
@@ -830,12 +829,7 @@ class _AppDrawerState extends ConsumerState<AppDrawer> {
   String? _branchImage(Map<String, dynamic>? branch) => versionedServerImageUrl(
     '${branch?['image'] ?? ''}'.trim().isNotEmpty
         ? '${branch?['image']}'
-        : _branchPictures['${branch?['id']}'] != null
-        ? _branchPictures['${branch?['id']}']!
-        : (branch?['is_default'] == true &&
-                  '${branch?['organization_id']}' == widget.user?.organizationId
-              ? '${widget.user?.organizationAvatar ?? ''}'
-              : ''),
+        : _branchPictures['${branch?['id']}'] ?? '',
     branch?['image_version']?.toString(),
   );
 

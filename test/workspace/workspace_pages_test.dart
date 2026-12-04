@@ -159,12 +159,33 @@ void main() {
     await pump(tester, const BusinessSetupPage(redo: true));
     await tester.tap(find.byKey(const Key('ws-act-grocery')));
     await settle(tester);
-    for (final k in ['ws-back', 'ws-skip', 'ws-next']) {
+    for (final k in ['ws-back', 'ws-next']) {
       final r = tester.getRect(find.byKey(Key(k)));
       expect(r.height, greaterThanOrEqualTo(52), reason: k);
       expect(r.bottom, lessThanOrEqualTo(640), reason: k);
     }
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('«تخطي» is at the top corner, the bar is back + enter (owner, 04-12)',
+      (tester) async {
+    await pump(tester, const BusinessSetupPage(redo: true));
+    await tester.tap(find.byKey(const Key('ws-act-grocery')));
+    await settle(tester);
+    final skip = tester.getRect(find.byKey(const Key('ws-skip')));
+    final exit = tester.getRect(find.byKey(const Key('ws-exit')));
+    final back = tester.getRect(find.byKey(const Key('ws-back')));
+    expect(skip.top, lessThan(back.top - 200), reason: 'in the app bar, not the bottom bar');
+    expect((skip.center.dy - exit.center.dy).abs(), lessThan(4), reason: 'same row as ✕');
+    final rtl = Directionality.of(tester.element(find.byKey(const Key('ws-skip')))) ==
+        TextDirection.rtl;
+    expect(rtl ? skip.left < exit.left : skip.left > exit.left, isTrue,
+        reason: 'opposite ✕ (left in Arabic)');
+    expect(skip.height, greaterThanOrEqualTo(44));
+    // The bottom bar holds exactly «رجوع» and «التالي / الدخول».
+    final bar = find.ancestor(of: find.byKey(const Key('ws-next')), matching: find.byType(Row));
+    expect(find.descendant(of: bar.first, matching: find.byKey(const Key('ws-skip'))), findsNothing);
+    expect(find.descendant(of: bar.first, matching: find.byKey(const Key('ws-back'))), findsOneWidget);
   });
 
   testWidgets('customization from Sara: the switch is highlighted and works', (tester) async {

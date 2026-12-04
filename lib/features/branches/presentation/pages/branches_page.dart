@@ -15,7 +15,6 @@ import '../../../../core/theme/app_colors.dart';
 import '../../../../shared/widgets/styled_snack.dart';
 import '../../../../shared/widgets/reset_motion_dialog.dart';
 import '../../../auth/presentation/widgets/app_pin_sheet.dart';
-import '../../../auth/presentation/providers/auth_provider.dart';
 import '../../data/branch_api.dart';
 import '../../data/branch_scope.dart';
 import '../../../../shared/widgets/fyona_text_field.dart';
@@ -320,12 +319,8 @@ class BranchesPage extends ConsumerWidget {
         ),
         child: Row(
           children: [
-            _branchAvatar(
-              b,
-              fallbackImage: isMain
-                  ? ref.watch(authProvider).user?.organizationAvatar
-                  : null,
-            ),
+            // A branch shows its own picture only (owner, 04-12).
+            _branchAvatar(b),
             const SizedBox(width: 12),
             Expanded(
               child: Column(
