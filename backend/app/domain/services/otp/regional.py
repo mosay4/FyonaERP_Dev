@@ -289,6 +289,7 @@ class MsgPlusProvider:
 
 # ── SMS.to Verify API: WhatsApp for every country (owner, 04-12) ──
 SMSTO_VERIFY = "stv:"
+SMSTO_MAX_CHANNEL_EXPIRY = 60
 
 
 def _smsto_headers() -> dict:
@@ -334,7 +335,10 @@ class SmsToVerifyWhatsApp:
             "recipient": "+" + digits(to_e164),
             "code": code,
             "channels": [{"channel": "whatsapp", "priority": 1,
-                          "expiry_time": int(settings.AUTH_OTP_TTL_SECONDS)}],
+                          # SMS.to refuses more than 60 s per channel (live
+                          # answer 04-12); our code's own lifetime is ours.
+                          "expiry_time": min(int(settings.AUTH_OTP_TTL_SECONDS),
+                                             SMSTO_MAX_CHANNEL_EXPIRY)}],
         }
         if reference:
             payload["reference"] = reference

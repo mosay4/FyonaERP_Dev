@@ -246,6 +246,13 @@ class TestCountryFlow:
         assert {r.url.host for r in net.http.seen} == {"verifyapi.sms.to"}
 
 
+def test_smsto_channel_expiry_never_above_60(monkeypatch):
+    monkeypatch.setattr(settings, "SMSTO_VERIFY_GUID", "guid-test-1")
+    monkeypatch.setattr(settings, "AUTH_OTP_TTL_SECONDS", 300)
+    p = regional.SmsToVerifyWhatsApp.build_payload(UK, "123456", "ar")
+    assert p["channels"][0]["expiry_time"] == 60  # SMS.to: "cannot be greater than 60"
+
+
 class TestSmsToVerifyWebhook(TestCountryFlow):
     """The SMS.to Verify app callback (owner 04-12): unsigned, so only a hint;
     the status applied is SMS.to's own, read back with our key."""
