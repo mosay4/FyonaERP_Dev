@@ -142,3 +142,73 @@ async def smsto_callback(token: str, request: Request, db: AsyncSession = Depend
         return JSONResponse({"ok": False}, status_code=404)
     await db.commit()
     return {"ok": True, "applied": 1}
+
+
+# ── Tawked (Saudi WhatsApp receipts, owner 04-12) ──
+TAWKED_MAX_SKEW_MS = 5 * 60 * 1000
+_TAWKED_EVENTS = {"message.sent": "sent", "message.delivered": "delivered",
+                  "message.read": "read", "message.failed": "failed"}
+
+
+def valid_tawked_signature(raw: bytes, timestamp: Optional[str], signature: Optional[str],
+                           secret: Optional[str], now_ms: Optional[int] = None) -> bool:
+    """hex HMAC-SHA256(secret, "{timestamp}.{raw body}"), timestamp in ms and
+    within 5 minutes (a replayed old receipt is refused)."""
+    if not secret or not timestamp or not signature:
+        return False
+    try:
+        ts = int(timestamp)
+    except ValueError:
+        return False
+    import time as _time
+    now_ms = now_ms if now_ms is not None else int(_time.time() * 1000)
+    if abs(now_ms - ts) > TAWKED_MAX_SKEW_MS:
+        return False
+    expected = hmac.new(secret.encode("utf-8"), f"{timestamp}.".encode("utf-8") + raw,
+                        hashlib.sha256).hexdigest()
+    return hmac.compare_digest(expected, signature.strip().lower())
+
+
+def tawked_status(event: Optional[str], payload: dict) -> Optional[tuple[str, str, Optional[str]]]:
+    """(message_id, status, error_code) of a Tawked WhatsApp event, else None."""
+    event = (event or payload.get("event") or payload.get("type") or "").strip().lower()
+    status = _TAWKED_EVENTS.get(event)
+    if status is None:
+        return None
+    data = payload.get("data") if isinstance(payload.get("data"), dict) else payload
+    msg = data.get("message") if isinstance(data.get("message"), dict) else data
+    mid = msg.get("id") or msg.get("message_id") or data.get("message_id")
+    if not mid:
+        return None
+    err = msg.get("error") if isinstance(msg.get("error"), dict) else {}
+    code = err.get("code")
+    return str(mid), status, (f"tawked_{code}" if code is not None else None)
+
+
+@router.post("/webhooks/tawked")
+async def tawked_events(request: Request, db: AsyncSession = Depends(get_db)):
+    raw = await request.body()
+    if len(raw) > MAX_BODY:
+        return JSONResponse({"ok": False}, status_code=413)
+    if not valid_tawked_signature(raw, request.headers.get("tawked-timestamp"),
+                                  request.headers.get("tawked-signature"),
+                                  settings.TAWKED_WEBHOOK_SECRET):
+        logger.warning("tawked_webhook_bad_signature")
+        return JSONResponse({"ok": False}, status_code=401)
+    try:
+        payload = json.loads(raw.decode("utf-8") or "{}")
+    except ValueError:
+        return JSONResponse({"ok": False}, status_code=400)
+    found = tawked_status(request.headers.get("tawked-event"),
+                          payload if isinstance(payload, dict) else {})
+    if found is None:
+        return {"ok": True, "applied": 0}  # verification.* and other events
+    message_id, status, code = found
+    cid = await engine.apply_whatsapp_status(db, message_id=message_id, status=status,
+                                             error_code=code)
+    engine.note_receipt()
+    await db.commit()
+    if cid is not None:
+        engine.kick(cid)
+    logger.info("tawked_webhook", status=status)
+    return {"ok": True, "applied": 1}

@@ -16,6 +16,7 @@ from app.core import outbound_http
 from app.core.config import settings
 from app.core.logging import get_logger
 
+from . import regional
 from .secrets_box import mask_e164
 
 logger = get_logger("otp_providers")
@@ -113,6 +114,9 @@ def sms_fallback_allowed(error_code: Optional[str]) -> bool:
         return True
     raw = str(error_code)
     if raw.startswith("transport_") or raw in ("no_message_id", WA_BLOCKED):
+        return True
+    if raw.startswith("tawked_"):
+        # Owner, 04-12: a failed WhatsApp goes straight to SMS (Tawked).
         return True
     if raw.startswith("http_"):
         try:
@@ -387,35 +391,102 @@ def _qc_dial_codes() -> tuple[str, ...]:
 
 
 class SmsRouter:
-    """The single "sms" provider the engine sees: Yemen (+967) goes through
-    Quick Connect, every other country through SMS.to. If Quick Connect cannot
-    send (e.g. no balance) and SMS.to is configured, SMS.to delivers instead so
-    sign-in never stops."""
+    """The single "sms" provider the engine sees (owner, 04-12):
+
+    * +966 → Tawked Verify ONLY (no other provider for Saudi numbers);
+    * +963 → MsgPlus; +967 → Quick Connect — if either cannot send and
+      SMS.to is configured, SMS.to delivers instead so sign-in never stops;
+    * every other country → SMS.to."""
     name = "sms_router"
     channel = "sms"
 
-    def __init__(self, local=None, world=None):
+    def __init__(self, local=None, world=None, saudi=None, syria=None):
         self.local = local or QuickConnectProvider()
         self.world = world or SmsToProvider()
+        self.saudi = saudi or regional.TawkedVerifySms()
+        self.syria = syria or regional.MsgPlusProvider()
 
     def configured(self) -> bool:
-        return self.local.configured() or self.world.configured()
+        return any(p.configured() for p in (self.local, self.world, self.saudi, self.syria))
 
     def routes_local(self, to_e164: str) -> bool:
         digits = "".join(ch for ch in to_e164 if ch.isdigit())
         return self.local.configured() and any(digits.startswith(d) for d in _qc_dial_codes())
 
+    def route(self, to_e164: str):
+        """(provider, may fall back to SMS.to) for this number."""
+        # Saudi numbers go to Tawked only, from the moment its SMS is switched
+        # on (the Tawked application must be active first).
+        if self.saudi.configured() and regional.matches(to_e164, settings.TAWKED_DIAL_CODES):
+            return self.saudi, False
+        if self.syria.configured() and regional.matches(to_e164, settings.MSGPLUS_DIAL_CODES):
+            return self.syria, True
+        if self.routes_local(to_e164):
+            return self.local, True
+        return self.world, False
+
     async def send_code(self, *, to_e164: str, code: str, locale: str,
                         callback_url: Optional[str] = None,
                         app_hash: Optional[str] = None) -> SendResult:
         extra = {"app_hash": app_hash} if app_hash else {}
-        if self.routes_local(to_e164):
-            result = await self.local.send_code(to_e164=to_e164, code=code, locale=locale, **extra)
-            if result.ok or not self.world.configured():
-                return result
-            logger.warning("sms_local_fallback_world", to=mask_e164(to_e164))
+        provider, may_fall_back = self.route(to_e164)
+        if provider is self.world:
+            return await self.world.send_code(to_e164=to_e164, code=code, locale=locale,
+                                              callback_url=callback_url, **extra)
+        result = await provider.send_code(to_e164=to_e164, code=code, locale=locale, **extra)
+        if result.ok or not may_fall_back or not self.world.configured():
+            return result
+        logger.warning("sms_local_fallback_world", provider=provider.name,
+                       to=mask_e164(to_e164))
         return await self.world.send_code(to_e164=to_e164, code=code, locale=locale,
                                           callback_url=callback_url, **extra)
+
+    async def fetch_status(self, message_id: str) -> Optional[tuple[str, Optional[str]]]:
+        """Read the real status where the provider offers one (MsgPlus)."""
+        if (message_id or "").startswith(regional.MSGPLUS):
+            return await self.syria.fetch_status(message_id)
+        return None
+
+    def polls(self, message_id: Optional[str]) -> bool:
+        return bool(message_id) and message_id.startswith(regional.MSGPLUS)
+
+    async def check_external(self, message_id: Optional[str], code: str) -> Optional[bool]:
+        """A code made by the provider itself (Tawked Verify)."""
+        if message_id and message_id.startswith(regional.TAWKED_VERIFY):
+            return await self.saudi.check(message_id, code)
+        return None
+
+
+class WhatsAppRouter:
+    """The single "whatsapp" provider: +966 through Tawked only, the rest
+    through Meta's Cloud API (unchanged)."""
+    name = "whatsapp_router"
+    channel = "whatsapp"
+
+    def __init__(self, meta=None, saudi=None):
+        self.meta = meta or WhatsAppCloudProvider()
+        self.saudi = saudi or regional.TawkedWhatsAppProvider()
+
+    def for_number(self, to_e164: str):
+        # Once Tawked is switched on, a Saudi number never uses Meta.
+        if (settings.TAWKED_API_KEY and settings.TAWKED_SMS_ENABLED
+                and regional.matches(to_e164 or "", settings.TAWKED_DIAL_CODES)):
+            return self.saudi
+        return self.meta
+
+    def configured(self) -> bool:
+        return self.meta.configured() or self.saudi.configured()
+
+    async def send_code(self, *, to_e164: str, code: str, locale: str,
+                        callback_url: Optional[str] = None) -> SendResult:
+        return await self.for_number(to_e164).send_code(
+            to_e164=to_e164, code=code, locale=locale)
+
+
+def resolve(provider, to_e164: Optional[str]):
+    """The concrete provider for this number (routers pick one)."""
+    pick = getattr(provider, "for_number", None)
+    return pick(to_e164 or "") if pick is not None else provider
 
 
 # Meta's health answer, kept a few minutes (one probe, not one per code).
@@ -457,7 +528,7 @@ def get(channel: str) -> Optional[MessageProvider]:
 def reset_defaults() -> None:
     reset_whatsapp_health()
     _REGISTRY.clear()
-    register(WhatsAppCloudProvider())
+    register(WhatsAppRouter())
     register(SmsRouter())
 
 

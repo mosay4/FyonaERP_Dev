@@ -196,6 +196,25 @@ class Settings(BaseSettings):
         "https://aalcgjgocszngpcqzjih.supabase.co/functions/v1/public-api")
     # Dial codes routed to QuickConnect; every other country uses SMS.to.
     SMS_QUICKCONNECT_DIAL_CODES: str = "967"
+    # ── Tawked (Saudi Arabia +966 — WhatsApp + SMS, Tawked only; owner 04-12) ──
+    # Key only in the server's private provider env file.
+    TAWKED_API_KEY: Optional[str] = None
+    TAWKED_BASE_URL: str = "https://tawked.com/v1"
+    TAWKED_DIAL_CODES: str = "966"
+    # Approved WhatsApp authentication template name (set once Meta approves
+    # it in the Tawked console); unset = no Saudi WhatsApp, SMS straight away.
+    TAWKED_WA_TEMPLATE: Optional[str] = None
+    TAWKED_SMS_ENABLED: bool = True
+    # Signing secret of the Tawked webhook endpoint (/webhooks/tawked).
+    TAWKED_WEBHOOK_SECRET: Optional[str] = None
+
+    # ── MsgPlus (Syria +963 SMS, owner 04-12) ──
+    MSGPLUS_API_KEY: Optional[str] = None
+    MSGPLUS_BASE_URL: str = "https://sms.msgplus.tech/api/v1"
+    MSGPLUS_DIAL_CODES: str = "963"
+    MSGPLUS_SENDER_ID: Optional[int] = 190
+    MSGPLUS_TEMPLATE_ID: Optional[int] = 1
+
     # Optional Android SMS Retriever app hash appended to the SMS text.
     SMS_ANDROID_APP_HASH: Optional[str] = None
 

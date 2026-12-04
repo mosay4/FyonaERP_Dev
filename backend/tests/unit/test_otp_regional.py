@@ -1,0 +1,400 @@
+"""Country OTP providers (owner, 04-12): Saudi = Tawked only (WhatsApp with
+our code + Verify SMS), Syria = MsgPlus SMS, Yemen = QuickConnect, the rest
+unchanged. Delivery truth: provider answers are recorded as they are."""
+
+import hashlib
+import hmac
+import json
+import time
+
+import httpx
+import pytest
+
+from app.api.v1.otp_webhooks import tawked_status, valid_tawked_signature
+from app.core import outbound_http
+from app.core.config import settings
+from app.domain.services.otp import engine, providers, regional
+from app.domain.services.otp.engine import OtpError
+from app.domain.services.otp.providers import SendResult, SmsRouter, WhatsAppRouter
+
+from tests.unit.auth2_support import FakeProvider, drain, env  # noqa: F401
+
+SA = "+966501234567"
+SY = "+963933123456"
+YE = "+967771234567"
+UK = "+447700900123"
+
+
+@pytest.fixture()
+def keys(monkeypatch):
+    monkeypatch.setattr(settings, "TAWKED_API_KEY", "tk_test_x")
+    monkeypatch.setattr(settings, "TAWKED_WA_TEMPLATE", "fyona_code")
+    monkeypatch.setattr(settings, "MSGPLUS_API_KEY", "mp_test_x")
+    monkeypatch.setattr(settings, "SMS_QUICKCONNECT_API_KEY", "qc_test_x")
+    monkeypatch.setattr(settings, "SMS_TO_API_KEY", "smsto_test_x")
+
+
+@pytest.fixture()
+def http():
+    seen: list[httpx.Request] = []
+    box = {"handler": None}
+
+    def handler(request: httpx.Request):
+        seen.append(request)
+        return box["handler"](request)
+
+    outbound_http.set_transport_for_tests(httpx.MockTransport(handler))
+    yield type("Http", (), {"seen": seen, "box": box})
+    outbound_http.set_transport_for_tests(None)
+
+
+class TestRouting:
+    def test_each_country_goes_to_its_provider(self, keys):
+        r = SmsRouter()
+        assert r.route(SA) == (r.saudi, False)   # Tawked only, never SMS.to
+        assert r.route(SY) == (r.syria, True)
+        assert r.route(YE) == (r.local, True)
+        assert r.route(UK) == (r.world, False)
+        w = WhatsAppRouter()
+        assert w.for_number(SA) is w.saudi
+        for other in (SY, YE, UK):
+            assert w.for_number(other) is w.meta
+
+    def test_saudi_stays_on_the_current_path_until_tawked_is_on(self, keys, monkeypatch):
+        monkeypatch.setattr(settings, "TAWKED_SMS_ENABLED", False)
+        r, w = SmsRouter(), WhatsAppRouter()
+        assert r.route(SA) == (r.world, False)
+        assert w.for_number(SA) is w.meta
+
+    async def test_saudi_failure_never_goes_to_another_provider(self, keys, http):
+        http.box["handler"] = lambda req: httpx.Response(
+            403, json={"error": {"code": "account_not_active", "message": "x"}})
+        result = await SmsRouter().send_code(to_e164=SA, code="123456", locale="ar")
+        assert not result.ok and result.error_code == "tawked_account_not_active"
+        assert {req.url.host for req in http.seen} == {"tawked.com"}
+
+    async def test_syria_failure_falls_back_to_smsto(self, keys, http):
+        def handler(req):
+            if req.url.host == "sms.msgplus.tech":
+                return httpx.Response(402, json={"success": False, "message": "no balance"})
+            return httpx.Response(200, json={"success": True, "message_id": "s1"})
+        http.box["handler"] = handler
+        result = await SmsRouter().send_code(to_e164=SY, code="123456", locale="ar")
+        assert result.ok and result.message_id == "s1"
+        assert [req.url.host for req in http.seen] == ["sms.msgplus.tech", "api.sms.to"]
+
+
+class TestTawked:
+    async def test_whatsapp_sends_our_code_in_the_template(self, keys, http):
+        http.box["handler"] = lambda req: httpx.Response(
+            202, json={"id": "wa_1", "status": "accepted"})
+        result = await regional.TawkedWhatsAppProvider().send_code(
+            to_e164=SA, code="482913", locale="ar")
+        assert result.ok and result.message_id == "wa_1"
+        req = http.seen[0]
+        assert str(req.url) == "https://tawked.com/v1/whatsapp/messages"
+        assert req.headers["authorization"] == "Bearer tk_test_x"
+        assert json.loads(req.content) == {"to": SA, "template": "fyona_code", "lang": "ar",
+                                           "params": {"code": "482913"}}
+
+    async def test_whatsapp_errors_are_real_and_allow_sms(self, keys, http):
+        http.box["handler"] = lambda req: httpx.Response(
+            409, json={"error": {"code": "no_whatsapp_number", "message": "x"}})
+        result = await regional.TawkedWhatsAppProvider().send_code(
+            to_e164=SA, code="1", locale="en")
+        assert not result.ok and result.permanent
+        assert result.error_code == "tawked_no_whatsapp_number"
+        assert providers.sms_fallback_allowed(result.error_code)
+        assert providers.sms_fallback_allowed("tawked_not_configured")
+
+    async def test_whatsapp_status_read(self, keys, http):
+        answers = iter([
+            httpx.Response(200, json={"id": "wa_1", "status": "delivered"}),
+            httpx.Response(200, json={"id": "wa_1", "status": "failed",
+                                      "error": {"code": 131026, "message": "x"}}),
+            httpx.Response(404, json={}),
+        ])
+        http.box["handler"] = lambda req: next(answers)
+        p = regional.TawkedWhatsAppProvider()
+        assert await p.fetch_status("wa_1") == ("delivered", None)
+        assert await p.fetch_status("wa_1") == ("failed", "tawked_131026")
+        assert await p.fetch_status("wa_1") is None
+        assert str(http.seen[0].url) == "https://tawked.com/v1/whatsapp/messages/wa_1"
+
+    async def test_verify_sms_and_code_check(self, keys, http):
+        def handler(req):
+            body = json.loads(req.content)
+            if req.url.path.endswith("/verify/start"):
+                assert body == {"to": SA, "channel": "sms", "lang": "ar"}
+                return httpx.Response(201, json={"id": "ver_9", "status": "pending"})
+            assert body["id"] == "ver_9"
+            ok = body["code"] == "7314"
+            return httpx.Response(200, json={"id": "ver_9",
+                                             "status": "verified" if ok else "pending"})
+        http.box["handler"] = handler
+        r = SmsRouter()
+        sent = await r.send_code(to_e164=SA, code="123456", locale="ar")
+        assert sent.ok and sent.message_id == "tkv:ver_9"
+        assert await r.check_external(sent.message_id, "7314") is True
+        assert await r.check_external(sent.message_id, "0000") is False
+        assert await r.check_external("mp:1", "7314") is None
+        assert not r.polls(sent.message_id)  # no handset receipt: stays «accepted»
+
+
+class TestMsgPlus:
+    async def test_send_uses_template_sender_and_timestamp(self, keys, http):
+        http.box["handler"] = lambda req: httpx.Response(
+            202, json={"success": True, "sms_log_id": 77, "queued": 1})
+        before = int(time.time())
+        result = await regional.MsgPlusProvider().send_code(to_e164=SY, code="551177",
+                                                            locale="ar")
+        assert result.ok and result.message_id == "mp:77"
+        req = http.seen[0]
+        assert str(req.url) == "https://sms.msgplus.tech/api/v1/send"
+        assert req.headers["authorization"] == "Bearer mp_test_x"
+        assert abs(int(req.headers["x-timestamp"]) - before) <= 2
+        assert json.loads(req.content) == {"sender_id": 190, "template_id": 1,
+                                           "numbers": ["963933123456"],
+                                           "vars": {"P1": "551177"}}
+
+    async def test_status_is_reported_as_msgplus_says(self, keys, http):
+        answers = iter([
+            {"status": "processing", "success_count": 0, "failed_count": 0},
+            {"status": "done", "success_count": 1, "failed_count": 0},
+            {"status": "done", "success_count": 0, "failed_count": 1},
+        ])
+        http.box["handler"] = lambda req: httpx.Response(200, json=next(answers))
+        p = regional.MsgPlusProvider()
+        assert await p.fetch_status("mp:77") is None          # still pending
+        assert await p.fetch_status("mp:77") == ("sent", None)  # not «delivered»
+        assert await p.fetch_status("mp:77") == ("failed", "msgplus_failed")
+        assert str(http.seen[0].url) == "https://sms.msgplus.tech/api/v1/sms/77/status"
+
+
+# ── Engine: the real fallback / truth rules with these providers ──
+class PollingWhatsApp(FakeProvider):
+    def __init__(self):
+        super().__init__("whatsapp", "tawked_whatsapp")
+        self.status = ("accepted", None)
+
+    async def fetch_status(self, message_id):
+        return self.status
+
+
+class SaudiSms(FakeProvider):
+    """Tawked Verify double: its own code, checked by the provider."""
+
+    def __init__(self):
+        super().__init__("sms", "tawked_verify")
+        self.provider_code = "7314"
+        self.checked: list = []
+        self.poll_answer = None
+
+    async def send_code(self, **kw):
+        await super().send_code(**kw)
+        return SendResult(ok=True, message_id="tkv:ver_1")
+
+    async def check_external(self, message_id, code):
+        self.checked.append((message_id, code))
+        return message_id == "tkv:ver_1" and code == self.provider_code
+
+    def polls(self, message_id):
+        return False
+
+
+class PolledSms(FakeProvider):
+    def __init__(self):
+        super().__init__("sms", "msgplus")
+        self.answer = None
+
+    async def send_code(self, **kw):
+        await super().send_code(**kw)
+        return SendResult(ok=True, message_id="mp:5")
+
+    def polls(self, message_id):
+        return (message_id or "").startswith("mp:")
+
+    async def fetch_status(self, message_id):
+        return self.answer
+
+
+async def _start(env, phone=SA, purpose="password_reset"):
+    async with env.factory() as db:
+        ch = await engine.start(db, purpose=purpose, phone_e164=phone, ip="203.0.113.9",
+                                device_id="dev-regional-1", country="SA")
+        await db.commit()
+        return ch.id
+
+
+async def _ch(env, cid):
+    async with env.factory() as db:
+        return await engine.get(db, cid)
+
+
+@pytest.fixture()
+def no_meta_receipts(monkeypatch):
+    # Meta's webhook proof is absent on production (blocked account): the
+    # Tawked status read must work without it.
+    monkeypatch.setattr(settings, "META_WEBHOOK_APP_SECRET", None)
+
+
+class TestEngine:
+    async def test_whatsapp_failed_at_the_provider_sends_sms_at_once(self, env,
+                                                                     no_meta_receipts):
+        wa = PollingWhatsApp()
+        providers.register(wa)
+        cid = await _start(env)
+        await drain(env)
+        assert (await _ch(env, cid)).status == "sent"
+        wa.status = ("failed", "tawked_131026")
+        env.clock.advance(settings.AUTH_OTP_DELIVERY_DEADLINE_SECONDS + 1)
+        await drain(env)
+        ch = await _ch(env, cid)
+        assert ch.wa_status == "failed" and ch.sms_sent and len(env.sms.sent) == 1
+        assert ch.status == "fallback_sms" and ch.sms_status == "accepted"
+
+    async def test_whatsapp_delivered_at_the_provider_sends_no_sms(self, env, no_meta_receipts):
+        wa = PollingWhatsApp()
+        providers.register(wa)
+        cid = await _start(env)
+        await drain(env)
+        wa.status = ("delivered", None)
+        env.clock.advance(settings.AUTH_OTP_DELIVERY_DEADLINE_SECONDS + 1)
+        await drain(env)
+        ch = await _ch(env, cid)
+        assert ch.status == "delivered" and not ch.sms_sent and env.sms.sent == []
+
+    async def test_not_delivered_by_the_deadline_goes_to_sms(self, env, no_meta_receipts):
+        wa = PollingWhatsApp()
+        providers.register(wa)
+        cid = await _start(env)
+        await drain(env)
+        wa.status = ("sent", None)  # reached WhatsApp, not the phone
+        env.clock.advance(settings.AUTH_OTP_DELIVERY_DEADLINE_SECONDS + 1)
+        await drain(env)
+        ch = await _ch(env, cid)
+        assert ch.wa_status == "sent" and ch.sms_sent and len(env.sms.sent) == 1
+
+    async def test_saudi_without_whatsapp_set_up_gets_the_sms(self, env, keys,
+                                                              no_meta_receipts, monkeypatch):
+        monkeypatch.setattr(settings, "TAWKED_WA_TEMPLATE", None)
+        providers.register(WhatsAppRouter(meta=env.wa))
+        cid = await _start(env)
+        await drain(env)
+        ch = await _ch(env, cid)
+        assert env.wa.sent == []  # Meta is never used for a Saudi number
+        assert ch.wa_error_code == "tawked_not_configured"
+        assert ch.sms_sent and len(env.sms.sent) == 1
+
+    async def test_the_tawked_code_and_our_code_are_both_accepted(self, env,
+                                                                  no_meta_receipts):
+        sms = SaudiSms()
+        providers.register(sms)
+        env.wa.results = [SendResult(ok=False, error_code="tawked_no_whatsapp_number",
+                                     permanent=True)]
+        cid = await _start(env)
+        await drain(env)
+        ch = await _ch(env, cid)
+        assert ch.sms_message_id == "tkv:ver_1"
+        async with env.factory() as db:
+            with pytest.raises(OtpError) as wrong:
+                await engine.verify(db, cid, "0000", purposes={"password_reset"})
+        assert wrong.value.code == "otp_invalid_code"
+        assert (await _ch(env, cid)).attempts == 1
+        async with env.factory() as db:
+            ch, _payload, phone = await engine.verify(db, cid, "7314",
+                                                      purposes={"password_reset"})
+            await db.commit()
+        assert ch.status == "verified" and phone == SA
+        assert sms.checked == [("tkv:ver_1", "0000"), ("tkv:ver_1", "7314")]
+
+    async def test_no_external_check_before_any_sms(self, env, no_meta_receipts):
+        sms = SaudiSms()
+        providers.register(sms)
+        cid = await _start(env)
+        await drain(env)
+        async with env.factory() as db:
+            with pytest.raises(OtpError):
+                await engine.verify(db, cid, "7314", purposes={"password_reset"})
+        assert sms.checked == []
+
+    @pytest.mark.parametrize("answer,status,sms_status,reason", [
+        (("failed", "msgplus_failed"), "failed", "failed", "sms_failed"),
+        (("sent", None), "fallback_sms", "sent", "whatsapp_failed"),
+        (("delivered", None), "delivered", "delivered", "whatsapp_failed"),
+    ])
+    async def test_polled_sms_status_is_the_truth(self, env, no_meta_receipts,
+                                                  answer, status, sms_status, reason):
+        sms = PolledSms()
+        providers.register(sms)
+        env.wa.results = [SendResult(ok=False, error_code="131026", permanent=True)]
+        cid = await _start(env, phone=SY)
+        await drain(env)
+        ch = await _ch(env, cid)
+        assert ch.sms_message_id == "mp:5" and ch.next_action_at is not None
+        env.clock.advance(engine.SMS_POLL_SECONDS + 1)
+        await drain(env)
+        assert (await _ch(env, cid)).sms_status == "accepted"  # still pending
+        sms.answer = answer
+        env.clock.advance(engine.SMS_POLL_SECONDS + 1)
+        await drain(env)
+        ch = await _ch(env, cid)
+        assert (ch.status, ch.sms_status, ch.status_reason) == (status, sms_status, reason)
+        assert ch.next_action_at is None
+
+    async def test_polling_stops_after_its_window(self, env, no_meta_receipts):
+        sms = PolledSms()
+        providers.register(sms)
+        env.wa.results = [SendResult(ok=False, error_code="131026", permanent=True)]
+        cid = await _start(env, phone=SY)
+        await drain(env)
+        for _ in range(20):
+            env.clock.advance(engine.SMS_POLL_SECONDS + 1)
+            await drain(env)
+        ch = await _ch(env, cid)
+        assert ch.sms_status == "accepted" and ch.next_action_at is None
+
+
+def _tk_sig(raw: bytes, ts: str, secret="tk-hook-secret") -> str:
+    return hmac.new(secret.encode(), f"{ts}.".encode() + raw, hashlib.sha256).hexdigest()
+
+
+class TestTawkedWebhook:
+    def test_signature_and_replay(self):
+        raw = b'{"event":"message.delivered"}'
+        now = int(time.time() * 1000)
+        ts = str(now)
+        assert valid_tawked_signature(raw, ts, _tk_sig(raw, ts), "tk-hook-secret", now)
+        assert not valid_tawked_signature(raw, ts, _tk_sig(raw, ts, "other"),
+                                          "tk-hook-secret", now)
+        assert not valid_tawked_signature(raw + b" ", ts, _tk_sig(raw, ts),
+                                          "tk-hook-secret", now)
+        old = str(now - 10 * 60 * 1000)
+        assert not valid_tawked_signature(raw, old, _tk_sig(raw, old), "tk-hook-secret", now)
+        assert not valid_tawked_signature(raw, ts, _tk_sig(raw, ts), None, now)
+
+    def test_event_parsing(self):
+        assert tawked_status("message.failed", {"data": {
+            "id": "wa_1", "status": "failed", "error": {"code": 131026}}}) == (
+            "wa_1", "failed", "tawked_131026")
+        assert tawked_status(None, {"event": "message.read", "data": {"id": "wa_2"}}) == (
+            "wa_2", "read", None)
+        assert tawked_status("verification.verified", {"data": {"id": "v"}}) is None
+        assert tawked_status("message.delivered", {"data": {}}) is None
+
+    async def test_signed_receipt_is_applied_once(self, env, monkeypatch):
+        monkeypatch.setattr(settings, "TAWKED_WEBHOOK_SECRET", "tk-hook-secret")
+        cid = await _start(env)
+        await drain(env)
+        mid = (await _ch(env, cid)).wa_message_id
+        raw = json.dumps({"event": "message.delivered",
+                          "data": {"id": mid, "status": "delivered"}}).encode()
+        ts = str(int(time.time() * 1000))
+        headers = {"tawked-timestamp": ts, "tawked-signature": _tk_sig(raw, ts),
+                   "tawked-event": "message.delivered", "content-type": "application/json"}
+        r = await env.client.post("/webhooks/tawked", content=raw, headers=headers)
+        assert r.status_code == 200 and r.json()["applied"] == 1
+        assert (await _ch(env, cid)).status == "delivered"
+        bad = dict(headers, **{"tawked-signature": "0" * 64})
+        r = await env.client.post("/webhooks/tawked", content=raw, headers=bad)
+        assert r.status_code == 401

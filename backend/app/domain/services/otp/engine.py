@@ -263,7 +263,7 @@ async def start(
             return existing
     await _check_caps(db, phone_h=ph, ip=ip, device_id=device_id, user_id=user_id, now=now)
     if channel == "whatsapp":
-        provider = providers.get("whatsapp")
+        provider = providers.resolve(providers.get("whatsapp"), phone_e164)
         if provider is None or not provider.configured():
             if not (purpose in SMS_PURPOSES and _sms_possible()):
                 raise OtpError("otp_unavailable", 503)
@@ -419,7 +419,7 @@ async def resend(db: AsyncSession, ch: OtpChallenge, channel: Optional[str] = No
     await _check_caps(db, phone_h=ch.phone_hash, ip=ch.ip, device_id=ch.device_id,
                       user_id=ch.user_id, now=now)
     if channel == "whatsapp":
-        provider = providers.get("whatsapp")
+        provider = providers.resolve(providers.get("whatsapp"), decrypt(ch.target_enc))
         if provider is None or not provider.configured() or not await costs.allowed(
                 db, "whatsapp", ch.country, now):
             raise OtpError("otp_unavailable", 503)
@@ -473,7 +473,16 @@ async def verify(db: AsyncSession, challenge_id, code: str, *,
     if ch.status_reason == "denied":
         raise OtpError("otp_denied", 403)
     clean = "".join(c for c in (code or "") if c.isdigit())
-    if len(clean) != 6 or not code_matches(str(ch.id), clean, ch.code_hmac):
+    matched = len(clean) == 6 and code_matches(str(ch.id), clean, ch.code_hmac)
+    if not matched and ch.sms_sent and 4 <= len(clean) <= 8:
+        # Saudi SMS (Tawked Verify): Tawked made that code and checks it.
+        check = getattr(providers.get("sms"), "check_external", None)
+        if check is not None:
+            try:
+                matched = bool(await check(ch.sms_message_id, clean))
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("otp_external_check_failed", error=type(exc).__name__)
+    if not matched:
         ch.attempts += 1
         left = max(ch.max_attempts - ch.attempts, 0)
         if left == 0:
@@ -576,15 +585,31 @@ async def _process(db: AsyncSession, challenge_id) -> None:
         await db.commit()
         await _send_sms(db, ch.id)
         return
+    if ch.status == "fallback_sms" and ch.sms_sent:
+        await _poll_sms(db, ch, now)
+        await db.commit()
+        return
     if ch.status == "sent" and ch.channel == "whatsapp":
-        # Deadline reached without a delivery receipt.
+        # Deadline reached without a delivery receipt. Where the provider
+        # can say what happened (Tawked), ask it first: its answer is the
+        # truth (delivered → done; failed → SMS now).
+        moved, answered = await _poll_whatsapp(db, ch)
+        if moved:
+            ch.next_action_at = None
+            await db.commit()
+            if ch.status == "fallback_sms" and not ch.sms_sent:
+                await _send_sms(db, ch.id)
+            return
         ch.next_action_at = None
         # Cost guard: a silent timeout only means "not delivered" when receipts
         # are proven to flow (one arrived for this message, or recently for
         # another). Otherwise no automatic SMS: the user can ask for one.
-        receipts_proven = (ch.wa_status not in (None, "accepted")
+        # The provider's own answer (not delivered after the deadline) is
+        # proof enough.
+        receipts_proven = (answered or ch.wa_status not in (None, "accepted")
                            or receipts_recently_seen(now))
-        if (ch.purpose in SMS_PURPOSES and auto_fallback_active() and receipts_proven
+        if (ch.purpose in SMS_PURPOSES and (auto_fallback_active() or answered)
+                and receipts_proven
                 and ch.wa_status not in DELIVERED and await can_request_sms(db, ch, now)):
             ch.status = "fallback_sms"
             ch.status_reason = "whatsapp_timeout"
@@ -609,13 +634,17 @@ async def _current_delivery(db: AsyncSession, ch: OtpChallenge, channel: str) ->
 
 
 async def _dispatch_whatsapp(db: AsyncSession, ch: OtpChallenge, now: datetime) -> None:
-    provider = providers.get("whatsapp")
     d = await _current_delivery(db, ch, "whatsapp")
     phone = decrypt(ch.target_enc)
     code = decrypt(ch.code_enc)
+    provider = providers.resolve(providers.get("whatsapp"), phone)
     ch.wa_attempts += 1
-    if provider is None or not provider.configured() or not phone or not code:
+    if provider is None or not phone or not code:
         result = providers.SendResult(ok=False, error_code="not_configured", permanent=True)
+    elif not provider.configured():
+        result = providers.SendResult(
+            ok=False, permanent=True,
+            error_code=getattr(provider, "unconfigured_code", "not_configured"))
     elif not await costs.allowed(db, "whatsapp", ch.country, now):
         result = providers.SendResult(ok=False, error_code="budget_exceeded", permanent=True)
     elif await providers.whatsapp_blocked(provider):
@@ -636,8 +665,11 @@ async def _dispatch_whatsapp(db: AsyncSession, ch: OtpChallenge, now: datetime) 
         ch.status = "sent"
         ch.last_sent_at = now
         ch.delivery_deadline_at = now + timedelta(seconds=settings.AUTH_OTP_DELIVERY_DEADLINE_SECONDS)
+        # A provider whose status we can read (Tawked) needs no webhook
+        # proof: at the deadline we simply ask it.
         ch.next_action_at = (ch.delivery_deadline_at
-                             if ch.purpose in SMS_PURPOSES and auto_fallback_active() else None)
+                             if ch.purpose in SMS_PURPOSES and (
+                                 auto_fallback_active() or _wa_polls(provider)) else None)
         await _event(db, ch.id, "wa_accepted", "whatsapp")
         return
     d.error_code = result.error_code
@@ -739,6 +771,8 @@ async def _send_sms(db: AsyncSession, challenge_id) -> None:
         ch.last_sent_at = now
         if ch.status not in TERMINAL:
             ch.status = "fallback_sms"
+            if _sms_polls(provider, result.message_id):
+                ch.next_action_at = now + timedelta(seconds=SMS_POLL_SECONDS)
         await _event(db, ch.id, "sms_accepted", "sms")
     else:
         d.status = "failed"
@@ -750,6 +784,73 @@ async def _send_sms(db: AsyncSession, challenge_id) -> None:
             ch.status_reason = "sms_failed"
         await _event(db, ch.id, "sms_failed", "sms", result.error_code)
     await db.commit()
+
+
+SMS_POLL_SECONDS = 15
+SMS_POLL_WINDOW = timedelta(minutes=3)
+_POLLED = frozenset({"sent", "delivered", "read", "failed"})
+
+
+def _wa_polls(provider) -> bool:
+    return getattr(provider, "fetch_status", None) is not None
+
+
+async def _poll_whatsapp(db: AsyncSession, ch: OtpChallenge) -> tuple[bool, bool]:
+    """Apply the provider's own status of this WhatsApp message (same
+    idempotent path as its webhook). Returns (challenge moved on, the
+    provider answered)."""
+    if not ch.wa_message_id:
+        return False, False
+    provider = providers.resolve(providers.get("whatsapp"), decrypt(ch.target_enc))
+    fetch = getattr(provider, "fetch_status", None)
+    if fetch is None:
+        return False, False
+    try:
+        answer = await fetch(ch.wa_message_id)
+    except Exception as exc:  # noqa: BLE001 - a status read never breaks the flow
+        logger.warning("otp_wa_status_read_failed", error=type(exc).__name__)
+        return False, False
+    if not answer:
+        return False, False
+    if answer[0] not in _POLLED:
+        return False, True  # still «accepted» at the provider after the deadline
+    await apply_whatsapp_status(db, message_id=ch.wa_message_id, status=answer[0],
+                                error_code=answer[1])
+    return ch.status != "sent", True
+
+
+def _sms_polls(provider, message_id: Optional[str]) -> bool:
+    polls = getattr(provider, "polls", None)
+    return bool(polls and polls(message_id))
+
+
+async def _poll_sms(db: AsyncSession, ch: OtpChallenge, now: datetime) -> None:
+    """Read the SMS provider's status (MsgPlus) until it answers or the
+    window ends. A failure is recorded as a failure, a success as such."""
+    ch.next_action_at = None
+    provider = providers.get("sms")
+    if (ch.sms_status not in ("accepted", "sent") or not ch.current_delivery_id
+            or not _sms_polls(provider, ch.sms_message_id)):
+        return
+    try:
+        answer = await provider.fetch_status(ch.sms_message_id)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("otp_sms_status_read_failed", error=type(exc).__name__)
+        answer = None
+    if answer and answer[0] in ("delivered", "failed"):
+        await apply_sms_status(db, delivery_id=ch.current_delivery_id, status=answer[0],
+                               error_code=answer[1])
+        return
+    if answer and answer[0] == "sent":
+        ch.sms_status = "sent"
+        d = await db.get(OtpDelivery, ch.current_delivery_id)
+        if d is not None and d.status in ("queued", "sending", "accepted"):
+            d.status = "sent"
+        await _event(db, ch.id, "sms_provider_success", "sms")
+        return
+    sent_at = _aw(ch.last_sent_at) or now
+    if now - sent_at < SMS_POLL_WINDOW:
+        ch.next_action_at = now + timedelta(seconds=SMS_POLL_SECONDS)
 
 
 async def _dispatch_device(db: AsyncSession, ch: OtpChallenge, now: datetime) -> None:
