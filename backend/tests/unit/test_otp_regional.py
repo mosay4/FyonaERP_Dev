@@ -326,6 +326,68 @@ class TestSmsToVerifyWebhook(TestCountryFlow):
         assert not (await _ch(env, cid)).sms_sent
 
 
+class TestQuickConnectWebhook(TestCountryFlow):
+    """Quick Connect status webhook (Yemen SMS): signed with X-QC-Signature."""
+
+    @staticmethod
+    def _post(env, body: dict, secret="qc-hook-secret", event=None):
+        from app.api.v1.otp_webhooks import valid_qc_signature  # noqa: F401
+        raw = json.dumps(body).encode()
+        sig = hmac.new(secret.encode(), raw, hashlib.sha256).hexdigest()
+        headers = {"X-QC-Signature": sig, "content-type": "application/json"}
+        if event:
+            headers["X-QC-Event"] = event
+        return env.client.post("/webhooks/quickconnect", content=raw, headers=headers)
+
+    async def _yemen_sms(self, env, net):
+        inner = net.http.box["handler"]
+
+        def handler(req):  # Quick Connect's real host
+            if req.url.host.endswith("supabase.co") and req.url.path.endswith("/messages"):
+                return httpx.Response(201, json={"success": True, "data": {"id": "q1"}})
+            return inner(req)
+        net.http.box["handler"] = handler
+        cid = await _start(env, phone=YE)
+        await drain(env)
+        env.clock.advance(settings.AUTH_OTP_DELIVERY_DEADLINE_SECONDS + 1)
+        await drain(env)
+        ch = await _ch(env, cid)
+        assert ch.sms_sent and ch.sms_message_id == "q1"
+        return cid
+
+    async def test_signed_status_is_applied_once(self, env, net, monkeypatch):
+        monkeypatch.setattr(settings, "SMS_QUICKCONNECT_WEBHOOK_SECRET", "qc-hook-secret")
+        cid = await self._yemen_sms(env, net)
+        body = {"event": "message.delivered", "data": {"id": "q1", "status": "delivered"}}
+        for _ in range(2):
+            r = await self._post(env, body)
+            assert r.status_code == 200 and r.json()["applied"] == 1
+        ch = await _ch(env, cid)
+        assert ch.sms_status == "delivered"
+        posts = [x for x in net.http.seen if x.method == "POST"
+                 and x.url.host != "verifyapi.sms.to"]
+        assert len(posts) == 1, "a receipt never sends anything"
+
+    async def test_failed_status_is_recorded(self, env, net, monkeypatch):
+        monkeypatch.setattr(settings, "SMS_QUICKCONNECT_WEBHOOK_SECRET", "qc-hook-secret")
+        cid = await self._yemen_sms(env, net)
+        r = await self._post(env, {"data": {"message_id": "q1", "status": "failed",
+                                            "error": "undeliverable"}},
+                             event="message.failed")
+        assert r.status_code == 200
+        ch = await _ch(env, cid)
+        assert ch.sms_status == "failed" and ch.status == "failed"
+
+    async def test_unsigned_or_unconfigured_is_refused(self, env, net, monkeypatch):
+        body = {"event": "message.delivered", "data": {"id": "q1"}}
+        monkeypatch.setattr(settings, "SMS_QUICKCONNECT_WEBHOOK_SECRET", None)
+        assert (await self._post(env, body)).status_code == 401
+        monkeypatch.setattr(settings, "SMS_QUICKCONNECT_WEBHOOK_SECRET", "qc-hook-secret")
+        assert (await self._post(env, body, secret="wrong")).status_code == 401
+        r = await self._post(env, {"event": "message.delivered", "data": {"id": "nope"}})
+        assert r.status_code == 200 and r.json()["applied"] == 0
+
+
 class TestTawked:
     async def test_whatsapp_sends_our_code_in_the_template(self, keys, http):
         http.box["handler"] = lambda req: httpx.Response(

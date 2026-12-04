@@ -8,6 +8,8 @@
 * POST /webhooks/smsto/{token} — per-message callback URL; ``token`` =
   ``<delivery_id>.<HMAC(delivery_id)>`` (SMS.to has no global secret).
   Parsing is tolerant (JSON or form; several field spellings).
+* POST /webhooks/quickconnect — Quick Connect (Yemen SMS) message status,
+  X-QC-Signature = hex HMAC-SHA256(webhook secret, raw body).
 * POST /webhooks/smsto-verify/{token} — the SMS.to Verify application
   callback (WhatsApp, owner 04-12). SMS.to signs nothing, so the body is a
   hint only: its tracking id must belong to one of our WhatsApp deliveries,
@@ -276,4 +278,68 @@ async def smsto_verify_events(token: str, request: Request,
     if cid is not None:
         engine.kick(cid)
     logger.info("smsto_verify_webhook", status=status)
+    return {"ok": True, "applied": 1}
+
+
+# ── Quick Connect (Yemen SMS status, owner 04-12) ──
+_QC_EVENTS = {"message.sent": "sent", "message.delivered": "delivered",
+              "message.read": "delivered", "message.failed": "failed"}
+
+
+def valid_qc_signature(raw: bytes, header: Optional[str], secret: Optional[str]) -> bool:
+    if not secret or not header:
+        return False
+    sig = header.strip().lower()
+    if sig.startswith("sha256="):
+        sig = sig[len("sha256="):]
+    expected = hmac.new(secret.encode("utf-8"), raw, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(expected, sig)
+
+
+def qc_status(event: Optional[str], payload: dict) -> Optional[tuple[str, str, Optional[str]]]:
+    """(message_id, status, error_code) of a Quick Connect event, else None."""
+    data = payload.get("data") if isinstance(payload.get("data"), dict) else payload
+    msg = data.get("message") if isinstance(data.get("message"), dict) else data
+    event = (event or payload.get("event") or payload.get("type") or "").strip().lower()
+    status = _QC_EVENTS.get(event)
+    if status is None:
+        raw_status = str(msg.get("status") or data.get("status") or "").strip().lower()
+        status = {"sent": "sent", "delivered": "delivered", "read": "delivered",
+                  "failed": "failed"}.get(raw_status)
+    mid = msg.get("message_id") or msg.get("id") or data.get("message_id")
+    if status is None or not mid:
+        return None
+    reason = msg.get("error") or msg.get("error_code") or msg.get("reason")
+    if isinstance(reason, dict):
+        reason = reason.get("code") or reason.get("message")
+    code = f"qc_{str(reason)[:30]}" if (status == "failed" and reason) else None
+    return str(mid), status, code
+
+
+@router.post("/webhooks/quickconnect")
+async def quickconnect_events(request: Request, db: AsyncSession = Depends(get_db)):
+    raw = await request.body()
+    if len(raw) > MAX_BODY:
+        return JSONResponse({"ok": False}, status_code=413)
+    if not valid_qc_signature(raw, request.headers.get("X-QC-Signature"),
+                              settings.SMS_QUICKCONNECT_WEBHOOK_SECRET):
+        logger.warning("quickconnect_webhook_bad_signature")
+        return JSONResponse({"ok": False}, status_code=401)
+    try:
+        payload = json.loads(raw.decode("utf-8") or "{}")
+    except ValueError:
+        return JSONResponse({"ok": False}, status_code=400)
+    found = qc_status(request.headers.get("X-QC-Event"),
+                      payload if isinstance(payload, dict) else {})
+    if found is None:
+        return {"ok": True, "applied": 0}
+    message_id, status, code = found
+    d = (await db.execute(select(OtpDelivery.id).where(
+        OtpDelivery.provider_message_id == message_id,
+        OtpDelivery.channel == "sms"))).first()
+    if d is None:
+        return {"ok": True, "applied": 0}
+    await engine.apply_sms_status(db, delivery_id=d[0], status=status, error_code=code)
+    await db.commit()
+    logger.info("quickconnect_webhook", status=status)
     return {"ok": True, "applied": 1}

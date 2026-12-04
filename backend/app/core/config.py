@@ -125,7 +125,7 @@ class Settings(BaseSettings):
     # Seconds after the WhatsApp send was accepted with no 'delivered'
     # receipt before the SMS fallback becomes allowed (signup/phone_change/
     # password_reset only; never for new_device).
-    AUTH_OTP_DELIVERY_DEADLINE_SECONDS: int = 25
+    AUTH_OTP_DELIVERY_DEADLINE_SECONDS: int = 40  # owner 04-12 (was 25: WhatsApp seen at ~25 s)
     # Automatic SMS fallback at the deadline. Only active when the WhatsApp
     # webhook secret is configured (without delivery receipts every message
     # would look undelivered); the manual "send via SMS" stays available.
@@ -201,6 +201,9 @@ class Settings(BaseSettings):
         "https://aalcgjgocszngpcqzjih.supabase.co/functions/v1/public-api")
     # Dial codes routed to QuickConnect; every other country uses SMS.to.
     SMS_QUICKCONNECT_DIAL_CODES: str = "967"
+    # Signing secret of the Quick Connect status webhook (X-QC-Signature =
+    # hex HMAC-SHA256 of the raw body). Unset: every delivery is refused.
+    SMS_QUICKCONNECT_WEBHOOK_SECRET: Optional[str] = None
     # ── Tawked (Saudi Arabia +966 — WhatsApp + SMS, Tawked only; owner 04-12) ──
     # Key only in the server's private provider env file.
     TAWKED_API_KEY: Optional[str] = None
