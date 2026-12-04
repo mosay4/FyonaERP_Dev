@@ -229,7 +229,13 @@ def _since() -> Optional[datetime]:
 def verification_pending(user: User) -> bool:
     """The account signed up without a code (owner, 04-12) and its number is
     not verified yet. Older accounts are never put back behind a code."""
-    if user is None or user.phone_verified_at is not None or not user.phone_e164:
+    if user is None or user.phone_verified_at is not None:
+        return False
+    # An account whose number was reclaimed by its real owner has none left
+    # (but had one: phone_added_at): it stays behind verification until it
+    # proves a number of its own. Accounts that never had a number of their
+    # own (employees) are not concerned.
+    if not user.phone_e164 and user.phone_added_at is None:
         return False
     since = _since()
     created = user.created_at
@@ -284,6 +290,50 @@ async def create_account(db: AsyncSession, auth_service, *, full_name: str, info
     await auth_service._create_default_roles(org)
     logger.info("auth2_account_created", user_id=str(user_id), provider=auth_provider)
     return user
+
+
+async def unverified_holder(db: AsyncSession, e164: str,
+                            except_user: Optional[UUID] = None) -> Optional[User]:
+    """The account holding [e164] WITHOUT having proved it (signed up
+    without a code, number not verified) — the only kind a proof may take
+    the number from. A verified or older account is never returned."""
+    q = select(User).where(User.phone_e164 == e164)
+    if except_user is not None:
+        q = q.where(User.id != except_user)
+    holder = (await db.execute(q.limit(1))).scalar_one_or_none()
+    return holder if holder is not None and verification_pending(holder) else None
+
+
+async def release_number(db: AsyncSession, auth_service, holder: User, now: datetime) -> None:
+    """Take the number from an unverified holder (its data untouched; it
+    signs out everywhere and must verify a number of its own)."""
+    holder.phone_e164 = None
+    holder.phone = None
+    holder.phone_verified_at = None
+    holder.phone_updated_at = now
+    holder.tokens_valid_after = now
+    await db.execute(update(AuthDevice).where(
+        AuthDevice.user_id == holder.id, AuthDevice.revoked_at.is_(None)).values(revoked_at=now))
+    await auth_service._session_repo.deactivate_all_for_user(holder.id)
+    await db.flush()
+
+
+async def reclaim_number(db: AsyncSession, auth_service, squatter: User, *, info: PhoneInfo,
+                         password_hash: str, locale: str, now: datetime) -> User:
+    """The real owner of a number proved it (a code reached it) while an
+    UNVERIFIED account, made on another device, holds it (owner, 04-12).
+
+    Typing a number never proved owning it, so the number goes to whoever
+    the code reached — but NOT that account's contents: the owner gets a new,
+    empty account; the old one keeps its own data (never shown to the
+    owner), loses the number and every session/device, and must verify a
+    number of its own before any paid section opens."""
+    await release_number(db, auth_service, squatter, now)  # free before the owner takes it
+    owner = await create_account(db, auth_service, full_name="مستخدم FYONA", info=info,
+                                 password_hash=password_hash, locale=locale,
+                                 auth_provider="phone", phone_verified=True)
+    logger.warning("auth2_number_reclaimed", old_user=str(squatter.id), new_user=str(owner.id))
+    return owner
 
 
 # ── Devices ──

@@ -271,7 +271,9 @@ async def start(
     if channel == "whatsapp":
         provider = providers.resolve(providers.get("whatsapp"), phone_e164)
         if provider is None or not provider.configured():
-            if not (purpose in SMS_PURPOSES and _sms_possible()):
+            # WhatsApp not set up yet: the challenge still starts and the
+            # country's SMS carries the code (new device: when asked for).
+            if not (purpose in REQUESTED_SMS_PURPOSES and _sms_possible()):
                 raise OtpError("otp_unavailable", 503)
         elif not await costs.allowed(db, "whatsapp", country, now):
             raise OtpError("otp_unavailable", 503)

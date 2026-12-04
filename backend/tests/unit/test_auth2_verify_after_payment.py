@@ -252,15 +252,21 @@ class TestAfterPayment:
 
 class TestOwnershipAndOlderAccounts:
     async def test_password_reset_by_code_proves_the_number(self, env):
-        await _signup(env, DeviceKey())
-        r = await env.client.post("/auth2/password/forgot", json={"phone_e164": PHONE})
+        """Same device that made the account: same person, same account."""
+        dev = DeviceKey()
+        await _signup(env, dev)
+        before = await _user(env)
+        r = await env.client.post("/auth2/password/forgot", json={
+            "phone_e164": PHONE, "device": dev.payload()})
         assert r.status_code == 200, r.text
         await drain(env)
         r = await env.client.post("/auth2/password/reset", json={
             "challenge_id": r.json()["challenge_id"], "code": env.wa.last_code,
-            "new_password": "N3w-Passw0rd!x"})
+            "new_password": "N3w-Passw0rd!x", **(await proof(env, dev, "password_reset"))})
         assert r.status_code == 200, r.text
-        assert (await _user(env)).phone_verified_at is not None
+        assert not r.json().get("reclaimed")
+        after = await _user(env)
+        assert after.id == before.id and after.phone_verified_at is not None
 
     async def test_older_accounts_are_never_put_behind_a_code(self, env):
         dev = DeviceKey()
@@ -334,3 +340,107 @@ class TestNewDeviceSmsLast:
         assert env.sms.sent == []
         async with env.factory() as db:
             assert (await engine.get(db, cid)).sms_sent is False
+
+
+async def _reset_from(env, dev, phone=PHONE, password="N3w-Passw0rd!x"):
+    r = await env.client.post("/auth2/password/forgot", json={
+        "phone_e164": phone, "device": dev.payload()})
+    assert r.status_code == 200, r.text
+    await drain(env)
+    return await env.client.post("/auth2/password/reset", json={
+        "challenge_id": r.json()["challenge_id"], "code": env.wa.last_code,
+        "new_password": password, **(await proof(env, dev, "password_reset"))})
+
+
+class TestAccountSecurity:
+    """Owner, 04-12: typing a number never proves owning it."""
+
+    async def test_two_signups_at_the_same_moment_make_one_account(self, env):
+        import asyncio
+        results = await asyncio.gather(_signup(env, DeviceKey()), _signup(env, DeviceKey()))
+        codes = sorted(r.status_code for r in results)
+        assert codes == [200, 409], [r.text for r in results]
+        loser = next(r for r in results if r.status_code == 409)
+        assert _code_of(loser) == "phone_taken"
+        async with env.factory() as db:
+            rows = (await db.execute(select(User).where(User.phone_e164 == PHONE))).scalars().all()
+        assert len(rows) == 1
+
+    async def test_the_real_owner_reclaims_the_number_without_the_other_data(self, env):
+        squatter_dev = DeviceKey()
+        squatter_tokens = (await _signup(env, squatter_dev)).json()
+        squatter = await _user(env)
+        await _pay(env, squatter.id, "business")
+        owner_dev = DeviceKey()
+        r = await _reset_from(env, owner_dev)
+        assert r.status_code == 200, r.text
+        assert r.json()["reclaimed"] is True and r.json()["access_token"]
+        owner = await _user(env)
+        assert owner.id != squatter.id, "a new account, not the other's"
+        assert owner.phone_verified_at is not None
+        assert owner.organization_id != squatter.organization_id
+        assert owner.full_name != "مشترك جديد"
+        assert await _subscriptions(env, owner.id) == {}, "nothing of the other shows"
+        async with env.factory() as db:
+            old = await db.get(User, squatter.id)
+            assert old.phone_e164 is None and old.phone_verified_at is None
+        assert await _subscriptions(env, squatter.id), "the other keeps its own"
+        r = await env.client.get("/auth2/account/verification",
+                                 headers=auth_headers(squatter_tokens, squatter_dev))
+        assert r.status_code == 401, "the other is signed out everywhere"
+        r = await env.client.post("/auth2/login", json={
+            "phone_e164": PHONE, "password": PASSWORD, "device": squatter_dev.payload()})
+        assert r.status_code in (401, 202) and "access_token" not in r.json()
+
+    async def test_a_verified_account_is_never_reclaimed(self, env):
+        verified = await register(env, DeviceKey())
+        before = await _user(env)
+        r = await _reset_from(env, DeviceKey())
+        assert r.status_code == 200, r.text
+        assert not r.json().get("reclaimed")
+        assert (await _user(env)).id == before.id
+        assert verified["access_token"]
+
+    async def test_paid_user_takes_their_number_from_an_unverified_holder(self, env):
+        holder_dev = DeviceKey()
+        await _signup(env, holder_dev, phone=PHONE2)
+        holder = await _user(env, PHONE2)
+        dev = DeviceKey()
+        tokens = (await _signup(env, dev)).json()
+        payer = await _user(env)
+        await _pay(env, payer.id, "personal")
+        r = await _start_verify(env, tokens, dev, phone_e164=PHONE2)
+        assert r.status_code == 200, r.text
+        await drain(env)
+        r = await env.client.post("/auth2/account/verify", headers=auth_headers(tokens, dev),
+                                  json={"challenge_id": r.json()["challenge_id"],
+                                        "code": env.wa.last_code})
+        assert r.status_code == 200, r.text
+        assert (await _user(env, PHONE2)).id == payer.id
+        async with env.factory() as db:
+            assert (await db.get(User, holder.id)).phone_e164 is None
+        assert await _subscriptions(env, payer.id), "the subscription stays"
+
+    async def test_wrong_code_never_takes_a_number(self, env):
+        await _signup(env, DeviceKey(), phone=PHONE2)
+        dev = DeviceKey()
+        tokens = (await _signup(env, dev)).json()
+        await _pay(env, (await _user(env)).id, "personal")
+        r = await _start_verify(env, tokens, dev, phone_e164=PHONE2)
+        await drain(env)
+        r = await env.client.post("/auth2/account/verify", headers=auth_headers(tokens, dev),
+                                  json={"challenge_id": r.json()["challenge_id"], "code": "000000"})
+        assert r.status_code >= 400
+        async with env.factory() as db:
+            held = (await db.execute(select(User).where(User.phone_e164 == PHONE2))).scalar_one()
+        assert held.phone_verified_at is None and held.id != (await _user(env)).id
+
+    async def test_reclaimed_account_stays_behind_verification(self, env):
+        from app.domain.services import auth2_service as a2
+        await _signup(env, DeviceKey())
+        squatter = await _user(env)
+        await _reset_from(env, DeviceKey())
+        async with env.factory() as db:
+            old = await db.get(User, squatter.id)
+            assert a2.verification_pending(old), "no paid section without its own number"
+

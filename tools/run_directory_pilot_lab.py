@@ -546,7 +546,7 @@ def main():
             name, _, value = line.partition("=")
             name = name.strip()
             if re.fullmatch(r"WHATSAPP_[A-Z_]+|META_[A-Z_]+|SMS_[A-Z_]+|APPLE_[A-Z_]+"
-                            r"|TAWKED_[A-Z_]+|MSGPLUS_[A-Z_]+",
+                            r"|TAWKED_[A-Z_]+|MSGPLUS_[A-Z_]+|SMSTO_[A-Z_]+",
                             name) and value.strip():
                 env[name] = value.strip()
         env.setdefault("HTTPS_PROXY", "http://127.0.0.1:18990")

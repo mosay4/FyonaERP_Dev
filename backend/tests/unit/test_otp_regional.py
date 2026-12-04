@@ -50,21 +50,32 @@ def http():
 
 class TestRouting:
     def test_each_country_goes_to_its_provider(self, keys):
+        """Owner, 04-12: SMS per country, never another provider."""
         r = SmsRouter()
-        assert r.route(SA) == (r.saudi, False)   # Tawked only, never SMS.to
-        assert r.route(SY) == (r.syria, True)
-        assert r.route(YE) == (r.local, True)
-        assert r.route(UK) == (r.world, False)
+        assert r.route(SA) == (r.saudi, False)   # Tawked only
+        assert r.route(SY) == (r.syria, False)   # MsgPlus only
+        assert r.route(YE) == (r.local, False)   # Quick Connect only
+        assert r.route(UK) == (r.world, False)   # SMS.to international
         w = WhatsAppRouter()
-        assert w.for_number(SA) is w.saudi
-        for other in (SY, YE, UK):
-            assert w.for_number(other) is w.meta
+        for number in (SA, SY, YE, UK):         # WhatsApp: SMS.to Verify, all
+            assert isinstance(w.for_number(number), regional.SmsToVerifyWhatsApp)
 
-    def test_saudi_stays_on_the_current_path_until_tawked_is_on(self, keys, monkeypatch):
+    async def test_saudi_sms_waits_for_tawked_never_a_substitute(self, keys, http,
+                                                                 monkeypatch):
         monkeypatch.setattr(settings, "TAWKED_SMS_ENABLED", False)
-        r, w = SmsRouter(), WhatsAppRouter()
-        assert r.route(SA) == (r.world, False)
-        assert w.for_number(SA) is w.meta
+        http.box["handler"] = lambda req: httpx.Response(200, json={"message_id": "x"})
+        result = await SmsRouter().send_code(to_e164=SA, code="123456", locale="ar")
+        assert not result.ok and result.error_code == "saudi_sms_not_configured"
+        assert http.seen == []  # no SMS.to, no one else
+
+    def test_routing_table_reports_readiness(self, keys, monkeypatch):
+        monkeypatch.setattr(settings, "TAWKED_SMS_ENABLED", False)
+        monkeypatch.setattr(settings, "SMSTO_VERIFY_GUID", None)
+        t = providers.routing_table()
+        assert t["saudi"]["sms"] == "tawked_verify" and t["saudi"]["sms_ready"] is False
+        assert t["syria"]["sms_ready"] and t["yemen"]["sms_ready"] and t["world"]["sms_ready"]
+        assert all(row["whatsapp"] == "smsto_verify_whatsapp" and not row["whatsapp_ready"]
+                   for row in t.values())
 
     async def test_saudi_failure_never_goes_to_another_provider(self, keys, http):
         http.box["handler"] = lambda req: httpx.Response(
@@ -73,15 +84,166 @@ class TestRouting:
         assert not result.ok and result.error_code == "tawked_account_not_active"
         assert {req.url.host for req in http.seen} == {"tawked.com"}
 
-    async def test_syria_failure_falls_back_to_smsto(self, keys, http):
+    async def test_syria_failure_never_goes_to_smsto(self, keys, http):
+        """Owner, 04-12: Syria SMS is MsgPlus only (no balance → a real failure)."""
         def handler(req):
             if req.url.host == "sms.msgplus.tech":
                 return httpx.Response(402, json={"success": False, "message": "no balance"})
             return httpx.Response(200, json={"success": True, "message_id": "s1"})
         http.box["handler"] = handler
         result = await SmsRouter().send_code(to_e164=SY, code="123456", locale="ar")
-        assert result.ok and result.message_id == "s1"
-        assert [req.url.host for req in http.seen] == ["sms.msgplus.tech", "api.sms.to"]
+        assert not result.ok
+        assert [req.url.host for req in http.seen] == ["sms.msgplus.tech"]
+
+
+class TestSmsToVerify:
+    """WhatsApp for every country through the SMS.to Verify API (owner, 04-12)."""
+
+    @pytest.fixture()
+    def app(self, keys, monkeypatch):
+        monkeypatch.setattr(settings, "SMSTO_VERIFY_GUID", "guid-test-1")
+
+    async def test_sends_our_code_whatsapp_only_no_smsto_fallback(self, app, http):
+        http.box["handler"] = lambda req: httpx.Response(200, json={
+            "success": True, "message": "queued", "data": {"trackingId": "trk-1"}})
+        result = await regional.SmsToVerifyWhatsApp().send_code(
+            to_e164=SA, code="482913", locale="ar")
+        assert result.ok and result.message_id == "stv:trk-1"
+        req = http.seen[0]
+        assert str(req.url) == "https://verifyapi.sms.to/api/v1/verifications/create"
+        assert req.headers["authorization"] == "Bearer smsto_test_x"
+        body = json.loads(req.content)
+        assert body["guid"] == "guid-test-1" and body["recipient"] == SA
+        assert body["code"] == "482913", "one code: ours, whatever channel carries it"
+        assert [c["channel"] for c in body["channels"]] == ["whatsapp"], \
+            "SMS.to must never send its own SMS: the country's provider does"
+        assert "message_language" not in body  # Arabic: the app's default template
+
+    async def test_any_refusal_lets_the_country_sms_take_over(self, app, http):
+        for status, payload in ((402, {"success": False, "message": "Insufficient balance"}),
+                                (422, {"success": False, "message": "Validation failed"}),
+                                (401, {"success": False, "message": "Invalid API Key"})):
+            http.box["handler"] = lambda req, s=status, p=payload: httpx.Response(s, json=p)
+            result = await regional.SmsToVerifyWhatsApp().send_code(
+                to_e164=UK, code="1", locale="en")
+            assert not result.ok and result.permanent
+            assert result.error_code == f"smsto_wa_http_{status}"
+            assert providers.sms_fallback_allowed(result.error_code)
+        http.box["handler"] = lambda req: httpx.Response(503, json={})
+        result = await regional.SmsToVerifyWhatsApp().send_code(to_e164=UK, code="1", locale="en")
+        assert not result.ok and not result.permanent  # outage: retried first
+        assert providers.sms_fallback_allowed("smsto_wa_not_configured")
+
+    async def test_accepted_is_not_delivered(self, app, http):
+        """Delivery truth: only SMS.to's channel status says delivered."""
+        def details(channels, status="active", reason=None):
+            return httpx.Response(200, json={"success": True, "data": {
+                "verification_id": "trk-1", "status": status, "failed_reason": reason,
+                "attempted_channels": channels}})
+        answers = iter([
+            details([]),
+            details([{"channel": "whatsapp", "status": "DELIVERED"}]),
+            details([{"channel": "whatsapp", "status": "SEEN"}]),
+            details([{"channel": "whatsapp", "status": "FAILED"}], "failed", "no_whatsapp"),
+            details([], "expired"),
+            httpx.Response(404, json={}),
+        ])
+        http.box["handler"] = lambda req: next(answers)
+        p = regional.SmsToVerifyWhatsApp()
+        assert await p.fetch_status("stv:trk-1") == ("accepted", None)
+        assert await p.fetch_status("stv:trk-1") == ("delivered", None)
+        assert await p.fetch_status("stv:trk-1") == ("read", None)
+        assert await p.fetch_status("stv:trk-1") == ("failed", "smsto_wa_no_whatsapp")
+        assert await p.fetch_status("stv:trk-1") == ("failed", "smsto_wa_expired")
+        assert await p.fetch_status("stv:trk-1") is None
+        assert str(http.seen[0].url) == "https://verifyapi.sms.to/api/v1/verifications/trk-1"
+        assert await p.fetch_status("tkv:other") is None  # not ours: no call
+        assert len(http.seen) == 6
+
+    async def test_not_configured_without_the_application(self, keys, monkeypatch):
+        monkeypatch.setattr(settings, "SMSTO_VERIFY_GUID", None)
+        assert not regional.SmsToVerifyWhatsApp().configured()
+
+
+class TestCountryFlow:
+    """Engine + real routers, only the network is fake: WhatsApp (SMS.to)
+    fails → the right country's SMS, one code, one paid SMS at most."""
+
+    @pytest.fixture()
+    def net(self, env, keys, http, no_meta_receipts, monkeypatch):
+        monkeypatch.setattr(settings, "SMSTO_VERIFY_GUID", "guid-test-1")
+        monkeypatch.setattr(settings, "TAWKED_SMS_ENABLED", True)
+        state = {"wa": "FAILED"}
+
+        def handler(req):
+            host, path = req.url.host, req.url.path
+            if host == "verifyapi.sms.to" and path.endswith("/create"):
+                return httpx.Response(200, json={"success": True, "data": {"trackingId": "t1"}})
+            if host == "verifyapi.sms.to":
+                return httpx.Response(200, json={"success": True, "data": {
+                    "status": "active", "attempted_channels": [
+                        {"channel": "whatsapp", "status": state["wa"]}]}})
+            if host == "tawked.com":
+                return httpx.Response(200, json={"id": "v1", "status": "pending"})
+            if host == "sms.msgplus.tech":
+                return httpx.Response(200, json={"success": True, "data": {"id": 77}})
+            if host == "quickconnect-ye.com" or "quickconnect" in host:
+                return httpx.Response(201, json={"success": True, "data": {"id": "q1"}})
+            if host == "api.sms.to":
+                return httpx.Response(200, json={"success": True, "message_id": "w1"})
+            return httpx.Response(404, json={})
+        http.box["handler"] = handler
+        providers.reset_defaults()
+        yield type("Net", (), {"http": http, "state": state})
+        providers.reset_defaults()
+
+    @pytest.mark.parametrize("phone,sms_host", [
+        (SA, "tawked.com"), (SY, "sms.msgplus.tech"), (UK, "api.sms.to")])
+    async def test_whatsapp_failed_goes_to_the_country_sms(self, env, net, phone, sms_host):
+        cid = await _start(env, phone=phone)
+        await drain(env)
+        env.clock.advance(settings.AUTH_OTP_DELIVERY_DEADLINE_SECONDS + 1)
+        await drain(env)
+        ch = await _ch(env, cid)
+        assert ch.wa_status == "failed" and ch.sms_sent
+        sms_calls = [r for r in net.http.seen if r.url.host != "verifyapi.sms.to"]
+        assert [r.url.host for r in sms_calls] == [sms_host], "exactly one SMS, right provider"
+        create = json.loads(next(r for r in net.http.seen
+                                 if r.url.path.endswith("/create")).content)
+        if sms_host != "tawked.com":  # Tawked Verify makes its own code
+            assert create["code"] in sms_calls[0].content.decode(), "the same code"
+
+    async def test_yemen_whatsapp_failed_goes_to_quickconnect(self, env, net):
+        cid = await _start(env, phone=YE)
+        await drain(env)
+        env.clock.advance(settings.AUTH_OTP_DELIVERY_DEADLINE_SECONDS + 1)
+        await drain(env)
+        ch = await _ch(env, cid)
+        assert ch.sms_sent
+        hosts = [r.url.host for r in net.http.seen if r.url.host != "verifyapi.sms.to"]
+        assert len(hosts) == 1 and hosts[0] not in ("api.sms.to", "tawked.com",
+                                                    "sms.msgplus.tech")
+
+    async def test_whatsapp_delivered_means_no_paid_sms(self, env, net):
+        net.state["wa"] = "DELIVERED"
+        cid = await _start(env, phone=UK)
+        await drain(env)
+        env.clock.advance(settings.AUTH_OTP_DELIVERY_DEADLINE_SECONDS + 1)
+        await drain(env)
+        ch = await _ch(env, cid)
+        assert ch.status == "delivered" and not ch.sms_sent
+        assert {r.url.host for r in net.http.seen} == {"verifyapi.sms.to"}
+
+    async def test_saudi_sms_not_approved_yet_sends_nothing_elsewhere(self, env, net,
+                                                                     monkeypatch):
+        monkeypatch.setattr(settings, "TAWKED_SMS_ENABLED", False)
+        cid = await _start(env, phone=SA)
+        await drain(env)
+        env.clock.advance(settings.AUTH_OTP_DELIVERY_DEADLINE_SECONDS + 1)
+        await drain(env)
+        ch = await _ch(env, cid)
+        assert ch.sms_status == "failed"
+        assert {r.url.host for r in net.http.seen} == {"verifyapi.sms.to"}
 
 
 class TestTawked:
@@ -277,13 +439,13 @@ class TestEngine:
 
     async def test_saudi_without_whatsapp_set_up_gets_the_sms(self, env, keys,
                                                               no_meta_receipts, monkeypatch):
-        monkeypatch.setattr(settings, "TAWKED_WA_TEMPLATE", None)
-        providers.register(WhatsAppRouter(meta=env.wa))
+        monkeypatch.setattr(settings, "SMSTO_VERIFY_GUID", None)
+        providers.register(WhatsAppRouter())  # SMS.to Verify app not made yet
         cid = await _start(env)
         await drain(env)
         ch = await _ch(env, cid)
-        assert env.wa.sent == []  # Meta is never used for a Saudi number
-        assert ch.wa_error_code == "tawked_not_configured"
+        assert env.wa.sent == []
+        assert ch.wa_error_code == "smsto_wa_not_configured"
         assert ch.sms_sent and len(env.sms.sent) == 1
 
     async def test_the_tawked_code_and_our_code_are_both_accepted(self, env,

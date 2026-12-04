@@ -26,21 +26,23 @@ def test_yemen_goes_to_quickconnect_and_world_to_smsto():
     local, world = Fake(), Fake()
     router = SmsRouter(local, world)
     assert _send(router, "+967771234567").ok
-    assert _send(router, "+966501234567").ok
+    assert _send(router, "+447700900123").ok
     assert local.calls == ["+967771234567"]
-    assert world.calls == ["+966501234567"]
+    assert world.calls == ["+447700900123"]
 
 
-def test_quickconnect_failure_falls_back_to_smsto():
+def test_quickconnect_failure_never_goes_to_smsto():
+    """Owner, 04-12: Yemen SMS is Quick Connect only."""
     local, world = Fake(ok=False), Fake()
-    assert _send(SmsRouter(local, world), "+967771234567").ok
-    assert local.calls and world.calls == ["+967771234567"]
+    assert not _send(SmsRouter(local, world), "+967771234567").ok
+    assert local.calls and world.calls == []
 
 
-def test_unconfigured_quickconnect_keeps_smsto_for_yemen():
+def test_unconfigured_quickconnect_has_no_substitute_for_yemen():
     local, world = Fake(configured=False), Fake()
-    assert _send(SmsRouter(local, world), "+967771234567").ok
-    assert local.calls == [] and world.calls == ["+967771234567"]
+    result = _send(SmsRouter(local, world), "+967771234567")
+    assert not result.ok and result.error_code == "yemen_sms_not_configured"
+    assert local.calls == [] and world.calls == []
 
 
 def test_quickconnect_payload_uses_national_number():

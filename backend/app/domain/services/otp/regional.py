@@ -285,3 +285,117 @@ class MsgPlusProvider:
             if bad > 0:
                 return "failed", "msgplus_failed"
         return None
+
+
+# ── SMS.to Verify API: WhatsApp for every country (owner, 04-12) ──
+SMSTO_VERIFY = "stv:"
+
+
+def _smsto_headers() -> dict:
+    return {"Authorization": f"Bearer {settings.SMS_TO_API_KEY}",
+            "Accept": "application/json", "Content-Type": "application/json"}
+
+
+def _smsto_verify_url(path: str) -> str:
+    return f"{settings.SMSTO_VERIFY_BASE_URL.rstrip('/')}/{path.lstrip('/')}"
+
+
+# attempted_channels[].status → our WhatsApp status words.
+_SMSTO_CHANNEL = {"delivered": "delivered", "seen": "read",
+                  "failed": "failed", "rejected": "failed", "expired": "failed"}
+_SMSTO_FINAL_FAILED = frozenset({"failed", "rejected", "expired", "cancelled"})
+
+
+class SmsToVerifyWhatsApp:
+    """WhatsApp through the SMS.to Verify API, carrying OUR code (the
+    ``code`` field: one code per challenge, whatever channel delivers it,
+    checked by our server). The verification lists WhatsApp ONLY: SMS.to
+    never falls back to its own SMS — the country's SMS provider does that
+    (Tawked / Quick Connect / MsgPlus / SMS.to international) when WhatsApp
+    really failed or its delivery deadline passed undelivered.
+
+    SMS.to documents no webhook signature, so its status is READ from the
+    API (authenticated) at the deadline instead of trusted from a callback.
+    """
+    name = "smsto_verify_whatsapp"
+    channel = "whatsapp"
+    # No Verify application yet: the code goes by the country's SMS at once.
+    unconfigured_code = "smsto_wa_not_configured"
+
+    def configured(self) -> bool:
+        return bool(settings.SMS_TO_API_KEY and settings.SMSTO_VERIFY_GUID
+                    and settings.SMSTO_VERIFY_WHATSAPP_ENABLED)
+
+    @staticmethod
+    def build_payload(to_e164: str, code: str, locale: str,
+                      reference: Optional[str] = None) -> dict:
+        payload = {
+            "guid": settings.SMSTO_VERIFY_GUID,
+            "recipient": "+" + digits(to_e164),
+            "code": code,
+            "channels": [{"channel": "whatsapp", "priority": 1,
+                          "expiry_time": int(settings.AUTH_OTP_TTL_SECONDS)}],
+        }
+        if reference:
+            payload["reference"] = reference
+        if _lang(locale) == "en":
+            payload["message_language"] = "en"  # Arabic: the application's default template
+        return payload
+
+    async def send_code(self, *, to_e164: str, code: str, locale: str,
+                        callback_url: Optional[str] = None, **_ignored) -> object:
+        if not self.configured():
+            return _result(ok=False, error_code="not_configured", permanent=True)
+        try:
+            resp = await outbound_http.request(
+                "POST", _smsto_verify_url("verifications/create"), idempotent=False,
+                label="smsto_verify", headers=_smsto_headers(),
+                json=self.build_payload(to_e164, code, locale))
+        except outbound_http.OutboundError as exc:
+            return _result(ok=False, error_code=f"transport_{exc.kind}",
+                           permanent=exc.kind == "unconfirmed")
+        data = _json(resp)
+        body = _inner(data)
+        tracking = body.get("trackingId") or body.get("tracking_id") or body.get("id")
+        if 200 <= resp.status_code < 300 and data.get("success") is not False and tracking:
+            logger.info("smsto_wa_accepted", to=mask_e164(to_e164))
+            return _result(ok=True, message_id=f"{SMSTO_VERIFY}{tracking}")
+        transient = resp.status_code >= 500 or resp.status_code == 429
+        title = str(data.get("message") or "")[:200]
+        logger.warning("smsto_wa_failed", to=mask_e164(to_e164), http=resp.status_code)
+        # Any refusal (no WhatsApp, balance, validation) → the country's SMS.
+        return _result(ok=False, error_code=f"smsto_wa_http_{resp.status_code}",
+                       error_title=title, permanent=not transient)
+
+    async def fetch_status(self, message_id: str) -> Optional[tuple[str, Optional[str]]]:
+        """The verification's real WhatsApp status, read from SMS.to:
+        DELIVERED → delivered, SEEN → read, FAILED/REJECTED/EXPIRED (or the
+        whole verification failed) → failed; anything else → still accepted."""
+        if not (message_id or "").startswith(SMSTO_VERIFY) or not settings.SMS_TO_API_KEY:
+            return None
+        vid = message_id[len(SMSTO_VERIFY):]
+        try:
+            resp = await outbound_http.request(
+                "GET", _smsto_verify_url(f"verifications/{vid}"), idempotent=True,
+                label="smsto_verify_status", headers=_smsto_headers())
+        except outbound_http.OutboundError:
+            return None
+        if resp.status_code != 200:
+            return None
+        body = _inner(_json(resp))
+        seen = None
+        for att in body.get("attempted_channels") or []:
+            if not isinstance(att, dict) or str(att.get("channel") or "").lower() != "whatsapp":
+                continue
+            mapped = _SMSTO_CHANNEL.get(str(att.get("status") or "").lower())
+            if mapped == "read" or (mapped == "delivered" and seen != "read"):
+                seen = mapped
+            elif mapped == "failed" and seen is None:
+                seen = "failed"
+        if seen in ("delivered", "read"):
+            return seen, None
+        overall = str(body.get("status") or "").lower()
+        if seen == "failed" or overall in _SMSTO_FINAL_FAILED:
+            reason = str(body.get("failed_reason") or overall or "failed")[:40]
+            return "failed", f"smsto_wa_{reason}"
+        return "accepted", None

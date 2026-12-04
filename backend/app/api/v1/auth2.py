@@ -1373,8 +1373,10 @@ async def account_verify_start(body: AccountVerifyStartIn, request: Request,
         if body.channel not in ("whatsapp", "sms"):
             raise OtpError("channel_not_allowed")
         info = a2.normalize(body.phone_e164 or user.phone_e164)
-        if info.e164 != user.phone_e164 and await a2.phone_in_use(db, info.e164,
-                                                                   except_user=user_id):
+        if (info.e164 != user.phone_e164
+                and await a2.phone_in_use(db, info.e164, except_user=user_id)
+                and await a2.unverified_holder(db, info.e164, except_user=user_id) is None):
+            # A verified (or older) account owns it: never taken over.
             raise AuthError("phone_taken", 409)
         ch = await engine.start(
             db, purpose="account_verify", phone_e164=info.e164, channel="whatsapp",
@@ -1402,7 +1404,14 @@ async def account_verify(body: AccountVerifyIn, request: Request,
                                                  purposes={"account_verify"})
         info = a2.normalize(phone)
         if await a2.phone_in_use(db, info.e164, except_user=user_id):
-            raise AuthError("phone_taken", 409)
+            holder = await a2.unverified_holder(db, info.e164, except_user=user_id)
+            if holder is None:
+                raise AuthError("phone_taken", 409)
+            # The code reached this number: it is this account's, not the
+            # one that only typed it in (that one keeps its own data).
+            await a2.release_number(db, _svc(db), holder, a2.utcnow())
+            await _notify_user(db, holder.id, "تم استرداد رقم الهاتف",
+                               "أثبت صاحب الرقم ملكيته، فأُزيل من هذا الحساب. وثّق رقمك لاستخدام حسابك.")
         user = await db.get(User, user_id)
         corrected = info.e164 != user.phone_e164
         a2.apply_verified_phone(user, info, a2.utcnow())
@@ -1465,6 +1474,21 @@ async def password_reset(body: ResetIn, request: Request, db: AsyncSession = Dep
         # Whole seconds: access tokens carry a whole-second «iat», so the
         # session issued just below must not count as older than the reset.
         now = a2.utcnow().replace(microsecond=0)
+        reclaimed = False
+        if a2.verification_pending(user) and _phone and _phone == user.phone_e164:
+            existing = await a2.get_device(db, user.id, dev["id"]) if dev else None
+            same_device = bool(a2.device_is_trusted(existing) and dev
+                               and existing.key_fingerprint == dev.get("key_fp"))
+            if not same_device:
+                # The number's real owner, not the one who typed it in: a
+                # new empty account, the other's data stays theirs (04-12).
+                old = user
+                user = await a2.reclaim_number(
+                    db, _svc(db), old, info=a2.normalize(_phone),
+                    password_hash=hash_password(body.new_password), locale=ch.locale, now=now)
+                await _notify_user(db, old.id, "تم استرداد رقم الهاتف",
+                                   "أثبت صاحب الرقم ملكيته، فأُزيل من هذا الحساب. وثّق رقمك لاستخدام حسابك.")
+                reclaimed = True
         user.password_hash = hash_password(body.new_password)
         user.tokens_valid_after = now
         if user.phone_verified_at is None and _phone and _phone == user.phone_e164:
@@ -1475,6 +1499,8 @@ async def password_reset(body: ResetIn, request: Request, db: AsyncSession = Dep
                            "تم تعيين كلمة مرور جديدة لحسابك وتسجيل الخروج من جميع الأجهزة.")
         out = {"ok": True, "message_ar": "تم تعيين كلمة المرور. سجّل الدخول من جديد",
                "message_en": "Password updated. Please sign in again."}
+        if reclaimed:
+            out["reclaimed"] = True
         if signs_in:
             # The code reached this account's phone and this device asked for
             # it: that is the new-device check already. It signs in now.

@@ -205,6 +205,12 @@ class Settings(BaseSettings):
     # Key only in the server's private provider env file.
     TAWKED_API_KEY: Optional[str] = None
     TAWKED_BASE_URL: str = "https://tawked.com/v1"
+    # SMS.to Verify API: WhatsApp for every country (owner, 04-12). The
+    # application (WhatsApp channel + template) is made in the SMS.to console;
+    # its guid goes here. Same API key as SMS.to SMS (SMS_TO_API_KEY).
+    SMSTO_VERIFY_BASE_URL: str = "https://verifyapi.sms.to/api/v1"
+    SMSTO_VERIFY_GUID: Optional[str] = None
+    SMSTO_VERIFY_WHATSAPP_ENABLED: bool = True
     TAWKED_DIAL_CODES: str = "966"
     # Approved WhatsApp authentication template name (set once Meta approves
     # it in the Tawked console); unset = no Saudi WhatsApp, SMS straight away.
