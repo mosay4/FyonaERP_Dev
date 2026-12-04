@@ -243,12 +243,23 @@ async def select_branch(
     if user is None:
         raise HTTPException(status_code=403, detail="غير مصرح")
     target_org = data.organization_id or UUID(org_id)
+    target = await db.get(Organization, target_org)
+    # Paid Business, number not verified yet (owner, 04-12): no signed
+    # context until it is — the subscription itself is kept.
+    from ...domain.services import auth2_service as _a2
+    if (target_org == user.organization_id and _a2.verification_pending(user)
+            and "business" in _a2.paid_sections(target)):
+        raise HTTPException(status_code=403, detail={
+            "code": "phone_verification_required",
+            "message": "وثّق رقم هاتفك لتفعيل اشتراكك",
+            "message_en": "Verify your phone number to activate your subscription.",
+        })
     allowed_ids = await access.effective_branch_ids(db, target_org, user_id)
     if not allowed_ids:
         raise HTTPException(status_code=403,
                             detail="لا تملك صلاحية الوصول إلى فروع هذه الشركة")
     from ...domain.services.merchant_subscription_service import owner_subscription_fields
-    subscription = owner_subscription_fields(await db.get(Organization, target_org))
+    subscription = owner_subscription_fields(target)
     if data.all:
         if not await access.can_view_all(db, target_org, user_id):
             raise HTTPException(status_code=403,

@@ -67,6 +67,8 @@ logger = get_logger("auth2_api")
 VERIFICATION_TTL = 600
 SOCIAL_SESSION_TTL = 900
 
+# New accounts per network address (signup sends no message, owner 04-12).
+_register_limiter = RateLimiter(requests=10, window_seconds=3600, key_prefix="rl_auth2_reg")
 _password_limiter = RateLimiter(
     requests=max(settings.AUTH_PASSWORD_MAX_FAILURES_PER_15MIN, 1),
     window_seconds=900, key_prefix="rl_auth2_pw")
@@ -146,6 +148,26 @@ class RegisterStartIn(BaseModel):
     locale: Optional[str] = None
 
 
+class RegisterIn(RegisterStartIn):
+    nonce: Optional[str] = None
+    signature: Optional[str] = None
+
+
+class AccountVerifyStartIn(BaseModel):
+    # A corrected number (the paid account keeps its subscription).
+    phone_e164: Optional[str] = None
+    channel: str = "whatsapp"
+    nonce: Optional[str] = None
+    signature: Optional[str] = None
+    idempotency_key: Optional[str] = Field(default=None, max_length=100)
+    locale: Optional[str] = None
+
+
+class AccountVerifyIn(BaseModel):
+    challenge_id: str
+    code: str
+
+
 class ChallengeIn(BaseModel):
     challenge_id: str
 
@@ -196,6 +218,11 @@ class SocialPhoneStartIn(BaseModel):
     idempotency_key: Optional[str] = Field(default=None, max_length=100)
     full_name: Optional[str] = None
     locale: Optional[str] = None
+
+
+class SocialPhoneCompleteIn(SocialPhoneStartIn):
+    nonce: Optional[str] = None
+    signature: Optional[str] = None
 
 
 class SocialLinkIn(BaseModel):
@@ -392,6 +419,42 @@ async def register_start(body: RegisterStartIn, request: Request,
         _raise(err)
 
 
+@router.post("/register")
+async def register(body: RegisterIn, request: Request, db: AsyncSession = Depends(get_db)):
+    """Create the account WITHOUT a code (owner, 04-12): no message for
+    browsing plans. The number is verified once a paid subscription is
+    confirmed (/account/verify)."""
+    try:
+        name = a2.check_name(body.full_name)
+        a2.check_password_policy(body.password)
+        if body.password_confirm is not None and body.password_confirm != body.password:
+            raise AuthError("weak_password", extra={"reason": "mismatch"})
+        info = a2.normalize(body.phone_e164)
+        dev = a2.parse_device(body.device.model_dump())
+        await _proof(db, public_key=dev["public_key"], device_id=dev["id"],
+                     purpose="register", nonce=body.nonce, signature=body.signature)
+        try:
+            await _register_limiter.check(_ip(request) or "unknown")
+        except HTTPException:
+            raise AuthError("rate_limited", 429, retry_after=3600)
+        if await a2.phone_in_use(db, info.e164):
+            raise AuthError("phone_taken", 409, extra={"hint": "login"})
+        try:
+            user = await a2.create_account(
+                db, _svc(db), full_name=name, info=info,
+                password_hash=hash_password(body.password),
+                locale=_locale(request, body.locale), auth_provider="phone",
+                phone_verified=False)
+        except IntegrityError:
+            raise AuthError("phone_taken", 409, extra={"hint": "login"})
+        device = await a2.trust_device(db, user.id, dev, ip=_ip(request))
+        out = await _issue(db, request, user, device)
+        out["phone_verified"] = False
+        return out
+    except (AuthError, OtpError) as err:
+        _raise(err)
+
+
 @router.post("/otp/status")
 async def otp_status(body: ChallengeIn, db: AsyncSession = Depends(get_db)):
     ch = await engine.get(db, body.challenge_id)
@@ -410,8 +473,8 @@ async def otp_resend(body: ResendIn, db: AsyncSession = Depends(get_db)):
         if ch.purpose == "new_device" and ch.user_id:
             has_trusted = any(d.device_id != ch.device_id
                               for d in await a2.trusted_devices(db, ch.user_id))
-        if body.channel == "sms" and ch.purpose == "new_device":
-            raise OtpError("sms_not_allowed", 409)
+        # A new device may get an SMS only LAST (engine.can_request_sms:
+        # after WhatsApp and one retry), owner 04-12.
         ch = await engine.resend(db, ch, body.channel, has_trusted_device=has_trusted)
         return await _otp_started(db, ch)
     except (AuthError, OtpError) as err:
@@ -487,6 +550,16 @@ async def login(body: LoginIn, request: Request, db: AsyncSession = Depends(get_
                     setattr(existing, field, dev[field])
             existing.last_ip = _ip(request)
             return await _issue(db, request, user, existing)
+        if (a2.verification_pending(user) and body.signature and await device_proof.check_proof(
+                db, public_key_b64=dev["public_key"], device_id=dev["id"], purpose="login",
+                nonce=body.nonce, signature=body.signature)):
+            # The number is not proven yet: a code to it would prove nothing
+            # and cost a message (owner, 04-12). The other devices are told.
+            device = await a2.trust_device(db, user.id, dev, ip=_ip(request))
+            result = await _issue(db, request, user, device)
+            await _notify_user(db, user.id, "تسجيل دخول من جهاز جديد",
+                               f"تم تسجيل الدخول إلى حسابك من جهاز جديد ({device.name or device.model or ''}).")
+            return result
         logger.info("auth2_login_needs_verification", user_id=str(user.id))
         return await _needs_verification(db, user, dev, "password")
     except (AuthError, OtpError) as err:
@@ -595,6 +668,16 @@ async def social(body: SocialIn, request: Request, db: AsyncSession = Depends(ge
                         existing.public_key, body.nonce or "", dev["id"], "social",
                         body.signature)):
                 return await _issue(db, request, user, existing)
+            if (a2.verification_pending(user) and body.signature
+                    and device_proof.verify_signature(dev["public_key"], body.nonce or "",
+                                                      dev["id"], "social", body.signature)):
+                # Number not proven yet: the provider's sign-in is the check;
+                # a code would cost a message and prove nothing (owner, 04-12).
+                device = await a2.trust_device(db, user.id, dev, ip=_ip(request))
+                result = await _issue(db, request, user, device)
+                await _notify_user(db, user.id, "تسجيل دخول من جهاز جديد",
+                                   f"تم تسجيل الدخول إلى حسابك من جهاز جديد ({device.name or device.model or ''}).")
+                return result
             return await _needs_verification(db, user, dev, ident.provider)
         name = None
         if body.full_name:
@@ -644,6 +727,55 @@ async def social_phone_start(body: SocialPhoneStartIn, request: Request,
             ip=_ip(request), sms_hash=_sms_hash(request), device_id=tok["dev"]["id"], idempotency_key=body.idempotency_key,
             payload=payload, country=info.country)
         return await _otp_started(db, ch)
+    except (AuthError, OtpError) as err:
+        _raise(err)
+
+
+@router.post("/social/phone/complete")
+async def social_phone_complete(body: SocialPhoneCompleteIn, request: Request,
+                                db: AsyncSession = Depends(get_db)):
+    """First Google / Apple sign-in: the phone completes the account WITHOUT
+    a code (owner, 04-12); it is verified after a paid subscription."""
+    try:
+        tok = a2.read_token("social_session", body.social_session)
+        dev = tok["dev"]
+        await _proof(db, public_key=dev["public_key"], device_id=dev["id"],
+                     purpose="social_phone_verify", nonce=body.nonce, signature=body.signature)
+        name = tok.get("name")
+        if body.full_name:
+            name = a2.check_name(body.full_name)
+        if not name:
+            raise AuthError("invalid_name")
+        info = a2.normalize(body.phone_e164)
+        try:
+            await _register_limiter.check(_ip(request) or "unknown")
+        except HTTPException:
+            raise AuthError("rate_limited", 429, retry_after=3600)
+        if await a2.phone_in_use(db, info.e164):
+            raise AuthError("phone_taken", 409, extra={"hint": "login_then_link"})
+        linked = (await db.execute(select(AuthIdentity.id).where(
+            AuthIdentity.provider == tok["provider"],
+            AuthIdentity.subject == tok["subject"]))).first()
+        if linked:
+            raise AuthError("identity_linked", 409)
+        try:
+            user = await a2.create_account(
+                db, _svc(db), full_name=name, info=info, password_hash=None,
+                locale=_locale(request, body.locale), auth_provider=tok["provider"],
+                email=tok.get("email"), email_verified=bool(tok.get("email_verified")),
+                phone_verified=False)
+            db.add(AuthIdentity(user_id=user.id, provider=tok["provider"],
+                                subject=tok["subject"], email=tok.get("email"),
+                                email_verified=bool(tok.get("email_verified")),
+                                is_private_email=bool(tok.get("private")),
+                                refresh_token_enc=tok.get("rt"), last_login_at=a2.utcnow()))
+            await db.flush()
+        except IntegrityError:
+            raise AuthError("identity_linked", 409)
+        device = await a2.trust_device(db, user.id, dev, ip=_ip(request))
+        out = await _issue(db, request, user, device)
+        out["phone_verified"] = False
+        return out
     except (AuthError, OtpError) as err:
         _raise(err)
 
@@ -1197,6 +1329,97 @@ async def phone_change_verify(body: PhoneChangeVerifyIn, request: Request,
         _raise(err)
 
 
+# ── Account verification after payment (owner, 04-12) ──
+async def _verification_state(db: AsyncSession, user: User) -> dict:
+    from app.domain.entities.auth_entities import Organization
+
+    org = await db.get(Organization, user.organization_id) if user.organization_id else None
+    paid = a2.paid_sections(org)
+    pending = a2.verification_pending(user)
+    return {"verified": not pending, "required": bool(pending and paid),
+            "paid_sections": sorted(paid), "phone_e164": user.phone_e164}
+
+
+@router.get("/account/verification")
+async def account_verification(request: Request,
+                               user_id: UUID = Depends(get_current_user_uuid),
+                               sid: Optional[UUID] = Depends(get_current_session_id),
+                               db: AsyncSession = Depends(get_db)):
+    try:
+        await _caller(db, request, user_id, sid)
+        return await _verification_state(db, await db.get(User, user_id))
+    except (AuthError, OtpError) as err:
+        _raise(err)
+
+
+@router.post("/account/verify/start")
+async def account_verify_start(body: AccountVerifyStartIn, request: Request,
+                               user_id: UUID = Depends(get_current_user_uuid),
+                               sid: Optional[UUID] = Depends(get_current_session_id),
+                               db: AsyncSession = Depends(get_db)):
+    """One code to the account's number — or a corrected number — only once a
+    paid subscription is confirmed: no message is ever sent for a
+    non-subscriber, and a verified account is never asked again."""
+    try:
+        caller = await _caller(db, request, user_id, sid)
+        user = await db.get(User, user_id)
+        state = await _verification_state(db, user)
+        if state["verified"]:
+            raise AuthError("already_verified", 409)
+        if not state["required"]:
+            raise AuthError("verification_not_needed", 409)
+        await _proof(db, public_key=caller.public_key, device_id=caller.device_id,
+                     purpose="account_verify", nonce=body.nonce, signature=body.signature)
+        if body.channel not in ("whatsapp", "sms"):
+            raise OtpError("channel_not_allowed")
+        info = a2.normalize(body.phone_e164 or user.phone_e164)
+        if info.e164 != user.phone_e164 and await a2.phone_in_use(db, info.e164,
+                                                                   except_user=user_id):
+            raise AuthError("phone_taken", 409)
+        ch = await engine.start(
+            db, purpose="account_verify", phone_e164=info.e164, channel="whatsapp",
+            locale=_locale(request, body.locale or user.preferred_language), user_id=user_id,
+            ip=_ip(request), sms_hash=_sms_hash(request), device_id=caller.device_id,
+            idempotency_key=body.idempotency_key,
+            payload={"kind": "account_verify", "user_id": str(user_id)}, country=info.country)
+        return await _otp_started(db, ch)
+    except (AuthError, OtpError) as err:
+        _raise(err)
+
+
+@router.post("/account/verify")
+async def account_verify(body: AccountVerifyIn, request: Request,
+                         user_id: UUID = Depends(get_current_user_uuid),
+                         sid: Optional[UUID] = Depends(get_current_session_id),
+                         db: AsyncSession = Depends(get_db)):
+    try:
+        await _caller(db, request, user_id, sid)
+        _ch, payload = await _peek_payload(db, body.challenge_id, "account_verify",
+                                           "account_verify")
+        if payload.get("user_id") != str(user_id):
+            raise OtpError("otp_not_found", 404)
+        ch, payload, phone = await engine.verify(db, body.challenge_id, body.code,
+                                                 purposes={"account_verify"})
+        info = a2.normalize(phone)
+        if await a2.phone_in_use(db, info.e164, except_user=user_id):
+            raise AuthError("phone_taken", 409)
+        user = await db.get(User, user_id)
+        corrected = info.e164 != user.phone_e164
+        a2.apply_verified_phone(user, info, a2.utcnow())
+        await a2.release_unverified_phone(db, info.e164, user_id)
+        try:
+            await db.flush()
+        except IntegrityError:
+            raise AuthError("phone_taken", 409)
+        logger.info("auth2_account_verified", user_id=str(user_id), corrected=corrected)
+        svc = _svc(db)
+        org = await svc._org_repo.get_by_id(user.organization_id)
+        return {"verified": True, "corrected": corrected,
+                "user": (await svc.get_user_response(user, org)).model_dump()}
+    except (AuthError, OtpError) as err:
+        _raise(err)
+
+
 # ── Password reset ──
 @router.post("/password/forgot")
 async def password_forgot(body: ForgotIn, request: Request, db: AsyncSession = Depends(get_db)):
@@ -1244,6 +1467,9 @@ async def password_reset(body: ResetIn, request: Request, db: AsyncSession = Dep
         now = a2.utcnow().replace(microsecond=0)
         user.password_hash = hash_password(body.new_password)
         user.tokens_valid_after = now
+        if user.phone_verified_at is None and _phone and _phone == user.phone_e164:
+            # The code reached this number: it is the account's (owner, 04-12).
+            user.phone_verified_at = now
         await _svc(db)._session_repo.deactivate_all_for_user(user.id)
         await _notify_user(db, user.id, "تم تغيير كلمة المرور",
                            "تم تعيين كلمة مرور جديدة لحسابك وتسجيل الخروج من جميع الأجهزة.")

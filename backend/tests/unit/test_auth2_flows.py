@@ -541,6 +541,37 @@ class TestSocial:
             "device": DeviceKey().payload()})
         assert r.status_code == 202 and r.json()["needs_verification"]
 
+    async def test_google_first_time_completes_without_a_code(self, env, issuer):
+        """Owner, 04-12: no message at signup; verified after payment."""
+        dev = DeviceKey()
+        n = await nonce(env, dev)
+        r = await env.client.post("/auth2/social", json={
+            "provider": "google", "id_token": issuer.token(_google_claims(sub="g-9")),
+            "device": dev.payload(), "nonce": n, "signature": dev.sign(n, "social")})
+        session = r.json()["social_session"]
+        r = await env.client.post("/auth2/social/phone/complete", json={
+            "social_session": session, "phone_e164": PHONE,
+            **(await proof(env, DeviceKey(), "social_phone_verify"))})
+        assert r.status_code == 401  # another device's key
+        r = await env.client.post("/auth2/social/phone/complete", json={
+            "social_session": session, "phone_e164": PHONE,
+            **(await proof(env, dev, "social_phone_verify"))})
+        assert r.status_code == 200, r.text
+        assert r.json()["access_token"] and r.json()["phone_verified"] is False
+        await drain(env)
+        assert env.wa.sent == [] and env.sms.sent == []
+        async with env.factory() as db:
+            ident = (await db.execute(select(AuthIdentity))).scalar_one()
+            assert (ident.provider, ident.subject) == ("google", "g-9")
+        # Not paid yet: Google on a new device signs in, no code either.
+        other = DeviceKey()
+        n = await nonce(env, other)
+        r = await env.client.post("/auth2/social", json={
+            "provider": "google", "id_token": issuer.token(_google_claims(sub="g-9")),
+            "device": other.payload(), "nonce": n, "signature": other.sign(n, "social")})
+        assert r.status_code == 200 and r.json()["access_token"]
+        assert env.wa.sent == []
+
     async def test_social_phone_taken(self, env, issuer):
         await register(env, DeviceKey())
         r = await env.client.post("/auth2/social", json={

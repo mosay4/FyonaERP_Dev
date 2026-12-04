@@ -71,6 +71,11 @@ MESSAGES = {
                         "Enter your password or confirm from a trusted device."),
     "already_primary": ("هذا الجهاز هو الرئيسي بالفعل", "This device is already primary."),
     "gone": ("هذه الطريقة لم تعد مدعومة. حدّث التطبيق", "This method is no longer supported. Update the app."),
+    "rate_limited": ("تجاوزت عدد المحاولات المسموح. حاول لاحقاً",
+                     "Too many attempts. Please try again later."),
+    "verification_not_needed": ("توثيق الرقم يتم بعد تأكيد اشتراك مدفوع",
+                                "The number is verified once a paid subscription is confirmed."),
+    "already_verified": ("رقم هذا الحساب موثق بالفعل", "This account's number is already verified."),
 }
 
 
@@ -210,9 +215,47 @@ def apply_verified_phone(user: User, info: PhoneInfo, now: datetime) -> None:
     user.phone_updated_at = now
 
 
+def _since() -> Optional[datetime]:
+    raw = settings.AUTH_VERIFY_AFTER_PAYMENT_SINCE
+    if not raw:
+        return None
+    try:
+        value = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+
+
+def verification_pending(user: User) -> bool:
+    """The account signed up without a code (owner, 04-12) and its number is
+    not verified yet. Older accounts are never put back behind a code."""
+    if user is None or user.phone_verified_at is not None or not user.phone_e164:
+        return False
+    since = _since()
+    created = user.created_at
+    if since is None or created is None:
+        return False
+    if created.tzinfo is None:
+        created = created.replace(tzinfo=timezone.utc)
+    return created >= since
+
+
+def paid_sections(org) -> set[str]:
+    """Sections with a PAID subscription now (a trial is not one)."""
+    if org is None:
+        return set()
+    from app.domain.services.section_entitlements import active_subscriptions
+
+    active = active_subscriptions(org)
+    if "premium" in active:
+        return {"personal", "business"}
+    return {key for key in active if key in ("personal", "business")}
+
+
 async def create_account(db: AsyncSession, auth_service, *, full_name: str, info: PhoneInfo,
                          password_hash: Optional[str], locale: str, auth_provider: str,
-                         email: Optional[str] = None, email_verified: bool = False) -> User:
+                         email: Optional[str] = None, email_verified: bool = False,
+                         phone_verified: bool = True) -> User:
     now = utcnow()
     user_id = uuid4()
     base_slug = "".join(c for c in full_name.lower().replace(" ", "-") if c.isalnum() or c == "-")
@@ -229,7 +272,13 @@ async def create_account(db: AsyncSession, auth_service, *, full_name: str, info
                 email_verified=bool(use_email and email_verified),
                 preferred_language=locale, preferred_usage_mode="personal", status="active")
     apply_verified_phone(user, info, now)
-    await release_unverified_phone(db, info.e164, user_id)
+    if phone_verified:
+        await release_unverified_phone(db, info.e164, user_id)
+    else:
+        # Signed up without a code: the number is the account's sign-in name
+        # but not proven yet (verified after a paid subscription).
+        user.phone_verified_at = None
+    user.created_at = now
     db.add(user)
     await db.flush()
     await auth_service._create_default_roles(org)

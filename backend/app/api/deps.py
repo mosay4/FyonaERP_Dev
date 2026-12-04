@@ -609,6 +609,18 @@ async def require_maintenance_allowed(
                 require_merchant_subscription(org, trial_allowed=trial_allowed)
             detail = "اشتراك قسم الأعمال مطلوب" if section == "business" else "اشتراك القسم الشخصي مطلوب"
             raise HTTPException(status_code=403, detail=detail)
+        # Paid but the number not verified yet (owner, 04-12): the
+        # subscription stays; the section opens once the number is verified.
+        # Never bypassed from the app — only the account's own subscription
+        # counts (an employee works under the employer's).
+        from ..domain.services import auth2_service as _a2
+        if (effective_org_id == u.organization_id and _a2.verification_pending(u)
+                and section in _a2.paid_sections(org)):
+            raise HTTPException(status_code=403, detail={
+                "code": "phone_verification_required",
+                "message": "وثّق رقم هاتفك لتفعيل اشتراكك",
+                "message_en": "Verify your phone number to activate your subscription.",
+            })
     if not ctrl:
         return
     maint = ctrl.get("maintenance") or {}

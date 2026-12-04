@@ -354,10 +354,22 @@ def _plan_id_to_name(plan_id: int) -> str:
 @router.get("/status")
 async def get_status(
     org_id: str = Depends(get_current_org_id),
+    user_id: UUID = Depends(get_current_user_uuid),
     db: AsyncSession = Depends(get_db),
 ):
     org = await _get_org(org_id, db)
-    return ok(await _calc_status(org, db))
+    result = await _calc_status(org, db)
+    # Verification after payment (owner, 04-12), carried by the status the
+    # app already polls (no extra request).
+    from app.domain.services import auth2_service as _a2
+    user = await db.get(User, user_id)
+    pending = bool(user is not None and user.organization_id == org.id
+                   and _a2.verification_pending(user))
+    result["account_verification"] = {
+        "verified": not pending,
+        "required": bool(pending and _a2.paid_sections(org)),
+    }
+    return ok(result)
 
 
 @router.get("/plans")

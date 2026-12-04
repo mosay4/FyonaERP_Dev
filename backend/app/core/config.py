@@ -114,6 +114,11 @@ class Settings(BaseSettings):
     AUTH_LEGACY_EMAIL_ROUTES: str = ""
     # OTP engine timings / limits.
     AUTH_OTP_TTL_SECONDS: int = 300
+    # Verification after payment (owner, 04-12): accounts created from this
+    # moment sign up without a code; their number is verified once a paid
+    # subscription is confirmed. Older accounts keep their status. Empty =
+    # off (every account counts as verified for the gate).
+    AUTH_VERIFY_AFTER_PAYMENT_SINCE: Optional[str] = "2026-12-04T00:00:00+00:00"
     AUTH_OTP_MAX_ATTEMPTS: int = 5
     AUTH_OTP_MAX_RESENDS: int = 3
     AUTH_OTP_RESEND_COOLDOWNS: str = "30,60,120"

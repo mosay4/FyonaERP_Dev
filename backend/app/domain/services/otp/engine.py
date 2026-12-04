@@ -11,8 +11,9 @@ Statuses (``otp_challenges.status``)::
     any live ──▶ verified | expired (5 min) | locked (5 wrong codes)
 
 Rules
-* WhatsApp first. SMS only for signup / phone_change / password_reset,
-  NEVER for new_device, at most once per challenge (compare-and-set on
+* WhatsApp first. Automatic SMS only for signup / phone_change /
+  password_reset / account_verify; for new_device only when the user asks
+  for it LAST (after WhatsApp and one retry). At most once per challenge (compare-and-set on
   ``sms_sent`` + partial unique index on otp_deliveries), and only when
   WhatsApp failed permanently or no delivery receipt arrived before the
   deadline. Never once WhatsApp reported delivered/read.
@@ -56,8 +57,13 @@ from .secrets_box import (
 
 logger = get_logger("otp_engine")
 
-PURPOSES = frozenset({"signup", "phone_change", "new_device", "password_reset"})
-SMS_PURPOSES = frozenset({"signup", "phone_change", "password_reset"})
+PURPOSES = frozenset({"signup", "phone_change", "new_device", "password_reset",
+                      "account_verify"})
+# Automatic WhatsApp → SMS fallback.
+SMS_PURPOSES = frozenset({"signup", "phone_change", "password_reset", "account_verify"})
+# SMS the user may ask for. A new device gets it LAST only (owner, 04-12):
+# after the in-app code, WhatsApp and one retry did not reach the user.
+REQUESTED_SMS_PURPOSES = SMS_PURPOSES | {"new_device"}
 CHANNELS = frozenset({"whatsapp", "sms", "device"})
 TERMINAL = frozenset({"verified", "expired", "locked"})
 DELIVERED = frozenset({"delivered", "read"})
@@ -332,7 +338,9 @@ def resend_after(ch: OtpChallenge, now: datetime) -> int:
 
 async def can_request_sms(db: AsyncSession, ch: OtpChallenge, now: Optional[datetime] = None) -> bool:
     now = now or utcnow()
-    if ch.purpose not in SMS_PURPOSES or ch.sms_sent or ch.status in TERMINAL:
+    if ch.purpose not in REQUESTED_SMS_PURPOSES or ch.sms_sent or ch.status in TERMINAL:
+        return False
+    if ch.purpose == "new_device" and (ch.resend_count < 1 or ch.wa_attempts < 1):
         return False
     if ch.status_reason in ("denied", "whatsapp_setup") or _aw(ch.expires_at) <= now:
         return False
@@ -726,7 +734,7 @@ async def _send_sms(db: AsyncSession, challenge_id) -> None:
     claimed = await db.execute(
         update(OtpChallenge)
         .where(OtpChallenge.id == challenge_id, OtpChallenge.sms_sent.is_(False),
-               OtpChallenge.purpose.in_(tuple(SMS_PURPOSES)))
+               OtpChallenge.purpose.in_(tuple(REQUESTED_SMS_PURPOSES)))
         .values(sms_sent=True, next_action_at=None, updated_at=now)
     )
     if (claimed.rowcount or 0) != 1:

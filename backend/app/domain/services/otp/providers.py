@@ -436,7 +436,7 @@ class SmsRouter:
         result = await provider.send_code(to_e164=to_e164, code=code, locale=locale, **extra)
         if result.ok or not may_fall_back or not self.world.configured():
             return result
-        logger.warning("sms_local_fallback_world", provider=provider.name,
+        logger.warning("sms_local_fallback_world", provider=getattr(provider, "name", "local"),
                        to=mask_e164(to_e164))
         return await self.world.send_code(to_e164=to_e164, code=code, locale=locale,
                                           callback_url=callback_url, **extra)
