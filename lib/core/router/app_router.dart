@@ -2473,6 +2473,18 @@ class _MainShellState extends ConsumerState<MainShell>
           navigator.pop();
           return;
         }
+        // On another tab, back returns to the section's home tab first; only
+        // the home tab asks «press again to exit» (owner, 04-12).
+        final home = isPersonal
+            ? (activeNav.isNotEmpty ? activeNav.first.route : RouteNames.dashboard)
+            : RouteNames.dashboard;
+        final tabs = isPersonal
+            ? [for (final n in activeNav) n.route]
+            : const ['/banks', RouteNames.debts, RouteNames.reports];
+        if (currentRoute != home && tabs.contains(currentRoute)) {
+          context.go(home);
+          return;
+        }
         final now = DateTime.now();
         final last = _lastBackPress;
         if (last != null && now.difference(last) < const Duration(seconds: 2)) {

@@ -461,7 +461,8 @@ class _ReportsHubPageState extends ConsumerState<ReportsHubPage> {
         leading: IconButton(
           icon: const Icon(Icons.arrow_back_ios_new, size: 20),
           color: AppColors.textPrimary,
-          onPressed: () => context.pop(),
+          // Opened as a tab (replaces the page): back goes home.
+          onPressed: () => context.canPop() ? context.pop() : context.go(RouteNames.dashboard),
         ),
         title: Text(
           l10n.translate('reports'),

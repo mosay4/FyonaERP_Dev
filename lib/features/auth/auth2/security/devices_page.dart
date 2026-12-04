@@ -388,10 +388,14 @@ class _DevicesPageState extends ConsumerState<DevicesPage> {
       key: key,
       onPressed: _busy ? null : onTap,
       icon: Icon(icon, size: 16),
-      label: Text(label,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: const TextStyle(fontFamily: 'Cairo', fontSize: 12, fontWeight: FontWeight.w700)),
+      // The whole label always shows on one line: it shrinks, never cuts (owner, 04-12).
+      label: FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Text(label,
+            maxLines: 1,
+            softWrap: false,
+            style: const TextStyle(fontFamily: 'Cairo', fontSize: 12, fontWeight: FontWeight.w700)),
+      ),
       style: OutlinedButton.styleFrom(
         foregroundColor: c,
         minimumSize: const Size.fromHeight(40),
@@ -516,10 +520,22 @@ class _DevicesPageState extends ConsumerState<DevicesPage> {
             ),
           ),
           const SizedBox(height: 10),
+          // Three actions do not fit one row on a phone: rename and make
+          // primary share the first row, removal takes the full row below.
+          if (actions.length > 2) ...[
+            Row(
+              children: [
+                Expanded(child: actions[0]),
+                const SizedBox(width: 8),
+                Expanded(child: actions[1]),
+              ],
+            ),
+            const SizedBox(height: 8),
+          ],
           Row(
             children: [
-              for (var i = 0; i < actions.length; i++) ...[
-                if (i > 0) const SizedBox(width: 8),
+              for (var i = actions.length > 2 ? 2 : 0; i < actions.length; i++) ...[
+                if (i > (actions.length > 2 ? 2 : 0)) const SizedBox(width: 8),
                 Expanded(child: actions[i]),
               ],
               if (d.isPrimary) ...[

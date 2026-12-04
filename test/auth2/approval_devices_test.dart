@@ -61,6 +61,8 @@ Future<ProviderContainer> _pumpPage(
   Widget page,
   FakeAuth2Api api, {
   UserModel? user,
+  String locale = 'en',
+  double textScale = 1,
 }) async {
   tester.view.physicalSize = const Size(1080, 2400);
   tester.view.devicePixelRatio = 2.6;
@@ -87,10 +89,14 @@ Future<ProviderContainer> _pumpPage(
   await tester.pumpWidget(UncontrolledProviderScope(
     container: container,
     child: MaterialApp(
-      locale: const Locale('en'),
+      locale: Locale(locale),
       supportedLocales: AppLocalizations.supportedLocales,
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       theme: AppTheme.darkTheme,
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(textScale)),
+        child: child!,
+      ),
       home: page,
     ),
   ));
@@ -100,7 +106,10 @@ Future<ProviderContainer> _pumpPage(
 }
 
 void main() {
-  setUpAll(() => ensureTestLocalization('en'));
+  setUpAll(() async {
+    await ensureTestLocalization('en');
+    await ensureTestLocalization('ar');
+  });
 
   group('approval popup', () {
     testWidgets('shows device, OS, location, time, code, countdown and the warning',
@@ -118,13 +127,42 @@ void main() {
       expect(find.text('Android 15'), findsOneWidget);
       expect(find.text('Sana’a, YE'), findsOneWidget);
       expect(find.text(formatApprovalTime(a.createdAt)), findsOneWidget);
-      expect(find.text('482 913'), findsOneWidget);
+      expect(_codeShown('482913'), findsOneWidget);
       expect(find.byKey(const Key('approval_countdown')), findsOneWidget);
       expect(find.textContaining('never share the code'), findsOneWidget);
       // The code was fetched with a FRESH device proof.
       final call = api.last('approvalCode');
       expect(call.args['nonce'], startsWith('nonce-'));
       expect(call.args['signature'], isNotEmpty);
+    });
+
+    testWidgets('Arabic, large phone font: code in boxes, both buttons one line (owner, 04-12)',
+        (tester) async {
+      _now = DateTime.now();
+      final api = FakeAuth2Api()
+        ..approval = ApprovalCode(code: '400167', expiresAt: DateTime.now().add(const Duration(minutes: 4)));
+      final a = _approval();
+      api.pending = [a];
+      await _pumpPage(tester, ApprovalDialog(approval: a, clock: () => _now), api,
+          locale: 'ar', textScale: 1.35);
+      await tester.pump();
+      expect(tester.takeException(), isNull, reason: 'no overflow');
+      expect(_codeShown('400167'), findsOneWidget);
+      // Six separate boxes, in order, left to right.
+      final digits = tester
+          .widgetList<Text>(find.descendant(of: _codeShown('400167'), matching: find.byType(Text)))
+          .map((t) => t.data)
+          .toList();
+      expect(digits, ['4', '0', '0', '1', '6', '7']);
+      final close = tester.getSize(find.byKey(const Key('approval_close')));
+      final deny = tester.getSize(find.byKey(const Key('approval_deny')));
+      expect(close.height, deny.height, reason: 'same size, side by side');
+      expect(deny.height, lessThanOrEqualTo(48), reason: 'no second line');
+      final label = find.descendant(
+          of: find.byKey(const Key('approval_deny')), matching: find.text('ليس أنا — رفض'));
+      expect(label, findsOneWidget);
+      final line = tester.getSize(label).height;
+      expect(line, lessThan(44), reason: 'one line, inside the button');
     });
 
     testWidgets('the code disappears at expiry and never comes back', (tester) async {
@@ -135,7 +173,7 @@ void main() {
       api.pending = [a];
       await _pumpPage(tester, ApprovalDialog(approval: a, clock: () => _now), api);
       await tester.pump();
-      expect(find.text('111 222'), findsOneWidget);
+      expect(_codeShown('111222'), findsOneWidget);
       await _advance(tester, 5);
       expect(find.byKey(const Key('approval_code')), findsNothing);
       expect(find.byKey(const Key('approval_expired')), findsOneWidget);
@@ -152,7 +190,7 @@ void main() {
       await _pumpPage(tester, ApprovalDialog(approval: a, clock: () => _now), api);
       await tester.pump();
       expect(api.names(), isNot(contains('approvalCode')));
-      expect(find.text('999 999'), findsNothing);
+      expect(_codeShown('999999'), findsNothing);
       expect(find.byKey(const Key('approval_expired')), findsOneWidget);
     });
 
@@ -167,10 +205,10 @@ void main() {
           ApprovalDialog(approval: a, clock: () => _now, pendingPoll: const Duration(seconds: 1)),
           api);
       await tester.pump();
-      expect(find.text('333 444'), findsOneWidget);
+      expect(_codeShown('333444'), findsOneWidget);
       api.pending = [];
       await _advance(tester, 2);
-      expect(find.text('333 444'), findsNothing);
+      expect(_codeShown('333444'), findsNothing);
       expect(find.byKey(const Key('approval_done')), findsOneWidget);
     });
 
@@ -182,7 +220,7 @@ void main() {
       await _pumpPage(tester, const ApprovalsPage(focusId: 'ap-9'), api);
       await pumpFor(tester);
       expect(find.byKey(const Key('approval_dialog')), findsOneWidget);
-      expect(find.text('555 666'), findsOneWidget);
+      expect(_codeShown('555666'), findsOneWidget);
       await tester.tap(find.byKey(const Key('approval_deny')));
       await pumpFor(tester);
       expect(api.last('denyApproval').args['id'], 'ap-9');
@@ -239,6 +277,30 @@ void main() {
       await pumpFor(tester);
       expect(api.last('renameDevice').args['name'], 'My phone');
       expect(find.text('My phone'), findsOneWidget);
+    });
+
+    testWidgets('three actions, Arabic, large font: every label whole (owner, 04-12)',
+        (tester) async {
+      final api = FakeAuth2Api()
+        ..deviceList = [_device('a', primary: true, current: true), _device('b')];
+      await _pumpPage(tester, const DevicesPage(), api, locale: 'ar', textScale: 1.3);
+      await pumpFor(tester);
+      expect(tester.takeException(), isNull, reason: 'no overflow');
+      final rename = find.byKey(const Key('device_rename_b'));
+      final primary = find.byKey(const Key('device_primary_b'));
+      final revoke = find.byKey(const Key('device_revoke_b'));
+      await tester.ensureVisible(revoke);
+      await pumpFor(tester);
+      // Rename and make primary share a row; removal has its own row.
+      expect(tester.getTopLeft(rename).dy, tester.getTopLeft(primary).dy);
+      expect(tester.getTopLeft(revoke).dy, greaterThan(tester.getBottomLeft(primary).dy));
+      for (final b in [rename, primary, revoke]) {
+        final text = tester.widget<Text>(find.descendant(of: b, matching: find.byType(Text)));
+        expect(text.overflow, isNot(TextOverflow.ellipsis));
+        expect(text.maxLines, 1);
+      }
+      expect(find.descendant(of: primary, matching: find.text('جعله الجهاز الأساسي')), findsOneWidget);
+      expect(find.descendant(of: rename, matching: find.text('إعادة التسمية')), findsOneWidget);
     });
 
     testWidgets('make primary from the primary device uses a device proof', (tester) async {
@@ -365,3 +427,7 @@ class _FailingDevicesApi extends FakeAuth2Api {
     return [_device('a', primary: true, current: true)];
   }
 }
+
+/// The code shows as one box per digit (owner, 04-12).
+Finder _codeShown(String code) =>
+    find.byWidgetPredicate((w) => w is ApprovalCodeBoxes && w.code == code);

@@ -234,23 +234,9 @@ class _ApprovalDialogState extends ConsumerState<ApprovalDialog> {
                   color: AppColors.textSecondary,
                 ),
               ),
-              const SizedBox(height: 4),
-              Directionality(
-                textDirection: TextDirection.ltr,
-                child: Text(
-                  '${_code!.code.substring(0, _code!.code.length ~/ 2)} '
-                  '${_code!.code.substring(_code!.code.length ~/ 2)}',
-                  key: const Key('approval_code'),
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontFamily: 'Cairo',
-                    fontSize: 34,
-                    letterSpacing: 6,
-                    fontWeight: FontWeight.w900,
-                    color: AppColors.textPrimary,
-                  ),
-                ),
-              ),
+              const SizedBox(height: 8),
+              ApprovalCodeBoxes(code: _code!.code, key: const Key('approval_code')),
+              const SizedBox(height: 8),
               Text(
                 a2(context, 'approvalExpiresIn',
                     {'t': formatCountdown(_expiresAt.difference(_now))}),
@@ -320,15 +306,20 @@ class _ApprovalDialogState extends ConsumerState<ApprovalDialog> {
               ),
             ),
             const SizedBox(height: 14),
+            // One line, same height, whatever the phone's font size (owner, 04-12).
             Row(
               children: [
                 Expanded(
                   child: TextButton(
                     key: const Key('approval_close'),
+                    style: TextButton.styleFrom(
+                      minimumSize: const Size.fromHeight(44),
+                      maximumSize: const Size.fromHeight(44),
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    ),
                     onPressed: () => Navigator.of(context).pop(false),
-                    child: Text(a2(context, 'approvalClose'),
-                        style: const TextStyle(
-                            fontFamily: 'Cairo', fontWeight: FontWeight.w700)),
+                    child: _oneLine(a2(context, 'approvalClose')),
                   ),
                 ),
                 if (!_expired && !_done) ...[
@@ -337,11 +328,14 @@ class _ApprovalDialogState extends ConsumerState<ApprovalDialog> {
                     child: FilledButton(
                       key: const Key('approval_deny'),
                       style: FilledButton.styleFrom(
-                          backgroundColor: AppColors.danger),
+                        backgroundColor: AppColors.danger,
+                        minimumSize: const Size.fromHeight(44),
+                        maximumSize: const Size.fromHeight(44),
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      ),
                       onPressed: _denying ? null : _deny,
-                      child: Text(a2(context, 'approvalDeny'),
-                          style: const TextStyle(
-                              fontFamily: 'Cairo', fontWeight: FontWeight.w700)),
+                      child: _oneLine(a2(context, 'approvalDeny')),
                     ),
                   ),
                 ],
@@ -352,6 +346,15 @@ class _ApprovalDialogState extends ConsumerState<ApprovalDialog> {
       ),
     );
   }
+
+  Widget _oneLine(String text) => FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Text(text,
+            maxLines: 1,
+            softWrap: false,
+            style: const TextStyle(
+                fontFamily: 'Cairo', fontSize: 14, fontWeight: FontWeight.w700)),
+      );
 
   Widget _state(BuildContext context, String text, Key key) => Padding(
         padding: const EdgeInsets.symmetric(vertical: 8),
@@ -395,6 +398,61 @@ class _ApprovalDialogState extends ConsumerState<ApprovalDialog> {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+
+/// The approval code in neat transparent boxes, one digit each, in two
+/// halves (owner, 04-12). Fits any width: the boxes shrink, never wrap.
+class ApprovalCodeBoxes extends StatelessWidget {
+  const ApprovalCodeBoxes({super.key, required this.code});
+
+  final String code;
+
+  @override
+  Widget build(BuildContext context) {
+    final half = code.length ~/ 2;
+    Widget box(String digit) => Container(
+          width: 40,
+          height: 52,
+          margin: const EdgeInsets.symmetric(horizontal: 3),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: AppColors.primary.withAlpha(14),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: AppColors.primary.withAlpha(70), width: 1.2),
+          ),
+          child: Text(
+            digit,
+            textScaler: TextScaler.noScaling,
+            style: TextStyle(
+              fontFamily: 'Cairo',
+              fontSize: 26,
+              height: 1.1,
+              fontWeight: FontWeight.w800,
+              color: AppColors.textPrimary,
+            ),
+          ),
+        );
+    return Semantics(
+      label: code.split('').join(' '),
+      excludeSemantics: true,
+      child: Directionality(
+        textDirection: TextDirection.ltr,
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (var i = 0; i < code.length; i++) ...[
+                if (i == half && half > 0) const SizedBox(width: 12),
+                box(code[i]),
+              ],
+            ],
+          ),
+        ),
       ),
     );
   }

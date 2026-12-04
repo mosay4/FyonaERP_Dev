@@ -42,7 +42,33 @@ class _BusinessBottomNavState extends ConsumerState<BusinessBottomNav> {
     ),
   ];
 
+  /// A tap is still being handled (guards / maintenance check are async).
+  bool _navigating = false;
+
+  /// The tab root a tap opens.
+  static String _tabRoute(int i) => switch (i) {
+        1 => '/banks',
+        2 => RouteNames.debts,
+        3 => RouteNames.reports,
+        _ => RouteNames.dashboard,
+      };
+
   Future<void> _onTap(BuildContext context, WidgetRef ref, int i) async {
+    // Fast repeated taps used to stack Debts / Reports pages on top of each
+    // other (push) until Android killed the app for memory and it reopened
+    // on the logo (owner, 04-12). One tap at a time; a tab REPLACES the
+    // current page; the open tab's own root is not reopened.
+    if (_navigating) return;
+    if (GoRouterState.of(context).uri.path == _tabRoute(i)) return;
+    _navigating = true;
+    try {
+      await _open(context, ref, i);
+    } finally {
+      _navigating = false;
+    }
+  }
+
+  Future<void> _open(BuildContext context, WidgetRef ref, int i) async {
     HapticFeedback.lightImpact();
     if (!await _leaveInvoiceIfNeeded(context, ref)) return;
     if (!context.mounted) return;
@@ -60,8 +86,8 @@ class _BusinessBottomNavState extends ConsumerState<BusinessBottomNav> {
     }
     if (!context.mounted) return;
     if (item.route != null) {
-      // Reports section is LIVE — open it (same shell, consistent with /banks).
-      context.push(item.route!);
+      // Reports section is LIVE — same shell, replaces the page like /banks.
+      context.go(item.route!);
       return;
     }
     if (i == 0) {
@@ -75,7 +101,7 @@ class _BusinessBottomNavState extends ConsumerState<BusinessBottomNav> {
     }
     if (i == 2) {
       // Debts section (لك عند العملاء / عليك للموردين) is live now.
-      context.push(RouteNames.debts);
+      context.go(RouteNames.debts);
       return;
     }
     ScaffoldMessenger.of(context)
