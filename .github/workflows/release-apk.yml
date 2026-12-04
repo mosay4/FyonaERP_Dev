@@ -1,12 +1,16 @@
 name: FYONA Release APK
 
-# Builds the production APKs (split per ABI) and publishes them as GitHub
-# Release assets (public download links, no Actions-artifact storage quota).
-# Optionally copies the APKs to the server when APK_DEPLOY_ENABLED=true.
+# Builds the production APK — arm64-v8a, the only ABI the app ships (see
+# android/app/build.gradle.kts: abiFilters + packaging excludes; a
+# --split-per-abi build conflicts with that and its other-ABI copies would
+# carry no native libraries) — and publishes it as a GitHub Release asset
+# (a PUBLIC download link) only when asked to.
 #
 # Triggers:
-#   * Manual:  Actions → FYONA Release APK → Run workflow
-#   * Tag:     git tag v1.0.4 && git push origin v1.0.4
+#   * Manual:  Actions → FYONA Release APK → Run workflow. Builds and checks
+#              only; tick «publish» to create the public GitHub Release.
+#   * Tag:     a VERSION tag only (v1.0.4): git tag v1.0.4 && git push origin v1.0.4
+#              (owner, 04-12: other tags starting with «v» never publish)
 on:
   workflow_dispatch:
     inputs:
@@ -14,9 +18,14 @@ on:
         description: 'Release version label (e.g. v1.0.4). Empty = run number.'
         required: false
         default: ''
+      publish:
+        description: 'Create the PUBLIC GitHub Release (and copy to the server)'
+        type: boolean
+        required: false
+        default: false
   push:
     tags:
-      - 'v*'
+      - 'v[0-9]*'
 
 permissions:
   contents: write   # create the GitHub Release + upload assets
@@ -58,11 +67,24 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
-      - name: Build release APKs (split per ABI)
+      - name: Build release APK (arm64-v8a)
         run: |
-          flutter build apk --release --split-per-abi \
+          flutter build apk --release --target-platform android-arm64 \
             --obfuscate --split-debug-info=build/symbols \
             --dart-define=API_BASE_URL="${{ env.API_BASE_URL }}"
+          cp build/app/outputs/flutter-apk/app-release.apk \
+            build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
+
+      - name: Check the APK (arm64 native libraries, package id)
+        run: |
+          APK=build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
+          unzip -l "$APK" | grep -q 'lib/arm64-v8a/libflutter.so'
+          unzip -l "$APK" | grep -q 'lib/arm64-v8a/libapp.so'
+          if unzip -l "$APK" | grep -qE 'lib/(armeabi-v7a|x86|x86_64)/'; then
+            echo "unexpected ABI in the APK"; exit 1
+          fi
+          AAPT=$(ls "$ANDROID_HOME"/build-tools/*/aapt | tail -1)
+          "$AAPT" dump badging "$APK" | grep -q "package: name='com.fyona.erp.fyona_flutter'"
 
       - name: Package debug symbols
         run: tar czf build/fyona-symbols.tar.gz -C build/symbols .
@@ -70,9 +92,10 @@ jobs:
       - name: Show sizes
         run: |
           echo "API_BASE_URL: ${{ env.API_BASE_URL }}"
-          ls -lh build/app/outputs/flutter-apk/*-release.apk build/fyona-symbols.tar.gz
+          ls -lh build/app/outputs/flutter-apk/app-arm64-v8a-release.apk build/fyona-symbols.tar.gz
 
       - name: Create GitHub Release (assets are public download links)
+        if: ${{ github.event_name == 'push' || github.event.inputs.publish == 'true' }}
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.version }}
@@ -82,21 +105,17 @@ jobs:
 
             | ABI | File | Devices |
             |-----|------|---------|
-            | arm64-v8a | `app-arm64-v8a-release.apk` | Modern Android phones |
-            | armeabi-v7a | `app-armeabi-v7a-release.apk` | Older Android phones |
-            | x86_64 | `app-x86_64-release.apk` | Emulators only |
+            | arm64-v8a | `app-arm64-v8a-release.apk` | Android phones (64-bit) |
 
             API endpoint baked into this build: `${{ env.API_BASE_URL }}`
           files: |
             build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
-            build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk
-            build/app/outputs/flutter-apk/app-x86_64-release.apk
             build/fyona-symbols.tar.gz
           draft: false
           prerelease: false
 
       - name: Copy APKs to the server (optional)
-        if: ${{ vars.APK_DEPLOY_ENABLED == 'true' }}
+        if: ${{ vars.APK_DEPLOY_ENABLED == 'true' && (github.event_name == 'push' || github.event.inputs.publish == 'true') }}
         uses: appleboy/scp-action@v0.1.7
         with:
           host: ${{ secrets.SERVER_HOST }}
@@ -108,7 +127,7 @@ jobs:
           strip_components: 4
 
       - name: Publish stable download names on the server
-        if: ${{ vars.APK_DEPLOY_ENABLED == 'true' }}
+        if: ${{ vars.APK_DEPLOY_ENABLED == 'true' && (github.event_name == 'push' || github.event.inputs.publish == 'true') }}
         uses: appleboy/ssh-action@v1.0.3
         with:
           host: ${{ secrets.SERVER_HOST }}
@@ -120,6 +139,5 @@ jobs:
             DIR="${{ vars.APK_SERVER_DIR || '/var/www/fyona/apk' }}"
             cd "$DIR"
             cp -f app-arm64-v8a-release.apk fyona-latest-arm64.apk
-            cp -f app-armeabi-v7a-release.apk fyona-latest-arm32.apk
             echo "${{ steps.meta.outputs.version }}" > VERSION
             ls -lh

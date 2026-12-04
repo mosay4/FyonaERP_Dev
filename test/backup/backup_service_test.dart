@@ -75,8 +75,15 @@ void main() {
     expect(second.newSet, isFalse);
     expect(second.changes, 1);
     expect((await svc.run(db, state)).changes, 0, reason: 'nothing new, nothing sent');
-    // Captured changes every destination holds are cleared from the device.
-    expect((await db.rawQuery('SELECT COUNT(*) AS n FROM ${BackupEngine.changes}')).first['n'], 0);
+    // Captured changes every destination holds are cleared from the device
+    // once the SAVED state covers them (the next run): the last run's own
+    // changes wait one run, so a kill before its state is saved loses none.
+    Future<int> logged() async =>
+        (await db.rawQuery('SELECT COUNT(*) AS n FROM ${BackupEngine.changes}')).first['n'] as int;
+    expect(await logged(), 1);
+    await db.rawUpdate('UPDATE accounts SET balance_minor = balance_minor + 1 WHERE id = 8');
+    await svc.run(db, state);
+    expect(await logged(), 1, reason: 'the older change is gone, only the last run waits');
 
     // State survives a restart (persisted as JSON).
     final again = BackupState.fromJson(state.toJson());
@@ -86,6 +93,68 @@ void main() {
     final target = await openDb('${dir.path}/restored.db');
     final problems = await BackupRestorer(engine: engine).restore(local, again.backupId!, key, target);
     expect(problems, isEmpty);
+    expect(await dump(target), await dump(db));
+  });
+
+  // Owner, 04-12: a set made after a force-kill restored with different
+  // stock totals. The run dropped its changes from the device log before
+  // the caller saved its state; killed in between, the next run started
+  // from the old state and built a part with those changes missing.
+  test('killed after a run, before its state was saved: the next set is still exact', () async {
+    final engine = BackupEngine();
+    final db = await seeded('k.db');
+    await engine.install(db);
+    final key = await BackupKeys.newKey();
+    final local = LocalBackupDestination(Directory('${dir.path}/local'));
+    final svc = BackupService(engine: engine, key: key, wrappedKey: await BackupKeys.wrap(key, 'X', memory: 1024, iterations: 1),
+        destinations: [local], scope: 'personal:test', keepSets: 5);
+    var saved = BackupState();
+    final first = BackupState.fromJson(saved.toJson());
+    await svc.run(db, first);
+    saved = BackupState.fromJson(first.toJson()); // saved after run 1
+    for (var round = 0; round < 4; round++) {
+      await db.rawUpdate('UPDATE accounts SET balance_minor = balance_minor + 7 WHERE id % 3 = ?', [round % 3]);
+      final working = BackupState.fromJson(saved.toJson());
+      await svc.run(db, working);
+      if (round.isEven) {
+        // KILLED: the run finished, its state never reached the disk.
+        continue;
+      }
+      saved = BackupState.fromJson(working.toJson());
+    }
+    await db.rawUpdate('UPDATE accounts SET balance_minor = balance_minor + 1 WHERE id = 5');
+    final last = BackupState.fromJson(saved.toJson());
+    await svc.run(db, last);
+    for (final id in await local.sets()) {
+      final target = await openDb('${dir.path}/r-$id.db');
+      final problems = await BackupRestorer(engine: engine).restore(local, id, key, target);
+      expect(problems, isEmpty, reason: 'set $id');
+    }
+    final target = await openDb('${dir.path}/final.db');
+    expect(await BackupRestorer(engine: engine).restore(local, last.backupId!, key, target), isEmpty);
+    expect(await dump(target), await dump(db));
+  });
+
+  test('changes missing from the log are never stitched over: a new full set instead', () async {
+    final engine = BackupEngine();
+    final db = await seeded('h.db');
+    await engine.install(db);
+    final key = await BackupKeys.newKey();
+    final local = LocalBackupDestination(Directory('${dir.path}/local'));
+    final svc = BackupService(engine: engine, key: key, wrappedKey: await BackupKeys.wrap(key, 'X', memory: 1024, iterations: 1),
+        destinations: [local], scope: 'personal:test', keepSets: 5);
+    final state = BackupState();
+    await svc.run(db, state);
+    final stale = BackupState.fromJson(state.toJson());
+    await db.rawUpdate('UPDATE accounts SET balance_minor = 1 WHERE id = 1');
+    await db.rawUpdate('UPDATE accounts SET balance_minor = 2 WHERE id = 2');
+    // Whatever the cause, the log lost changes the saved state still needs.
+    await db.delete(BackupEngine.changes, where: 'seq <= ?', whereArgs: [stale.lastSeq + 1]);
+    expect(await engine.lostChangesAfter(db, stale.lastSeq), isTrue);
+    final r = await svc.run(db, stale);
+    expect(r.newSet, isTrue, reason: 'a hole means a new full snapshot');
+    final target = await openDb('${dir.path}/restored.db');
+    expect(await BackupRestorer(engine: engine).restore(local, stale.backupId!, key, target), isEmpty);
     expect(await dump(target), await dump(db));
   });
 

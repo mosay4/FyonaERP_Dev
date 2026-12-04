@@ -267,7 +267,11 @@ class BackupService {
         (capture.uncaptured.isNotEmpty ||
             uncaptured.isNotEmpty ||
             state.tables == null ||
-            !state.tables!.containsAll(capture.tables));
+            !state.tables!.containsAll(capture.tables) ||
+            // Changes after the set's last part are gone from the log (the
+            // app was killed after they were dropped but before its state
+            // was saved): never build a part with a hole — a new full set.
+            await engine.lostChangesAfter(db, state.lastSeq));
     if (capture.uncaptured.isNotEmpty) await engine.install(db);
     final newSet = state.backupId == null ||
         gap ||
@@ -374,9 +378,17 @@ class BackupService {
         failed[dest.id] = '$e';
       }
     }
-    // Changes every destination holds are no longer needed on the device.
-    if (destinations.isNotEmpty && destinations.every((d) => (state.doneSeq[d.id] ?? -1) >= state.lastSeq)) {
-      await engine.forget(db, state.lastSeq);
+    // Changes every destination holds are no longer needed on the device —
+    // but only up to what the SAVED state already covers ([prevSeq], the
+    // state this run started from). The state of THIS run is saved by the
+    // caller after the job returns; dropping its changes now would let a
+    // kill in between leave that saved state pointing before a hole, and
+    // the next part would silently miss them (owner, 04-12: stock totals
+    // differed in a set made after a force-kill). They go next run.
+    if (destinations.isNotEmpty &&
+        destinations.every((d) => (state.doneSeq[d.id] ?? -1) >= state.lastSeq) &&
+        destinations.every((d) => (prevDone[d.id] ?? -1) >= prevSeq)) {
+      await engine.forget(db, prevSeq);
     }
     return BackupRun(backupId: state.backupId!, newSet: newSet, changes: changes,
         bytes: bytes, destinations: ok, failed: failed);

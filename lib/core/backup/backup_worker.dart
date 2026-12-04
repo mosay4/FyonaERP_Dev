@@ -104,7 +104,12 @@ Future<BackupJobResult> runBackupJobInline(BackupJob job) async {
   } catch (e) {
     return BackupJobResult(state.toJson(), state.backupId, false, 0, 0, '$e');
   } finally {
-    await db?.close();
+    // A failing close must not escape the isolate: its error holds the
+    // database object, which cannot be sent back («unsendable»), so the
+    // caller would get a crash instead of this result (owner, 04-12).
+    try {
+      await db?.close();
+    } catch (_) {}
   }
 }
 
@@ -178,8 +183,14 @@ Future<RestoreOutcome> _restoreIn(String setRoot, String backupId, Uint8List bac
         return (problems: ['tampered: ${e.reason}'], extras: null);
       } on FormatException {
         return (problems: ['tampered: record format'], extras: null);
+      } catch (e) {
+        // Anything else is a failed restore (never offered as verified),
+        // returned as text: SQLite errors hold objects an isolate cannot send.
+        return (problems: ['error: $e'], extras: null);
       } finally {
-        await db.close();
+        try {
+          await db.close();
+        } catch (_) {}
       }
     });
 

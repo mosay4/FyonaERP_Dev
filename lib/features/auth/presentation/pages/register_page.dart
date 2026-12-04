@@ -28,6 +28,8 @@ class _RegisterPageState extends ConsumerState<RegisterPage> {
   final _confirm = TextEditingController();
   bool _busy = false;
   String? _error;
+  /// The number is already registered: offer sign-in / password reset.
+  bool _taken = false;
 
   // Same key for retries of the same number (a double tap never starts two
   // challenges); a different number gets a new key.
@@ -53,6 +55,7 @@ class _RegisterPageState extends ConsumerState<RegisterPage> {
     setState(() {
       _busy = true;
       _error = null;
+      _taken = false;
     });
     try {
       // No code at sign-up (owner, 04-12): the account is created and
@@ -90,9 +93,11 @@ class _RegisterPageState extends ConsumerState<RegisterPage> {
       context.go(RouteNames.authOtp);
     } catch (e) {
       if (!mounted) return;
+      final taken = e is Auth2Exception && e.code == 'phone_taken';
       setState(() {
         _busy = false;
-        _error = auth2ErrorTextOf(context, e);
+        _taken = taken;
+        _error = taken ? a2(context, 'registerPhoneTaken') : auth2ErrorTextOf(context, e);
       });
     }
   }
@@ -150,6 +155,20 @@ class _RegisterPageState extends ConsumerState<RegisterPage> {
                     v != _password.text ? a2(context, 'errMismatch') : null,
               ),
               if (_error != null) Auth2ErrorBox(_error!),
+              if (_taken)
+                TextButton(
+                  key: const Key('register_forgot'),
+                  onPressed: () {
+                    ref.read(auth2FlowProvider.notifier).state =
+                        Auth2Flow(phoneE164: _phone.e164);
+                    context.go(RouteNames.forgotPassword);
+                  },
+                  child: Text(
+                    a2(context, 'forgot'),
+                    style: const TextStyle(
+                        fontFamily: 'Cairo', fontWeight: FontWeight.w700, color: AppColors.primary),
+                  ),
+                ),
               const SizedBox(height: 20),
               Auth2PrimaryButton(
                 key: const Key('register_submit'),

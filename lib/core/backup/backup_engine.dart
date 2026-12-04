@@ -311,6 +311,18 @@ class BackupEngine {
           jsonEncode({'k': 'c', 'seq': r['seq'], 't': r['tbl'], 'op': r['op'], 'rid': r['rid'], 'row': r['row']}),
       ];
 
+  /// True when changes after [from] were already dropped from the log (a
+  /// hole): a part built from [from] would silently miss them, so the
+  /// caller must start a new set from a full snapshot instead. The log's
+  /// seq has no gaps of its own (AUTOINCREMENT; a rolled-back write rolls
+  /// its seq back too), so the first change after [from] must be from + 1.
+  Future<bool> lostChangesAfter(DatabaseExecutor db, int from) async {
+    final has = await db.rawQuery("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = '$changes'");
+    if (has.isEmpty) return false;
+    final first = (await db.rawQuery('SELECT MIN(seq) AS s FROM $changes WHERE seq > ?', [from])).first['s'] as int?;
+    return first != null && first > from + 1;
+  }
+
   /// Drops captured changes every destination already holds.
   Future<void> forget(Database db, int upTo) =>
       db.delete(changes, where: 'seq <= ?', whereArgs: [upTo]);

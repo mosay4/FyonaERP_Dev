@@ -72,6 +72,27 @@ void main() {
     await pumpFor(tester, const Duration(seconds: 1));
   });
 
+  testWidgetsOn(TargetPlatform.android, 'a registered number: refused, sign-in or password reset offered (owner, 04-12)', (tester) async {
+    final h = Auth2Harness();
+    h.api.registerError = const Auth2Exception(code: 'phone_taken', statusCode: 409);
+    await h.pump(tester, initial: RouteNames.register);
+    await tester.enterText(find.byKey(const Key('name_input')), 'Sara Ali');
+    await _pickCountry(tester, 'YE', search: '967');
+    await _typePhone(tester, '0771234567');
+    await tester.enterText(find.byKey(const Key('password_input')), 'Secret#2026xyz');
+    await tester.enterText(find.byKey(const Key('confirm_input')), 'Secret#2026xyz');
+    await tester.tap(find.byKey(const Key('register_submit')));
+    await pumpFor(tester);
+    expect(find.text('This number is already registered. Sign in, or reset the password.'),
+        findsOneWidget);
+    expect(h.api.names(), isNot(contains('registerStart')), reason: 'never a second account');
+    expect(h.auth.completed, isEmpty);
+    await tester.tap(find.byKey(const Key('register_forgot')));
+    await pumpFor(tester);
+    expect(h.router.routerDelegate.currentConfiguration.uri.path, RouteNames.forgotPassword);
+    await pumpFor(tester, const Duration(seconds: 1));
+  });
+
   testWidgetsOn(TargetPlatform.android, 'register on an older server → OTP (WhatsApp status) → signed in as primary', (tester) async {
     final h = Auth2Harness();
     h.api.registerError = const Auth2Exception(code: 'not_found', statusCode: 404);
