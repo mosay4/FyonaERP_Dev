@@ -264,6 +264,12 @@ def sms_text(code: str, locale: str, app_hash: Optional[str] = None) -> str:
     return f"FYONA ERP\nرمز التحقق {code} صالح لمدة {minutes} دقائق."
 
 
+QC = "qc:"          # Quick Connect message id
+SMSTO_SMS = "sto:"  # SMS.to SMS message id
+_SMSTO_SMS_STATUS = {"delivered": "delivered", "sent": "sent", "failed": "failed",
+                     "rejected": "failed", "expired": "failed", "undelivered": "failed"}
+
+
 class SmsToProvider:
     name = "smsto"
     channel = "sms"
@@ -311,10 +317,38 @@ class SmsToProvider:
             except (TypeError, ValueError):
                 cost_f = None
             logger.info("sms_accepted", to=mask_e164(to_e164))
-            return SendResult(ok=True, message_id=str(message_id), cost_usd=cost_f)
+            return SendResult(ok=True, message_id=f"{SMSTO_SMS}{message_id}", cost_usd=cost_f)
         logger.warning("sms_send_failed", to=mask_e164(to_e164), http=resp.status_code)
         return SendResult(ok=False, error_code=f"http_{resp.status_code}",
                           error_title=str(data.get("message") or "")[:200], permanent=True)
+
+    async def fetch_status(self, message_id: str) -> Optional[tuple[str, Optional[str]]]:
+        """SMS.to's own status of the message (its callback may be late or lost)."""
+        if not (message_id or "").startswith(SMSTO_SMS) or not self.configured():
+            return None
+        mid = message_id[len(SMSTO_SMS):]
+        try:
+            resp = await outbound_http.request(
+                "GET", f"{settings.SMS_TO_BASE_URL.rstrip('/')}/message/{mid}",
+                idempotent=True, label="smsto_status", retries=0, timeout=5.0,
+                headers={"Authorization": f"Bearer {settings.SMS_TO_API_KEY}",
+                         "Accept": "application/json"})
+        except outbound_http.OutboundError:
+            return None
+        if resp.status_code != 200:
+            return None
+        try:
+            data = resp.json()
+        except ValueError:
+            return None
+        data = data.get("data") if isinstance(data, dict) and isinstance(data.get("data"), dict) else data
+        if not isinstance(data, dict):
+            return None
+        mapped = _SMSTO_SMS_STATUS.get(str(data.get("status") or "").strip().lower())
+        if mapped is None:
+            return None
+        reason = data.get("failed_reason")
+        return mapped, (f"smsto_{str(reason)[:30]}" if mapped == "failed" and reason else None)
 
 
 class QuickConnectProvider:
@@ -366,7 +400,7 @@ class QuickConnectProvider:
         # Quick Connect answers 201 {"success": true, "data": {"id": …}}; a 2xx
         # that does not say success=false means the message was queued.
         if 200 <= resp.status_code < 300 and data.get("success", True) is not False:
-            message_id = message_id or f"qc-{idem}"
+            message_id = f"{QC}{message_id}" if message_id else f"qc-{idem}"
             logger.info("sms_accepted", provider="quickconnect", to=mask_e164(to_e164))
             return SendResult(ok=True, message_id=str(message_id))
         logger.warning("sms_send_failed", provider="quickconnect",
@@ -374,6 +408,43 @@ class QuickConnectProvider:
         return SendResult(ok=False, error_code=f"qc_http_{resp.status_code}",
                           error_title=str(data.get("error") or data.get("message") or "")[:200],
                           permanent=True)
+
+
+_QC_STATUS = {"sent": "sent", "delivered": "delivered", "read": "delivered",
+              "failed": "failed", "error": "failed", "rejected": "failed",
+              "refunded": "failed", "blocked": "failed"}
+
+
+async def quickconnect_status(message_id: str) -> Optional[tuple[str, Optional[str]]]:
+    """Quick Connect's status (GET /messages/{id}); its webhook route is not
+    live on their API (404, 04-12), so this read is the follow-up. Yemeni
+    SMS normally ends at «sent»: never taken as «delivered»."""
+    if not (message_id or "").startswith(QC) or not settings.SMS_QUICKCONNECT_API_KEY:
+        return None
+    try:
+        resp = await outbound_http.request(
+            "GET", f"{settings.SMS_QUICKCONNECT_BASE_URL.rstrip('/')}/messages/"
+                   f"{message_id[len(QC):]}",
+            idempotent=True, label="quickconnect_status", retries=0, timeout=5.0,
+            headers={"Authorization": f"Bearer {settings.SMS_QUICKCONNECT_API_KEY}"})
+    except outbound_http.OutboundError:
+        return None
+    if resp.status_code != 200:
+        return None
+    try:
+        data = resp.json()
+    except ValueError:
+        return None
+    msg = data.get("message") if isinstance(data, dict) else None
+    msg = msg if isinstance(msg, dict) else (data.get("data") if isinstance(data, dict) else None)
+    if not isinstance(msg, dict):
+        return None
+    if msg.get("delivered_at"):
+        return "delivered", None
+    mapped = _QC_STATUS.get(str(msg.get("status") or "").strip().lower())
+    if mapped is None:
+        return None
+    return mapped, ("qc_failed" if mapped == "failed" else None)
 
 
 def _qc_message_id(data: dict) -> Optional[str]:
@@ -473,13 +544,27 @@ class SmsRouter:
         return await provider.send_code(to_e164=to_e164, code=code, locale=locale, **extra)
 
     async def fetch_status(self, message_id: str) -> Optional[tuple[str, Optional[str]]]:
-        """Read the real status where the provider offers one (MsgPlus)."""
-        if (message_id or "").startswith(regional.MSGPLUS):
-            return await self.syria.fetch_status(message_id)
+        """The SMS provider's own status, by the message id's prefix (each
+        message stays tied to the provider that sent it)."""
+        mid = message_id or ""
+        if mid.startswith(regional.MSGPLUS):
+            return await self.syria.fetch_status(mid)
+        if mid.startswith(regional.TAWKED_VERIFY):
+            return await regional.tawked_sms_status(mid)
+        if mid.startswith(QC):
+            return await quickconnect_status(mid)
+        if mid.startswith(SMSTO_SMS):
+            return await self.world.fetch_status(mid)
         return None
 
     def polls(self, message_id: Optional[str]) -> bool:
-        return bool(message_id) and message_id.startswith(regional.MSGPLUS)
+        return bool(message_id) and message_id.startswith(
+            (regional.MSGPLUS, regional.TAWKED_VERIFY, QC, SMSTO_SMS))
+
+    def reports_delivery(self, message_id: Optional[str]) -> bool:
+        """Only SMS.to can still turn «sent» into «delivered» later; the
+        others end at «sent» (no handset receipt from their networks)."""
+        return bool(message_id) and message_id.startswith(SMSTO_SMS)
 
     async def check_external(self, message_id: Optional[str], code: str) -> Optional[bool]:
         """A code made by the provider itself (Tawked Verify)."""

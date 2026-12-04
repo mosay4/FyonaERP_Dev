@@ -518,7 +518,7 @@ class TestQuickConnectWebhook:
         env.clock.advance(settings.AUTH_OTP_DELIVERY_DEADLINE_SECONDS + 1)
         await drain(env)
         ch = await _ch(env, cid)
-        assert ch.sms_sent and ch.sms_message_id == "q1"
+        assert ch.sms_sent and ch.sms_message_id == "qc:q1"
         return cid
 
     async def test_signed_status_is_applied_once(self, env, net, monkeypatch):
@@ -608,7 +608,9 @@ class TestTawked:
         assert await r.check_external(sent.message_id, "7314") is True
         assert await r.check_external(sent.message_id, "0000") is False
         assert await r.check_external("mp:1", "7314") is None
-        assert not r.polls(sent.message_id)  # no handset receipt: stays «accepted»
+        # No handset receipt from Tawked: its status is read only to learn of
+        # a failed send, and «pending» is recorded as «sent», never «delivered».
+        assert r.polls(sent.message_id) and not r.reports_delivery(sent.message_id)
 
 
 class TestMsgPlus:
@@ -684,7 +686,10 @@ class PolledSms(FakeProvider):
     def polls(self, message_id):
         return (message_id or "").startswith("mp:")
 
+    reads = 0
+
     async def fetch_status(self, message_id):
+        self.reads += 1
         return self.answer
 
 
@@ -806,7 +811,7 @@ class TestEngine:
         await drain(env)
         assert (await _ch(env, cid)).sms_status == "accepted"  # still pending
         sms.answer = answer
-        env.clock.advance(engine.SMS_POLL_SECONDS + 1)
+        env.clock.advance(engine.SMS_POLL_AT[1] - engine.SMS_POLL_AT[0])  # next read (backoff)
         await drain(env)
         ch = await _ch(env, cid)
         assert (ch.status, ch.sms_status, ch.status_reason) == (status, sms_status, reason)
@@ -818,11 +823,17 @@ class TestEngine:
         env.wa.results = [SendResult(ok=False, error_code="131026", permanent=True)]
         cid = await _start(env, phone=SY)
         await drain(env)
-        for _ in range(20):
+        for _ in range(40):
             env.clock.advance(engine.SMS_POLL_SECONDS + 1)
             await drain(env)
         ch = await _ch(env, cid)
         assert ch.sms_status == "accepted" and ch.next_action_at is None
+        # Backoff: a handful of reads per message, never one per tick.
+        assert sms.reads == len(engine.SMS_POLL_AT)
+        async with env.factory() as db:
+            from app.domain.entities.auth2_entities import OtpDelivery
+            d = await db.get(OtpDelivery, ch.current_delivery_id)
+        assert d.status == "unknown", "an unanswered follow-up is never «delivered»"
 
 
 def _tk_sig(raw: bytes, ts: str, secret="tk-hook-secret") -> str:
@@ -868,3 +879,137 @@ class TestTawkedWebhook:
         bad = dict(headers, **{"tawked-signature": "0" * 64})
         r = await env.client.post("/webhooks/tawked", content=raw, headers=bad)
         assert r.status_code == 401
+
+
+class TestDeliveryFollowUp:
+    """Owner 04-12: each provider's real status, read with backoff; never
+    «delivered» without the provider saying so."""
+
+    async def test_status_reads_per_provider(self, keys, http, monkeypatch):
+        monkeypatch.setattr(settings, "TAWKED_SMS_ENABLED", True)
+        answers = {
+            "aalcgjgocszngpcqzjih.supabase.co": {"success": True, "message": {
+                "id": "q1", "status": "sent", "delivered_at": None}},
+            "tawked.com": {"id": "v1", "status": "pending"},
+            "api.sms.to": {"id": "m1", "status": "DELIVERED"},
+        }
+        http.box["handler"] = lambda req: httpx.Response(200, json=answers[req.url.host])
+        r = SmsRouter()
+        assert await r.fetch_status("qc:q1") == ("sent", None)
+        assert await r.fetch_status("tkv:v1") == ("sent", None)
+        assert await r.fetch_status("sto:m1") == ("delivered", None)
+        answers["aalcgjgocszngpcqzjih.supabase.co"]["message"]["status"] = "failed"
+        answers["tawked.com"]["status"] = "failed"
+        answers["api.sms.to"] = {"status": "REJECTED", "failed_reason": "blocked"}
+        assert await r.fetch_status("qc:q1") == ("failed", "qc_failed")
+        assert await r.fetch_status("tkv:v1") == ("failed", "tawked_send_failed")
+        assert await r.fetch_status("sto:m1") == ("failed", "smsto_blocked")
+        assert await r.fetch_status("unknown-id") is None
+        paths = {(x.url.host, x.url.path) for x in http.seen}
+        assert ("tawked.com", "/v1/verify/v1") in paths
+        assert ("api.sms.to", "/message/m1") in paths
+        assert all(x.method == "GET" for x in http.seen), "a status read never sends"
+
+    async def test_smsto_sent_then_delivered_later(self, env, net):
+        # SMS.to (world) can still report DELIVERED after SENT: follow-up goes on.
+        state = {"sms": "SENT"}
+        inner = net.http.box["handler"]
+
+        def handler(req):
+            if req.url.host == "api.sms.to" and req.method == "GET":
+                return httpx.Response(200, json={"status": state["sms"]})
+            return inner(req)
+        net.http.box["handler"] = handler
+        cid = await _start(env, phone=UK)
+        await drain(env)
+        env.clock.advance(settings.AUTH_OTP_DELIVERY_DEADLINE_SECONDS + 1)
+        await drain(env)
+        env.clock.advance(engine.SMS_POLL_AT[0] + 1)
+        await drain(env)
+        assert (await _ch(env, cid)).sms_status == "sent"
+        state["sms"] = "DELIVERED"
+        env.clock.advance(engine.SMS_POLL_AT[1])
+        await drain(env)
+        ch = await _ch(env, cid)
+        assert ch.sms_status == "delivered" and ch.next_action_at is None
+        sends = [x for x in net.http.seen if x.method == "POST" and x.url.host == "api.sms.to"]
+        assert len(sends) == 1
+
+    async def test_yemen_ends_at_sent_and_stops(self, env, net):
+        inner = net.http.box["handler"]
+        reads = []
+
+        def handler(req):
+            if req.url.host.endswith("supabase.co"):
+                if req.method == "GET":
+                    reads.append(req)
+                    return httpx.Response(200, json={"message": {"status": "sent"}})
+                return httpx.Response(201, json={"success": True, "data": {"id": "q1"}})
+            return inner(req)
+        net.http.box["handler"] = handler
+        cid = await _start(env, phone=YE)
+        await drain(env)
+        env.clock.advance(settings.AUTH_OTP_DELIVERY_DEADLINE_SECONDS + 1)
+        await drain(env)
+        for _ in range(30):
+            env.clock.advance(10)
+            await drain(env)
+        ch = await _ch(env, cid)
+        assert ch.sms_status == "sent" and ch.status != "delivered"
+        assert len(reads) == 1, "«sent» is final for a network without receipts"
+
+    async def test_follow_up_stops_once_verified(self, env, net):
+        from app.domain.services.otp.secrets_box import decrypt
+        cid = await _start(env, phone=SY)
+        await drain(env)
+        env.clock.advance(settings.AUTH_OTP_DELIVERY_DEADLINE_SECONDS + 1)
+        await drain(env)
+        ch = await _ch(env, cid)
+        async with env.factory() as db:
+            await engine.verify(db, cid, decrypt(ch.code_enc), purposes=["password_reset"])
+            await db.commit()
+        before = len(net.http.seen)
+        for _ in range(20):
+            env.clock.advance(10)
+            await drain(env)
+        assert len(net.http.seen) == before, "nothing is read for a verified code"
+
+    async def test_late_whatsapp_failure_after_verification_sends_nothing(self, env, net):
+        # The user verified (in-app/SMS code) and SMS.to's FAILED callback
+        # arrives late: no SMS, the session stays verified.
+        from app.api.v1.otp_webhooks import smsto_verify_callback_token
+        from app.domain.services.otp.secrets_box import decrypt
+        net.state["wa"] = "PENDING"
+        cid = await _start(env, phone=UK)
+        await drain(env)
+        ch = await _ch(env, cid)
+        async with env.factory() as db:
+            await engine.verify(db, cid, decrypt(ch.code_enc), purposes=["password_reset"])
+            await db.commit()
+        net.state["wa"] = "FAILED"
+        for _ in range(2):  # twice, as SMS.to retries
+            r = await env.client.post(f"/webhooks/smsto-verify/{smsto_verify_callback_token()}",
+                                      json={"trackingId": "t1", "status": "FAILED"})
+            assert r.status_code == 200
+            await drain(env)
+        ch = await _ch(env, cid)
+        assert ch.status == "verified" and not ch.sms_sent
+        assert not [x for x in net.http.seen if x.method == "POST"
+                    and x.url.host != "verifyapi.sms.to"]
+
+    async def test_provider_outage_on_send_never_uses_another_provider(self, env, net):
+        inner = net.http.box["handler"]
+
+        def handler(req):
+            if req.url.host == "sms.msgplus.tech":
+                return httpx.Response(503, json={})
+            return inner(req)
+        net.http.box["handler"] = handler
+        cid = await _start(env, phone=SY)
+        await drain(env)
+        env.clock.advance(settings.AUTH_OTP_DELIVERY_DEADLINE_SECONDS + 1)
+        await drain(env)
+        ch = await _ch(env, cid)
+        assert ch.sms_status == "failed" and ch.status == "failed"
+        hosts = {x.url.host for x in net.http.seen if x.method == "POST"}
+        assert hosts <= {"verifyapi.sms.to", "sms.msgplus.tech"}

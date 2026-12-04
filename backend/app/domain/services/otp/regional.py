@@ -210,6 +210,27 @@ class TawkedVerifySms:
         return False
 
 
+async def tawked_sms_status(message_id: str) -> Optional[tuple[str, Optional[str]]]:
+    """Tawked Verify gives no handset receipt: «pending» = sent to the
+    network (never «delivered»), «failed» = the send failed (refunded)."""
+    if not message_id.startswith(TAWKED_VERIFY) or not settings.TAWKED_API_KEY:
+        return None
+    try:
+        resp = await outbound_http.request(
+            "GET", _tawked_url(f"verify/{message_id[len(TAWKED_VERIFY):]}"), idempotent=True,
+            label="tawked_verify_status", retries=0, timeout=5.0, headers=_tawked_headers())
+    except outbound_http.OutboundError:
+        return None
+    if resp.status_code != 200:
+        return None
+    status = str(_inner(_json(resp)).get("status") or "").lower()
+    if status == "failed":
+        return "failed", "tawked_send_failed"
+    if status in ("pending", "verified", "too_many_attempts", "invalid_code"):
+        return "sent", None
+    return None
+
+
 class MsgPlusProvider:
     """Syrian SMS through MsgPlus: an approved template whose [[P1]] is the
     code, sent from the account's sender id."""

@@ -335,7 +335,7 @@ async def quickconnect_events(request: Request, db: AsyncSession = Depends(get_d
         return {"ok": True, "applied": 0}
     message_id, status, code = found
     d = (await db.execute(select(OtpDelivery.id).where(
-        OtpDelivery.provider_message_id == message_id,
+        OtpDelivery.provider_message_id.in_((f"qc:{message_id}", message_id)),
         OtpDelivery.channel == "sms"))).first()
     if d is None:
         return {"ok": True, "applied": 0}

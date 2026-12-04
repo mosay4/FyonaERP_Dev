@@ -265,7 +265,8 @@ async def create_account(db: AsyncSession, auth_service, *, full_name: str, info
     now = utcnow()
     user_id = uuid4()
     base_slug = "".join(c for c in full_name.lower().replace(" ", "-") if c.isalnum() or c == "-")
-    org = Organization(name=f"منظمة {full_name}", slug=f"{base_slug or 'u'}-{uuid4().hex[:8]}")
+    # The business shows the user's own name only (owner, 04-12: no «منظمة»).
+    org = Organization(name=full_name.strip() or full_name, slug=f"{base_slug or 'u'}-{uuid4().hex[:8]}")
     db.add(org)
     await db.flush()
     use_email = None

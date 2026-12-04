@@ -559,7 +559,7 @@ class TestProviders:
                                                 locale="en", callback_url=None)
         finally:
             outbound_http.set_transport_for_tests(None)
-        assert r.ok and r.message_id == "m-1"
+        assert r.ok and r.message_id == "sto:m-1"  # tied to SMS.to (status read)
 
     def test_log_masking(self):
         assert mask_e164("+966501234567") == "+9665******67"

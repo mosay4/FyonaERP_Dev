@@ -628,8 +628,8 @@ class AuthService:
         """Create an organization + owner user + default roles."""
         base_slug = pending.full_name.strip().lower().replace(" ", "-")
         org = Organization(
-            name=pending.organization_name
-            or f"منظمة {pending.full_name.strip()}",
+            # The user's own name only (owner, 04-12: no «منظمة»).
+            name=pending.organization_name or pending.full_name.strip(),
             slug=f"{base_slug}-{uuid4().hex[:8]}",
         )
         org = await self._org_repo.create(org)

@@ -802,7 +802,7 @@ async def _send_sms(db: AsyncSession, challenge_id) -> None:
         if ch.status not in TERMINAL:
             ch.status = "fallback_sms"
             if _sms_polls(provider, result.message_id):
-                ch.next_action_at = now + timedelta(seconds=SMS_POLL_SECONDS)
+                ch.next_action_at = now + timedelta(seconds=SMS_POLL_AT[0])
         await _event(db, ch.id, "sms_accepted", "sms")
     else:
         d.status = "failed"
@@ -816,8 +816,12 @@ async def _send_sms(db: AsyncSession, challenge_id) -> None:
     await db.commit()
 
 
-SMS_POLL_SECONDS = 15
-SMS_POLL_WINDOW = timedelta(minutes=3)
+# SMS status follow-up (owner 04-12): a few reads with growing gaps after
+# the send (s), then it stops; a webhook, the code being verified or a final
+# answer stops it sooner. Bounded per message: never a polling storm.
+SMS_POLL_AT = (10, 30, 70, 150)
+SMS_POLL_SECONDS = SMS_POLL_AT[0]  # kept for callers / tests
+SMS_POLL_WINDOW = timedelta(seconds=SMS_POLL_AT[-1])
 _POLLED = frozenset({"sent", "delivered", "read", "failed"})
 
 
@@ -855,8 +859,9 @@ def _sms_polls(provider, message_id: Optional[str]) -> bool:
 
 
 async def _poll_sms(db: AsyncSession, ch: OtpChallenge, now: datetime) -> None:
-    """Read the SMS provider's status (MsgPlus) until it answers or the
-    window ends. A failure is recorded as a failure, a success as such."""
+    """Read the SMS provider's own status on a backoff schedule until it
+    gives a final answer or the schedule ends. «accepted» is never taken as
+    delivered; an unanswered follow-up ends as «unknown»."""
     ch.next_action_at = None
     provider = providers.get("sms")
     if (ch.sms_status not in ("accepted", "sent") or not ch.current_delivery_id
@@ -871,16 +876,25 @@ async def _poll_sms(db: AsyncSession, ch: OtpChallenge, now: datetime) -> None:
         await apply_sms_status(db, delivery_id=ch.current_delivery_id, status=answer[0],
                                error_code=answer[1])
         return
-    if answer and answer[0] == "sent":
+    if answer and answer[0] == "sent" and ch.sms_status != "sent":
         ch.sms_status = "sent"
         d = await db.get(OtpDelivery, ch.current_delivery_id)
         if d is not None and d.status in ("queued", "sending", "accepted"):
             d.status = "sent"
         await _event(db, ch.id, "sms_provider_success", "sms")
+    reports = getattr(provider, "reports_delivery", None)
+    if answer and answer[0] == "sent" and not (reports and reports(ch.sms_message_id)):
+        return  # this network never confirms the handset: «sent» is final
+    elapsed = (now - (_aw(ch.last_sent_at) or now)).total_seconds()
+    nxt = next((t for t in SMS_POLL_AT if t > elapsed + 0.5), None)
+    if nxt is not None:
+        ch.next_action_at = (_aw(ch.last_sent_at) or now) + timedelta(seconds=nxt)
         return
-    sent_at = _aw(ch.last_sent_at) or now
-    if now - sent_at < SMS_POLL_WINDOW:
-        ch.next_action_at = now + timedelta(seconds=SMS_POLL_SECONDS)
+    # Schedule over without a final answer.
+    d = await db.get(OtpDelivery, ch.current_delivery_id)
+    if d is not None and d.status in ("queued", "sending", "accepted"):
+        d.status = "unknown"
+    await _event(db, ch.id, "sms_status_timeout", "sms")
 
 
 async def _dispatch_device(db: AsyncSession, ch: OtpChallenge, now: datetime) -> None:

@@ -96,6 +96,15 @@ class TestSignupWithoutCode:
         assert state == {"verified": False, "required": False, "paid_sections": [],
                          "phone_e164": PHONE}
 
+    async def test_business_shows_the_users_own_name(self, env):
+        # Owner, 04-12: no «منظمة» before the name.
+        r = await _signup(env, DeviceKey())
+        assert r.status_code == 200, r.text
+        user = await _user(env)
+        async with env.factory() as db:
+            org = await db.get(Organization, user.organization_id)
+        assert org.name == "مشترك جديد"
+
     async def test_signup_needs_the_device_key(self, env):
         dev = DeviceKey()
         r = await env.client.post("/auth2/register", json={
