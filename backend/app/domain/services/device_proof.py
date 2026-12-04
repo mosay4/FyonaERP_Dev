@@ -26,7 +26,7 @@ DEVICE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{7,63}$")
 PURPOSES = frozenset({
     "register_verify", "login", "login_verify", "social", "social_phone_verify",
     "refresh", "approval_code", "make_primary", "phone_change", "claim_primary",
-    "account_delete", "social_link", "enroll",
+    "account_delete", "social_link", "enroll", "password_reset",
 })
 
 

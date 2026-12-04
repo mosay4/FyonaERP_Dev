@@ -9,6 +9,7 @@ import '../../../../core/security/app_pin_crypto.dart';
 import '../../di/auth_providers.dart' hide authProvider;
 import '../../../../shared/providers/theme_provider.dart';
 import '../providers/auth_provider.dart';
+import '../../auth2/auth2_flow.dart';
 import '../providers/biometric_provider.dart';
 import '../../domain/services/biometric_service.dart';
 import 'package:fyona_flutter/shared/widgets/fyona_text_field.dart';
@@ -50,6 +51,7 @@ class _ReentryPageState extends ConsumerState<ReentryPage> {
     if (!mounted) return;
     final bioState = ref.read(biometricProvider);
     if (!bioState.isEnabled) return;
+    if (ref.read(authProvider).passwordChanged) return;
     if (!bioState.isDeviceSupported || !bioState.canCheckBiometrics) return;
     _biometricEntry();
   }
@@ -101,6 +103,17 @@ class _ReentryPageState extends ConsumerState<ReentryPage> {
         pinOk = verifyAppPinRecord(secret, record);
       } catch (_) {}
       if (pinOk) {
+        // Online, a dead session would open and bounce straight back here
+        // (owner, 04-12: password changed on another device).
+        final check = await ref
+            .read(authProvider.notifier)
+            .checkSessionBeforeLocalEntry();
+        if (!mounted) return;
+        if (check != null) {
+          setState(() => _attempting = false);
+          if (check.isNotEmpty) _snack(check, warn: true);
+          return;
+        }
         final err =
             await ref.read(authProvider.notifier).restoreCachedSession();
         if (!mounted) return;
@@ -113,18 +126,15 @@ class _ReentryPageState extends ConsumerState<ReentryPage> {
       return;
     }
     setState(() => _attempting = true);
-    final ok = await ref
-        .read(authProvider.notifier)
-        .verifySessionPassword(secret);
+    final notifier = ref.read(authProvider.notifier);
+    final ok = !ref.read(authProvider).passwordChanged &&
+        await notifier.verifySessionPassword(secret);
     if (!mounted) return;
-    if (!ok) {
-      setState(() => _attempting = false);
-      _snack(l10n.wrongPassword);
-      return;
-    }
-    final error = await ref
-        .read(authProvider.notifier)
-        .reloginWithSavedCredentials();
+    // Not the saved copy (or the password was changed elsewhere): the
+    // server decides, with this account's phone (owner, 04-12).
+    final error = ok
+        ? await notifier.reloginWithSavedCredentials()
+        : await notifier.reenterWithTypedPassword(secret);
     if (!mounted) return;
     setState(() => _attempting = false);
     if (error != null) {
@@ -154,6 +164,7 @@ class _ReentryPageState extends ConsumerState<ReentryPage> {
         bioState.isDeviceSupported && bioState.canCheckBiometrics;
     final user = authState.user;
     final userLabel = user?.fullName ?? user?.email ?? user?.phone ?? '';
+    final changed = authState.passwordChanged;
 
     return Scaffold(
       backgroundColor: AppColors.background,
@@ -209,7 +220,9 @@ class _ReentryPageState extends ConsumerState<ReentryPage> {
                     ),
                   const SizedBox(height: 6),
                   Text(
-                    l10n.reentrySubtitle,
+                    changed
+                        ? l10n.translate('reentryPasswordChangedSubtitle')
+                        : l10n.reentrySubtitle,
                     textAlign: TextAlign.center,
                     style: TextStyle(
                       fontFamily: 'Cairo',
@@ -219,7 +232,7 @@ class _ReentryPageState extends ConsumerState<ReentryPage> {
                     ),
                   ),
                   const SizedBox(height: 28),
-                  if (showBio) ...[
+                  if (showBio && !changed) ...[
                     SizedBox(
                       width: double.infinity,
                       height: 52,
@@ -264,7 +277,9 @@ class _ReentryPageState extends ConsumerState<ReentryPage> {
                       color: AppColors.textPrimary,
                     ),
                     decoration: InputDecoration(
-                      hintText: l10n.reentryPasswordHint,
+                      hintText: changed
+                          ? l10n.translate('reentryNewPasswordHint')
+                          : l10n.reentryPasswordHint,
                       contentPadding: const EdgeInsets.symmetric(
                           horizontal: 16, vertical: 14),
                       prefixIcon: Icon(Icons.lock,
@@ -284,6 +299,7 @@ class _ReentryPageState extends ConsumerState<ReentryPage> {
                       onFieldSubmitted: (_) => _passwordEntry(),
                     ),
                     const SizedBox(height: 8),
+                    if (!changed)
                     Text(
                       l10n.reentryPasswordHelp,
                       textAlign: TextAlign.center,
@@ -310,6 +326,34 @@ class _ReentryPageState extends ConsumerState<ReentryPage> {
                       ),
                     ),
                   ),
+                  if (changed) ...[
+                    const SizedBox(height: 8),
+                    TextButton(
+                      key: const Key('reentry_forgot_password'),
+                      onPressed: _attempting
+                          ? null
+                          : () {
+                              // Change it again from here (owner, 04-12).
+                              final phone = user?.phone;
+                              ref.read(auth2FlowProvider.notifier).state =
+                                  Auth2Flow(
+                                phoneE164: phone != null && phone.startsWith('+')
+                                    ? phone
+                                    : null,
+                              );
+                              context.push(RouteNames.forgotPassword);
+                            },
+                      child: Text(
+                        l10n.forgotPassword,
+                        style: TextStyle(
+                          fontFamily: 'Cairo',
+                          fontSize: R.fontSize(context, 13),
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.primary,
+                        ),
+                      ),
+                    ),
+                  ],
                   const SizedBox(height: 12),
                   TextButton(
                     onPressed: _attempting

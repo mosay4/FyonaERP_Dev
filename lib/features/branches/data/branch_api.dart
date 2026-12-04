@@ -567,6 +567,7 @@ class BranchApi {
     required bool all,
     String? organizationId,
     bool bounded = false,
+    Duration boundedTimeout = const Duration(seconds: 2),
     bool Function()? stillSelected,
   }) async {
     final previous = BranchScope.selection;
@@ -587,7 +588,7 @@ class BranchApi {
     final r = !bounded
         ? await request
         : await request.timeout(
-            const Duration(seconds: 2),
+            boundedTimeout,
             onTimeout: () {
               cancel!.cancel();
               throw TimeoutException('Branch selection');
@@ -719,6 +720,39 @@ class BranchApi {
     await BranchScope.setHasMembership(company['role'] == 'member');
   }
 
+  /// The branch context on the device was signed for an EARLIER session of
+  /// this account (signed out and in again, or a password change ended the
+  /// old session). The device ledger refuses it — the Business screens then
+  /// showed no cash, no banks and «not allowed» reports although the data is
+  /// on the device (owner, 04-12) — and nothing asked for a new one, because
+  /// a token was still there. Same branch, new signature: the selection is
+  /// kept and only marked as waiting for the server.
+  Future<bool> dropStaleSessionToken() async {
+    final token = BranchScope.token;
+    final writer = BranchScope.tokenClaims(token)?['qa_writer_session'];
+    if (writer is! String || _owner == null || !_current) return false;
+    if (BranchScope.organizationId == null ||
+        (BranchScope.branchId == null && !BranchScope.allMode)) {
+      return false;
+    }
+    final sid = await _sessionId?.call();
+    if (sid == null || sid == writer || token != BranchScope.token) return false;
+    try {
+      await BranchScope.save(
+        token: null,
+        branchId: BranchScope.branchId,
+        branchName: BranchScope.branchName,
+        allMode: BranchScope.allMode,
+        organizationId: BranchScope.organizationId,
+        selectionOwner: _owner,
+        stillSelected: () => _current && token == BranchScope.token,
+      );
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// Only reconnect the exact locally selected branch, never a default.
   /// A response that arrives after the user moved is ignored.
   Future<bool> resumeDrawerSelection({
@@ -749,6 +783,9 @@ class BranchApi {
         branchId: id,
         all: all,
         bounded: true,
+        // In the background: a slow mobile network must not keep the
+        // Business data closed for another round (owner, 04-12).
+        boundedTimeout: const Duration(seconds: 8),
         stillSelected: () =>
             stillSelected() &&
             selected == BranchScope.selection &&

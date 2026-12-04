@@ -169,7 +169,14 @@ class RateLimitMiddleware:
         if not payload or payload.get("type") != "access":
             return None
         uid = payload.get("sub")
-        return str(uid) if uid else None
+        if not uid:
+            return None
+        # Per signed-in device (owner, 04-12): the owner's two phones on one
+        # Wi-Fi shared one 300/min account bucket; their own background
+        # sync filled it and the branch selection got 429 — the Business
+        # screens then showed no data. Each session (device) has its own.
+        sid = payload.get("sid")
+        return f"{uid}:{sid}" if sid else str(uid)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":

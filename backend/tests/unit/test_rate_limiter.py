@@ -149,6 +149,26 @@ async def test_middleware_blocks_authenticated_user(force_memory):
         assert other.status_code == 200
 
 
+async def test_each_device_of_one_account_has_its_own_bucket(force_memory):
+    """Owner, 04-12: two phones of one account on one Wi-Fi. One phone's
+    background traffic must not use up the other phone's requests (the
+    branch selection got 429 and the Business screens showed no data)."""
+    app = RateLimitMiddleware(_ok_app, per_ip=100, per_user=2)
+    phone1 = {"Authorization": "Bearer " + create_access_token(
+        user_id="user-42", org_id="org-1", role="owner", session_id="s-1")}
+    phone2 = {"Authorization": "Bearer " + create_access_token(
+        user_id="user-42", org_id="org-1", role="owner", session_id="s-2")}
+    async with AsyncClient(transport=ASGITransport(app=app)) as client:
+        for _ in range(2):
+            assert (await client.get("http://test/api/v1/users", headers=phone1)).status_code == 200
+        assert (await client.get("http://test/api/v1/users", headers=phone1)).status_code == 429
+        # The same account's other device still gets through…
+        assert (await client.get("http://test/api/v1/users", headers=phone2)).status_code == 200
+        assert (await client.get("http://test/api/v1/users", headers=phone2)).status_code == 200
+        # …and is limited on its own.
+        assert (await client.get("http://test/api/v1/users", headers=phone2)).status_code == 429
+
+
 async def test_middleware_auth_endpoints_get_tighter_limit(force_memory):
     app = RateLimitMiddleware(_ok_app, per_ip=100, auth_per_ip=2)
     async with AsyncClient(transport=ASGITransport(app=app)) as client:

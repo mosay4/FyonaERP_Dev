@@ -7167,5 +7167,9 @@
   "pxPoint1": "Every Personal record, nothing left out",
   "pxDone": "The export file is ready",
   "pxEmpty": "No personal data to export yet",
-  "pxStage": "Preparing the Excel file"
+  "pxStage": "Preparing the Excel file",
+  "reentryPasswordChanged": "The password was changed. Enter the new password",
+  "reentryPasswordChangedSubtitle": "This account's password was changed. Enter the new password to sign in, or change it again",
+  "reentryNewPasswordHint": "New password",
+  "reentryEnterPassword": "The session ended. Enter your account password to sign in"
 }

@@ -342,7 +342,14 @@ final goRouterProvider = Provider<GoRouter>((ref) {
       }
       // Expired session with recovery on device â†’ re-entry gate only
       // (fingerprint / stored password, never the full login form).
-      if (isExpired && !isReentry) return RouteNames.reentry;
+      // «Forgot password» from the gate after the password was changed
+      // elsewhere (owner, 04-12): only the recovery pages are reachable.
+      final isRecovery = state.matchedLocation == RouteNames.forgotPassword ||
+          state.matchedLocation == RouteNames.authOtp ||
+          state.matchedLocation == RouteNames.resetPassword;
+      if (isExpired && !isReentry && !(authState.passwordChanged && isRecovery)) {
+        return RouteNames.reentry;
+      }
       // Plain logged-out users must not sit on the gate (no recovery).
       if (!isAuthenticated && !isExpired && isReentry) {
         return RouteNames.login;
@@ -2214,6 +2221,13 @@ class _MainShellState extends ConsumerState<MainShell>
       try {
         await refreshBranchAccessIfChanged(ref);
         if (!mounted) return;
+        // A context signed for an earlier session (signed in again): ask the
+        // server for this same branch now instead of leaving the device
+        // ledger closed (owner, 04-12).
+        if (await ref.read(branchApiProvider).dropStaleSessionToken()) {
+          if (!mounted) return;
+          ref.read(branchEpochProvider.notifier).state++;
+        }
         if (BranchScope.awaitingServerSelection &&
             ref.read(connectivityServiceProvider).isOnline &&
             !ref.read(branchSwitchingProvider)) {

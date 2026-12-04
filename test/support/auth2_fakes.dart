@@ -373,8 +373,11 @@ class FakeAuth2Api implements Auth2Api {
     required String challengeId,
     required String code,
     required String newPassword,
+    String? nonce,
+    String? signature,
   }) async {
-    calls.add(ApiCall('passwordReset', {'id': challengeId, 'code': code, 'password': newPassword}));
+    calls.add(ApiCall('passwordReset', {'id': challengeId, 'code': code, 'password': newPassword,
+        'nonce': nonce, 'signature': signature}));
     _check(code);
     return resetResult;
   }

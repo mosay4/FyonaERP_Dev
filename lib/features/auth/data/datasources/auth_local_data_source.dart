@@ -152,6 +152,12 @@ class AuthLocalDataSource {
     await _secureStorage.delete(key: 'bio_snapshot_mode');
   }
 
+  /// The saved password was refused by the server (changed elsewhere): the
+  /// phone stays so the gate can ask for the new password (owner, 04-12).
+  Future<void> clearBiometricPassword() async {
+    await _secureStorage.delete(key: 'biometric_password');
+  }
+
   Future<void> saveBiometricCredentials({required String email, required String password}) async {
     await _secureStorage.write(key: 'biometric_email', value: email);
     await _secureStorage.write(key: 'biometric_password', value: password);

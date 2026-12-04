@@ -7,6 +7,7 @@ import '../../../../core/theme/app_colors.dart';
 import '../../auth2/auth2_api.dart';
 import '../../auth2/auth2_flow.dart';
 import '../../auth2/auth2_models.dart';
+import '../../auth2/auth2_service.dart';
 import '../../auth2/auth2_strings.dart';
 import '../../auth2/widgets/auth2_widgets.dart';
 import '../providers/auth_provider.dart';
@@ -45,7 +46,7 @@ class _ResetPasswordPageState extends ConsumerState<ResetPasswordPage> {
       _error = null;
     });
     try {
-      final result = await ref.read(auth2ApiProvider).passwordReset(
+      final result = await ref.read(auth2ServiceProvider).passwordReset(
             challengeId: challenge.challengeId,
             code: code,
             newPassword: _password.text,

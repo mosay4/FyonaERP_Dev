@@ -242,6 +242,33 @@ void main() {
     await pumpFor(tester, const Duration(seconds: 5));
   });
 
+  testWidgetsOn(TargetPlatform.android,
+      'forgot password on this device → new password signs straight in (owner, 04-12)',
+      (tester) async {
+    final h = Auth2Harness();
+    h.api.resetResult = fakeAuthenticated();
+    await h.pump(tester);
+    await tester.tap(find.byKey(const Key('forgot_button')));
+    await pumpFor(tester);
+    await _pickCountry(tester, 'YE', search: 'Yemen');
+    await _typePhone(tester, '771234567');
+    await tester.tap(find.byKey(const Key('forgot_submit')));
+    await pumpFor(tester);
+    await _typeCode(tester, '123456');
+    await tester.enterText(find.byKey(const Key('new_password_input')), 'NewSecret#1');
+    await tester.enterText(find.byKey(const Key('confirm_input')), 'NewSecret#1');
+    await tester.tap(find.byKey(const Key('reset_submit')));
+    await pumpFor(tester);
+    final reset = h.api.last('passwordReset');
+    // The device that asked for the code proves itself with its own key…
+    expect(reset.args['nonce'], isNotNull);
+    expect(reset.args['signature'], isNotNull);
+    // …and lands in the account: no second code, no new-device step.
+    expect(h.api.calls.where((c) => c.name == 'loginVerifyStart'), isEmpty);
+    expect(find.text('HOME'), findsOneWidget);
+    await pumpFor(tester, const Duration(seconds: 5));
+  });
+
   testWidgetsOn(TargetPlatform.android, 'pasting an international number switches the country', (tester) async {
     final h = Auth2Harness();
     await h.pump(tester);

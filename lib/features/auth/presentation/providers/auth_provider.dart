@@ -38,6 +38,9 @@ class AuthState {
   /// the account itself has a chosen usage mode — forces the choose-usage
   /// screen exactly once per account (at creation/first entry).
   final bool forceUsageChoice;
+  /// The re-entry gate learnt that the account password was changed (on
+  /// another device): the saved one no longer opens it (owner, 04-12).
+  final bool passwordChanged;
 
   const AuthState({
     this.status = AuthStatus.initial,
@@ -48,6 +51,7 @@ class AuthState {
     this.preferredUsageMode,
     this.pendingVerificationEmail,
     this.forceUsageChoice = false,
+    this.passwordChanged = false,
   });
 
   AuthState copyWith({
@@ -59,6 +63,7 @@ class AuthState {
     String? preferredUsageMode,
     String? pendingVerificationEmail,
     bool? forceUsageChoice,
+    bool? passwordChanged,
   }) {
     return AuthState(
       status: status ?? this.status,
@@ -70,6 +75,7 @@ class AuthState {
       pendingVerificationEmail:
           pendingVerificationEmail ?? this.pendingVerificationEmail,
       forceUsageChoice: forceUsageChoice ?? this.forceUsageChoice,
+      passwordChanged: passwordChanged ?? this.passwordChanged,
     );
   }
 
@@ -782,16 +788,119 @@ class AuthNotifier extends StateNotifier<AuthState> {
         state = state.copyWith(isLoading: false);
         return AppLocalizations.t('authErrBioLogin');
       }
-      final savedMode = await _localDataSource.getUsageMode();
-      await login(phone: email, password: password, usageMode: savedMode);
-      if (!state.isAuthenticated) {
-        return state.error ?? AppLocalizations.t('authErrBioLogin');
-      }
-      return null;
+      return await _reenterWithPassword(email, password, saved: true);
     } catch (e) {
       state = state.copyWith(isLoading: false);
       return _toMessage(e);
     }
+  }
+
+  /// Re-entry with a password, checked by the server. Unlike [login], a
+  /// failure keeps the re-entry gate (never drops to the full login page).
+  /// A refused SAVED password means it was changed elsewhere: the gate then
+  /// asks for the new one (owner, 04-12) instead of retrying the old one.
+  Future<String?> _reenterWithPassword(
+    String phone,
+    String password, {
+    required bool saved,
+  }) async {
+    final savedMode = await _localDataSource.getUsageMode();
+    try {
+      final result =
+          await _ref.read(auth2ServiceProvider).login(phone, password);
+      if (result is Auth2Authenticated) {
+        await completeAuth2(result, password: password, usageMode: savedMode);
+        try {
+          if (await _localDataSource.getBiometricEnabled()) {
+            await _localDataSource.saveBiometricCredentials(
+                email: phone, password: password);
+          }
+        } catch (_) {}
+        state = state.copyWith(passwordChanged: false);
+        return null;
+      }
+      // This device is no longer trusted: only the full sign-in (with its
+      // verification) can open the account.
+      state = state.copyWith(isLoading: false);
+      return AppLocalizations.t('authErrBioLogin');
+    } on Auth2Exception catch (e) {
+      state = state.copyWith(isLoading: false);
+      final wrong = e.code == 'invalid_credentials' &&
+          (e.statusCode == null || e.statusCode == 401);
+      if (wrong && saved) {
+        await _markPasswordChanged();
+        return AppLocalizations.t('reentryPasswordChanged');
+      }
+      if (wrong) return AppLocalizations.t('wrongPassword');
+      return _toMessage(e);
+    } catch (e) {
+      state = state.copyWith(isLoading: false);
+      return _toMessage(e);
+    }
+  }
+
+  /// The saved password no longer opens the account: forget it (a later
+  /// fingerprint must not keep trying it) and show the «new password» gate.
+  Future<void> _markPasswordChanged() async {
+    _sessionPassword = null;
+    try {
+      await _localDataSource.clearBiometricPassword();
+    } catch (_) {}
+    if (state.status == AuthStatus.sessionExpired) {
+      state = state.copyWith(passwordChanged: true, isLoading: false);
+    }
+  }
+
+  /// The re-entry gate's password field when the stored copy does not match
+  /// (or the password was changed): ask the server with the account's phone.
+  /// Null on success. Offline it is just a wrong password.
+  Future<String?> reenterWithTypedPassword(String password) async {
+    String? phone;
+    try {
+      phone = await _localDataSource.getBiometricEmail();
+    } catch (_) {}
+    if (phone == null || !phone.startsWith('+')) {
+      phone = state.user?.phone;
+    }
+    if (phone == null || !phone.startsWith('+')) {
+      return AppLocalizations.t('wrongPassword');
+    }
+    var online = true;
+    try {
+      online = _ref.read(connectivityServiceProvider).isOnline;
+    } catch (_) {}
+    if (!online) return AppLocalizations.t('wrongPassword');
+    return _reenterWithPassword(phone, password, saved: false);
+  }
+
+  /// Online, after a local proof (app PIN): the session on the device must
+  /// still be alive, otherwise opening it only bounces back to the gate.
+  /// Returns null when it is (or when offline); else a message for the gate.
+  Future<String?> checkSessionBeforeLocalEntry() async {
+    var online = true;
+    try {
+      online = _ref.read(connectivityServiceProvider).isOnline;
+    } catch (_) {}
+    if (!online) return null;
+    try {
+      if (await _authService.hasSession() &&
+          await _authService.getProfile() != null) {
+        return null;
+      }
+    } catch (_) {
+      return null; // unreachable server: the cached account opens as before
+    }
+    String? phone, password;
+    try {
+      phone = await _localDataSource.getBiometricEmail();
+      password = await _localDataSource.getBiometricPassword();
+    } catch (_) {}
+    if (phone != null && phone.startsWith('+') &&
+        password != null && password.isNotEmpty) {
+      return await _reenterWithPassword(phone, password, saved: true) ??
+          ''; // '' = signed in again
+    }
+    return AppLocalizations.t('reentryEnterPassword');
   }
 
   /// Silent re-login with the credentials saved when biometric was enabled.
@@ -808,12 +917,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
         return AppLocalizations.t('authErrBioLogin');
       }
       if (!email.startsWith('+')) return AppLocalizations.t('authErrBioLogin');
-      final savedMode = await _localDataSource.getUsageMode();
-      await login(phone: email, password: password, usageMode: savedMode);
-      if (!state.isAuthenticated) {
-        return state.error ?? AppLocalizations.t('authErrBioLogin');
-      }
-      return null;
+      return await _reenterWithPassword(email, password, saved: true);
     } catch (e) {
       return _toMessage(e);
     }

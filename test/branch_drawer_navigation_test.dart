@@ -427,6 +427,58 @@ void main() {
     },
   );
 
+  test(
+    'signed in again: the old session\'s device-ledger context is renewed '
+    'for the same branch (owner, 04-12)',
+    () async {
+      final fx = _fixture();
+      await _seed(fx.container);
+      final api = fx.container.read(branchApiProvider);
+      // The context the device holds was signed for the session that has
+      // just ended (logout / password change elsewhere).
+      final old = _jwt({
+        'typ': 'branch_scope',
+        'sub': _owner.id,
+        'org': _owner.organizationId,
+        'branch': _hadda,
+        'mode': 'branch',
+        'qa_directory': true,
+        'qa_business_ledger': true,
+        'qa_writer_session': _sid,
+        'qa_transfer_branches': {_hadda: _names[_hadda]},
+        'exp': DateTime.now().add(const Duration(hours: 6))
+                .millisecondsSinceEpoch ~/ 1000,
+      });
+      await BranchScope.save(
+        token: old,
+        branchId: _hadda,
+        branchName: _names[_hadda],
+        allMode: false,
+        organizationId: _owner.organizationId,
+      );
+      // Same session: nothing to renew.
+      expect(await api.dropStaleSessionToken(), isFalse);
+      expect(BranchScope.token, old);
+      // A new sign-in: new session id in the access token.
+      const newSid = '55555555-5555-4555-8555-555555555555';
+      await const FlutterSecureStorage().write(
+        key: 'auth_token',
+        value: _jwt({'type': 'access', 'sub': _owner.id, 'sid': newSid}),
+      );
+      fx.server.selected.clear();
+      expect(await api.dropStaleSessionToken(), isTrue);
+      // Same branch, now waiting for its new signature (no default branch,
+      // no data sent anywhere in between).
+      expect(BranchScope.branchId, _hadda);
+      expect(BranchScope.awaitingServerSelection, isTrue);
+      expect(await api.resumeDrawerSelection(stillSelected: () => true), isTrue);
+      expect(fx.server.selected, [_hadda]);
+      expect(BranchScope.branchId, _hadda);
+      expect(BranchScope.token, isNot(old));
+      expect(BranchScope.awaitingServerSelection, isFalse);
+    },
+  );
+
   test('an unverified branch cannot send data to the legacy default', () async {
     final fx = _fixture();
     await _seed(fx.container);

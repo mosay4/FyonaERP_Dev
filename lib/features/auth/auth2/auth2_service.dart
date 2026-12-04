@@ -17,6 +17,7 @@ abstract final class ProofPurpose {
   static const makePrimary = 'make_primary';
   static const phoneChange = 'phone_change';
   static const enroll = 'enroll';
+  static const passwordReset = 'password_reset';
 }
 
 class EnrolledDevice {
@@ -197,6 +198,28 @@ class Auth2Service {
 
   Future<OtpChallenge> passwordForgot(String phoneE164) async =>
       api.passwordForgot(phoneE164: phoneE164, device: await identity.descriptor());
+
+  /// The new password; this device (which asked for the code) signs in at
+  /// once when the server accepts its proof (owner, 04-12).
+  Future<Auth2Authenticated?> passwordReset({
+    required String challengeId,
+    required String code,
+    required String newPassword,
+  }) async {
+    DeviceProof? p;
+    try {
+      p = await proof(ProofPurpose.passwordReset);
+    } on Auth2Exception catch (e) {
+      if (e.isNetwork) rethrow;
+    }
+    return api.passwordReset(
+      challengeId: challengeId,
+      code: code,
+      newPassword: newPassword,
+      nonce: p?.nonce,
+      signature: p?.signature,
+    );
+  }
 }
 
 final auth2ServiceProvider = Provider<Auth2Service>((ref) =>

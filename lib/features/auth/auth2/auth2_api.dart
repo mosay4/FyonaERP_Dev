@@ -129,10 +129,14 @@ abstract class Auth2Api {
   Future<void> reauth(String password);
 
   /// AuthResponse when the server signs the user in, null for a plain "ok".
+  /// With [nonce]/[signature] (this device asked for the code) the server
+  /// signs this device in directly.
   Future<Auth2Authenticated?> passwordReset({
     required String challengeId,
     required String code,
     required String newPassword,
+    String? nonce,
+    String? signature,
   });
 }
 
@@ -475,11 +479,15 @@ class DioAuth2Api implements Auth2Api {
     required String challengeId,
     required String code,
     required String newPassword,
+    String? nonce,
+    String? signature,
   }) async {
     final j = await _post('$_p/password/reset', {
       'challenge_id': challengeId,
       'code': code,
       'new_password': newPassword,
+      if (nonce != null && signature != null) 'nonce': nonce,
+      if (nonce != null && signature != null) 'signature': signature,
     });
     final hasToken = (j['access_token'] ?? '').toString().isNotEmpty ||
         (j['data'] is Map && (j['data'] as Map)['access_token'] != null);

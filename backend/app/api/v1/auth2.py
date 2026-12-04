@@ -247,6 +247,10 @@ class ResetIn(BaseModel):
     challenge_id: str
     code: str
     new_password: str
+    # Proof from the device that asked for the code (owner, 04-12): the code
+    # it just received proves the phone, so that device signs straight in.
+    nonce: Optional[str] = None
+    signature: Optional[str] = None
 
 
 class AccountDeleteIn(BaseModel):
@@ -1198,41 +1202,61 @@ async def phone_change_verify(body: PhoneChangeVerifyIn, request: Request,
 async def password_forgot(body: ForgotIn, request: Request, db: AsyncSession = Depends(get_db)):
     try:
         info = a2.normalize(body.phone_e164)
-        device_id = None
+        device = None
         if body.device is not None:
-            device_id = a2.parse_device(body.device.model_dump())["id"]
+            device = a2.parse_device(body.device.model_dump())
         user = await a2.user_by_phone(db, info.e164)
         if user is None or user.status != "active":
             raise AuthError("account_not_found", 404)
+        payload = {"kind": "password_reset", "user_id": str(user.id)}
+        if device is not None:
+            payload["device"] = device
         ch = await engine.start(
             db, purpose="password_reset", phone_e164=info.e164,
             locale=_locale(request, body.locale or user.preferred_language), user_id=user.id,
-            ip=_ip(request), sms_hash=_sms_hash(request), device_id=device_id, idempotency_key=body.idempotency_key,
-            payload={"kind": "password_reset", "user_id": str(user.id)}, country=info.country)
+            ip=_ip(request), sms_hash=_sms_hash(request),
+            device_id=device["id"] if device else None, idempotency_key=body.idempotency_key,
+            payload=payload, country=info.country)
         return await _otp_started(db, ch)
     except (AuthError, OtpError) as err:
         _raise(err)
 
 
 @router.post("/password/reset")
-async def password_reset(body: ResetIn, db: AsyncSession = Depends(get_db)):
+async def password_reset(body: ResetIn, request: Request, db: AsyncSession = Depends(get_db)):
     try:
         a2.check_password_policy(body.new_password)
         _ch, payload = await _peek_payload(db, body.challenge_id, "password_reset",
                                            "password_reset")
+        dev = payload.get("device") if isinstance(payload.get("device"), dict) else None
+        signs_in = bool(dev and body.nonce and body.signature)
+        if signs_in:
+            # Checked before the code is spent: a bad proof leaves the code usable.
+            await _proof(db, public_key=dev["public_key"], device_id=dev["id"],
+                         purpose="password_reset", nonce=body.nonce, signature=body.signature)
         ch, payload, _phone = await engine.verify(db, body.challenge_id, body.code,
                                                   purposes={"password_reset"})
         user = await db.get(User, UUID(payload["user_id"]))
         if user is None or user.status != "active":
             raise AuthError("account_not_found", 404)
-        now = a2.utcnow()
+        # Whole seconds: access tokens carry a whole-second «iat», so the
+        # session issued just below must not count as older than the reset.
+        now = a2.utcnow().replace(microsecond=0)
         user.password_hash = hash_password(body.new_password)
         user.tokens_valid_after = now
         await _svc(db)._session_repo.deactivate_all_for_user(user.id)
         await _notify_user(db, user.id, "تم تغيير كلمة المرور",
                            "تم تعيين كلمة مرور جديدة لحسابك وتسجيل الخروج من جميع الأجهزة.")
-        return {"ok": True, "message_ar": "تم تعيين كلمة المرور. سجّل الدخول من جديد",
-                "message_en": "Password updated. Please sign in again."}
+        out = {"ok": True, "message_ar": "تم تعيين كلمة المرور. سجّل الدخول من جديد",
+               "message_en": "Password updated. Please sign in again."}
+        if signs_in:
+            # The code reached this account's phone and this device asked for
+            # it: that is the new-device check already. It signs in now.
+            await _ensure_slot(db, user, dev["id"])
+            device = await a2.trust_device(db, user.id, dev, ip=_ip(request))
+            out.update(await _issue(db, request, user, device))
+            out["signed_in"] = True
+        return out
     except (AuthError, OtpError) as err:
         _raise(err)
 

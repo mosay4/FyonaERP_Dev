@@ -408,6 +408,57 @@ class TestPhoneChangeAndReset:
         assert (await _login(env, dev, password="N3w-Password!")).status_code == 200
 
 
+    async def test_reset_on_a_new_device_signs_that_device_in(self, env):
+        """Owner, 04-12: «forgot password» on a second phone, code received,
+        new password set → that phone is in the account at once (the code
+        to the account's phone was the check). The other devices are out."""
+        primary = DeviceKey()
+        auth = await register(env, primary)
+        phone2 = DeviceKey()
+        r = await env.client.post("/auth2/password/forgot", json={
+            "phone_e164": PHONE, "device": phone2.payload()})
+        assert r.status_code == 200, r.text
+        start = r.json()
+        await drain(env)
+        code = env.wa.last_code
+        # A proof from ANOTHER key is refused and does not spend the code.
+        stranger = DeviceKey()
+        bad = await proof(env, stranger, "password_reset")
+        r = await env.client.post("/auth2/password/reset", json={
+            "challenge_id": start["challenge_id"], "code": code,
+            "new_password": "N3w-Password!", **bad})
+        assert r.status_code == 401 and r.json()["detail"]["code"] == "invalid_device_proof"
+        r = await env.client.post("/auth2/password/reset", json={
+            "challenge_id": start["challenge_id"], "code": code,
+            "new_password": "N3w-Password!", **(await proof(env, phone2, "password_reset"))})
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["signed_in"] is True and body["access_token"]
+        assert body["device"]["trusted"] is True
+        # The new session works right away (same-second «iat» included).
+        me = await env.client.get("/auth/me", headers=auth_headers(body, phone2))
+        assert me.status_code == 200, me.text
+        # The primary device's old session is gone; its new password works
+        # there without a code (it is still a trusted device).
+        old = await env.client.get("/auth/me", headers=auth_headers(auth, primary))
+        assert old.status_code == 401
+        assert (await _login(env, primary, password="N3w-Password!")).status_code == 200
+        # And the second phone now signs in with the password alone.
+        assert (await _login(env, phone2, password="N3w-Password!")).status_code == 200
+
+    async def test_reset_without_device_proof_still_only_changes_the_password(self, env):
+        dev = DeviceKey()
+        await register(env, dev)
+        r = await env.client.post("/auth2/password/forgot", json={"phone_e164": PHONE})
+        start = r.json()
+        await drain(env)
+        r = await env.client.post("/auth2/password/reset", json={
+            "challenge_id": start["challenge_id"], "code": env.wa.last_code,
+            "new_password": "N3w-Password!"})
+        assert r.status_code == 200, r.text
+        assert "access_token" not in r.json() and r.json()["ok"] is True
+
+
 # ── Social (mocked JWKS) ──
 class _Issuer:
     def __init__(self):
