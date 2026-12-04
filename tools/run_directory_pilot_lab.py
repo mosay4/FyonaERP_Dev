@@ -331,7 +331,8 @@ if __name__ in ('__main__', '<string>') and WORKERS == 1:
     uvicorn.run(main.app, host='127.0.0.1', port=int(os.environ['FYONA_QA_API_PORT']),
                 forwarded_allow_ips='127.0.0.1,187.77.84.224',
                 limit_concurrency=int(os.environ.get('FYONA_QA_API_CONCURRENCY', '40')),
-                timeout_keep_alive=10)
+                timeout_keep_alive=10,
+                timeout_graceful_shutdown=int(os.environ.get('FYONA_QA_GRACEFUL_SECONDS', '3')))
 """
 
 
@@ -670,7 +671,13 @@ def main():
                             "--workers", str(workers), "--host", "127.0.0.1", "--port", str(api_port),
                             "--forwarded-allow-ips", "127.0.0.1,187.77.84.224",
                             "--limit-concurrency", os.environ.get("FYONA_QA_API_CONCURRENCY", "40"),
-                            "--timeout-keep-alive", "10"])
+                            "--timeout-keep-alive", "10",
+                            # A stop waits for running requests, not for
+                            # long polls (up to 25 s) that devices simply
+                            # repeat; an unfinished push is retried with
+                            # the same id (no duplicate, no loss).
+                            "--timeout-graceful-shutdown",
+                            os.environ.get("FYONA_QA_GRACEFUL_SECONDS", "3")])
     base = f"http://127.0.0.1:{api_port}/api/v1"
     opener = build_opener(ProxyHandler({}))
     deadline = time.monotonic() + 45

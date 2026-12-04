@@ -160,8 +160,11 @@ class RequestId:
             await self.app(scope, receive, send)
             return
         if self.shutting_down():
+            # Same refusal, and the connection is closed with it: a device
+            # that retries at once on the same keep-alive connection kept
+            # the stopping server busy until it was killed (03-12).
             await JSONResponse(content={"success": False, "message": "Server is shutting down"},
-                               status_code=503)(scope, receive, send)
+                               status_code=503, headers={"Connection": "close"})(scope, receive, send)
             return
 
         correlation_id = Request(scope).headers.get("X-Correlation-ID", str(uuid4()))

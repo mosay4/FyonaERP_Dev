@@ -128,7 +128,7 @@ async def test_debt_charge_and_settlement_use_original_currency_and_reverse_cash
 
 
 @pytest.mark.asyncio
-async def test_two_of_three_permitted_all_token_never_expands_or_becomes_readonly(db):
+async def test_two_of_three_permitted_all_token_never_expands_and_stays_read_only(db):
     org, owner, linked, employee, branches, bank = await seed(db)
     member = BranchMember(organization_id=org.id, user_id=linked.id, status='active', all_branches=False, branch_ids=json.dumps([str(b.id) for b in branches[:2]]))
     db.add(member); await db.commit()
@@ -137,14 +137,18 @@ async def test_two_of_three_permitted_all_token_never_expands_or_becomes_readonl
     token = branch_service.issue_scope_token(linked.id, org.id, None, True, ids)
     scope = await get_branch_scope(str(org.id), linked.id, token, db)
     assert set(scope.branch_ids) == {b.id for b in branches[:2]}
-    assert not all_branches_blocked('POST', '/api/v1/customers', 'all', token)
-    selected = await get_branch_context(org_id=str(org.id), user_id=linked.id,
-        x_branch_token=token, x_branch_id=None, branch_id=str(branches[1].id), db=db)
-    assert selected.id == branches[1].id
-    with pytest.raises(HTTPException) as exc:
-        await get_branch_context(org_id=str(org.id), user_id=linked.id,
-            x_branch_token=token, x_branch_id=None, branch_id=str(branches[2].id), db=db)
-    assert exc.value.status_code == 403
+    # Approved rule (owner, 03-12): «all branches» is read-only for the owner
+    # and employees; financial operations need one concrete branch.
+    assert all_branches_blocked('POST', '/api/v1/customers', 'all', token)
+    assert not all_branches_blocked('GET', '/api/v1/customers', 'all', token)
+    # Operations resolve their branch through get_branch_context: the «all»
+    # token is refused there for a permitted branch and the third one alike.
+    for target in (branches[1], branches[2]):
+        with pytest.raises(HTTPException) as exc:
+            await get_branch_context(org_id=str(org.id), user_id=linked.id,
+                x_branch_token=token, x_branch_id=None, branch_id=str(target.id), db=db)
+        assert exc.value.status_code == 403
+        assert exc.value.detail['code'] == 'branch_read_only'
     member.branch_ids = json.dumps([str(b.id) for b in branches]); await db.commit()
     scope = await get_branch_scope(str(org.id), linked.id, token, db)
     assert branches[2].id not in scope.branch_ids

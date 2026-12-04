@@ -90,3 +90,28 @@ async def test_new_layers_answer_like_the_old_ones():
     assert new[3][0] == 403 and new[4][2] == '{"got":{"a":1}}'  # the body still reaches the endpoint
     # /metrics: the CORS header is stripped (the old layer crashed there).
     assert old_metrics == "crashed" and "access-control-allow-origin" not in new_metrics
+
+
+@pytest.mark.asyncio
+async def test_shutting_down_refusal_also_closes_the_connection():
+    app = build(True)
+    STOP["now"] = True
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://t") as c:
+            r = await c.get("/api/v1/x")
+    finally:
+        STOP["now"] = False
+    assert r.status_code == 503 and r.json() == {"success": False, "message": "Server is shutting down"}
+    assert r.headers["connection"] == "close"
+
+
+def test_sigterm_still_reaches_the_server(monkeypatch):
+    """The app marks itself as stopping AND the server (uvicorn) hears the
+    signal: before, the worker refused requests but never stopped."""
+    import signal
+    from app import main
+    heard = []
+    monkeypatch.setattr(main, "_previous_sigterm", lambda signum, frame: heard.append(signum))
+    monkeypatch.setattr(main, "_shutting_down", False)
+    main._handle_sigterm(signal.SIGTERM, None)
+    assert main._shutting_down is True and heard == [signal.SIGTERM]

@@ -110,10 +110,15 @@ if settings.SENTRY_DSN:
 _shutting_down = False
 
 
-def _handle_sigterm(*args):
+def _handle_sigterm(signum=signal.SIGTERM, frame=None):
     global _shutting_down
     _shutting_down = True
     logger.info("received_sigterm")
+    # The server's own handler (uvicorn's, installed before this module is
+    # imported) still has to hear it: without it the worker refused requests
+    # but never stopped, until it was killed (stress test 03-12).
+    if callable(_previous_sigterm):
+        _previous_sigterm(signum, frame)
 
 
 async def _warm_currency_rates() -> None:
@@ -137,6 +142,7 @@ async def _warm_currency_rates() -> None:
         await asyncio.sleep(delay)
 
 
+_previous_sigterm = signal.getsignal(signal.SIGTERM)
 signal.signal(signal.SIGTERM, _handle_sigterm)
 
 
