@@ -964,6 +964,7 @@ async def notify_users_in_section(
     body: str,
     action: str = "open_screen",
     action_payload: str = "notifications",
+    body_en: Optional[str] = None,
 ):
     """Push to regular users subscribed to the ``personal`` or ``business``
     section (Premium counts for both) — a section broadcast from the panel."""
@@ -976,10 +977,12 @@ async def notify_users_in_section(
         return None
     if not tokens:
         return None
+    data = _data_payload(action=action, action_payload=action_payload)
+    if body_en is not None:
+        data["body_en"] = body_en
     try:
         return asyncio.create_task(_push_visible_split_detached(
-            tokens, title=title, body=body,
-            data=_data_payload(action=action, action_payload=action_payload),
+            tokens, title=title, body=body, data=data,
             log_ctx={"type": "push_section"},
         ))
     except Exception as exc:  # noqa: BLE001
@@ -1012,7 +1015,8 @@ async def notify_by_target(
         )
     if t in ("personal", "business"):
         return await notify_users_in_section(
-            db, t, title=title, body=body, action=action, action_payload=action_payload
+            db, t, title=title, body=body, action=action, action_payload=action_payload,
+            body_en=body_en,
         )
     return await notify_all_users(
         db, title=title, body=body, action=action,

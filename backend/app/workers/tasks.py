@@ -181,8 +181,9 @@ async def _fanout_platform_notification(notif_id, is_system: bool = True, send_e
         elif target in ("personal", "business"):
             # Section broadcast: organizations holding an active package for
             # that section (Premium covers both).
-            from app.domain.services.section_audience import in_section
-            orgs = [o for o in all_orgs if in_section(o, target)]
+            from app.domain.services.section_audience import section_audience_org_ids
+            wanted = await section_audience_org_ids(session, target)
+            orgs = [o for o in all_orgs if o.id in wanted]
         else:
             orgs = list(all_orgs)
 

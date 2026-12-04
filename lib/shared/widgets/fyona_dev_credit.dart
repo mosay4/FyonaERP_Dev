@@ -46,9 +46,30 @@ class _FyonaDevCreditState extends State<FyonaDevCredit> with SingleTickerProvid
         height: 1,
       ),
     );
+    // «بواسطة» to the right of DEV in Arabic, «by» before the F in English
+    // (owner 04-12): small and quiet, the mark stays the focus.
+    final arabic = Localizations.localeOf(context).languageCode == 'ar';
+    final by = Padding(
+      padding: EdgeInsets.only(bottom: h * .14),
+      child: Text(
+        arabic ? 'بواسطة' : 'by',
+        key: const Key('fyona-dev-by'),
+        textDirection: arabic ? TextDirection.rtl : TextDirection.ltr,
+        style: TextStyle(
+          fontFamily: 'Cairo',
+          fontSize: h * .44,
+          fontWeight: FontWeight.w600,
+          fontStyle: arabic ? FontStyle.normal : FontStyle.italic,
+          letterSpacing: arabic ? 0 : .4,
+          height: 1,
+          color: ink.withValues(alpha: .55),
+        ),
+      ),
+    );
+    final gap = SizedBox(width: h * .28);
     return Semantics(
       link: true,
-      label: 'FYONA DEV',
+      label: arabic ? 'بواسطة FYONA DEV' : 'by FYONA DEV',
       child: InkWell(
         key: const Key('fyona-dev-credit'),
         borderRadius: BorderRadius.circular(10),
@@ -76,12 +97,14 @@ class _FyonaDevCreditState extends State<FyonaDevCredit> with SingleTickerProvid
             child: Directionality(
               textDirection: TextDirection.ltr,
               child: Row(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.end, children: [
+                if (!arabic) ...[by, gap],
                 Image.asset(
                   dark ? 'assets/images/brand/fyona_dev_mark_dark.png' : 'assets/images/brand/fyona_dev_mark_light.png',
                   height: h * 1.25,
                   filterQuality: FilterQuality.medium,
                 ),
                 Padding(padding: EdgeInsets.only(bottom: h * .1), child: text),
+                if (arabic) ...[gap, by],
               ]),
             ),
           ),

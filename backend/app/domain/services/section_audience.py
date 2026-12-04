@@ -62,4 +62,34 @@ async def section_user_ids(db: AsyncSession, section: str) -> list:
         return []
     rows = await db.execute(select(User.id).where(
         User.organization_id.in_(org_ids), User.is_platform_admin.is_not(True), User.status == "active"))
+    own = list(rows.scalars().all())
+    return list(dict.fromkeys(own + await section_employee_user_ids(db, section)))
+
+
+async def section_employee_user_ids(db: AsyncSession, section: str) -> list:
+    """Employees working in a Business workspace of a subscribed merchant
+    (their own account may hold no Business package): they hear about the
+    Business section too (owner 04-12)."""
+    if section != "business":
+        return []
+    from app.domain.entities.branch_entities import BranchMember
+    org_ids = await section_org_ids(db, section)
+    if not org_ids:
+        return []
+    rows = await db.execute(select(BranchMember.user_id).join(
+        User, User.id == BranchMember.user_id).where(
+        BranchMember.organization_id.in_(org_ids), BranchMember.status == "active",
+        User.status == "active", User.is_platform_admin.is_not(True)).distinct())
     return list(rows.scalars().all())
+
+
+async def section_audience_org_ids(db: AsyncSession, section: str) -> set:
+    """Organizations whose notification list should carry a section notice:
+    subscribers of the section, plus the own accounts of its employees."""
+    org_ids = set(await section_org_ids(db, section))
+    emp = await section_employee_user_ids(db, section)
+    if emp:
+        rows = await db.execute(select(User.organization_id).where(User.id.in_(emp)))
+        org_ids |= {r for r in rows.scalars().all() if r is not None}
+    return org_ids
+

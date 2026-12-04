@@ -225,3 +225,86 @@ def test_section_audience_by_active_package():
     assert in_section(biz, "business") and not in_section(biz, "personal")
     assert in_section(prem, "business") and in_section(prem, "personal")
     assert not in_section(old, "business")
+
+
+@pytest.mark.asyncio
+async def test_maintenance_notices_reach_only_their_section(env, monkeypatch):
+    """Owner 04-12: section/app maintenance → device push (first, at once)
+    + in-app; a single button → in-app only, to that section's users."""
+    from app.domain.services import push_service
+    from app.workers import tasks
+    await register(env, DeviceKey())
+    h = await _as_admin(env, monkeypatch)
+    calls = []
+
+    async def fake_push(db, target, **kw):
+        calls.append(("push", target, kw["action_payload"]))
+
+    async def fake_fanout(notif_id, **kw):
+        from app.domain.entities.admin_entities import PlatformNotification
+        async with env.factory() as db:
+            n = await db.get(PlatformNotification, __import__("uuid").UUID(str(notif_id)))
+        calls.append(("inapp", n.target, kw["action_payload"]))
+
+    monkeypatch.setattr(push_service, "notify_by_target", fake_push)
+    monkeypatch.setattr(tasks, "_fanout_platform_notification", fake_fanout)
+    c = env.client
+
+    async def put(body):
+        calls.clear()
+        r = await c.put("/admin/controls", headers=h, json=body)
+        assert r.status_code == 200, r.text
+        return list(calls)
+
+    # Business section off: push first, then in-app — Business users only.
+    assert await put({"maintenance": {"business": True}}) == [
+        ("push", "business", "maintenance-section"),
+        ("inapp", "business", "maintenance-section")]
+    # Back on: the same audience is told at once.
+    assert await put({"maintenance": {"business": False}}) == [
+        ("push", "business", "maintenance-section"),
+        ("inapp", "business", "maintenance-section")]
+    # Whole application: everyone.
+    assert (await put({"maintenance": {"all": True}}))[0] == ("push", "all", "maintenance-section")
+    await put({"maintenance": {"all": False}})
+    # A Personal button: in-app only, Personal users only (no device push).
+    assert await put({"disabled_buttons": {"personal": ["debts"], "business": []}}) == [
+        ("inapp", "personal", "maintenance-feature")]
+    # A Business button back on while a Personal one stays off.
+    await put({"disabled_buttons": {"personal": ["debts"], "business": ["business/sales"]}})
+    assert await put({"disabled_buttons": {"personal": ["debts"], "business": []}}) == [
+        ("inapp", "business", "maintenance-feature")]
+
+
+@pytest.mark.asyncio
+async def test_business_audience_includes_merchant_employees(env):
+    from datetime import datetime, timedelta, timezone
+    from app.domain.entities.auth_entities import Organization
+    from app.domain.entities.branch_entities import BranchMember
+    from app.domain.services.section_audience import (
+        section_audience_org_ids, section_user_ids)
+    end = (datetime.now(timezone.utc) + timedelta(days=30)).isoformat()
+    async with env.factory() as db:
+        merchant = Organization(name="M", slug="m-aud", section_subscriptions={
+            "business": {"status": "active", "end_date": end}})
+        personal = Organization(name="P", slug="p-aud", section_subscriptions={
+            "personal": {"status": "active", "end_date": end}})
+        premium = Organization(name="S", slug="s-aud", section_subscriptions={
+            "premium": {"status": "active", "end_date": end}})
+        db.add_all([merchant, personal, premium])
+        await db.flush()
+        owner = User(organization_id=merchant.id, full_name="O", email="o-aud@fyona.test", status="active")
+        worker = User(organization_id=personal.id, full_name="W", email="w-aud@fyona.test", status="active")
+        solo = User(organization_id=personal.id, full_name="Solo", email="solo-aud@fyona.test", status="active")
+        both = User(organization_id=premium.id, full_name="B", email="b-aud@fyona.test", status="active")
+        db.add_all([owner, worker, solo, both])
+        await db.flush()
+        db.add(BranchMember(organization_id=merchant.id, user_id=worker.id,
+                            status="active"))
+        await db.commit()
+        biz = set(await section_user_ids(db, "business"))
+        per = set(await section_user_ids(db, "personal"))
+        biz_orgs = await section_audience_org_ids(db, "business")
+    assert {owner.id, worker.id, both.id} <= biz and solo.id not in biz
+    assert {worker.id, solo.id, both.id} <= per and owner.id not in per
+    assert {merchant.id, premium.id, personal.id} <= biz_orgs

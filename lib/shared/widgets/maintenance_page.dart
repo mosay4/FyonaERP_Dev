@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -10,6 +11,8 @@ import '../../../features/auth/presentation/providers/auth_provider.dart';
 import '../../../core/services/section_scope.dart';
 import '../../../features/subscription/domain/section_access.dart';
 import '../../../features/subscription/presentation/providers/subscription_providers.dart';
+import '../../../core/backup/presentation/operation_motion.dart' show playMotionSound;
+import 'premium_switch_transition.dart';
 
 class MaintenancePage extends ConsumerStatefulWidget {
   const MaintenancePage({super.key});
@@ -19,9 +22,10 @@ class MaintenancePage extends ConsumerStatefulWidget {
 }
 
 class _MaintenancePageState extends ConsumerState<MaintenancePage>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _pulseController;
-  late final Animation<double> _pulseAnimation;
+    with TickerProviderStateMixin {
+  // Entrance (staggered, once) and the emblem's slow loop.
+  late final AnimationController _intro;
+  late final AnimationController _loop;
   Timer? _poll;
 
   static String _featureLabel(AppLocalizations l10n, String key) {
@@ -44,13 +48,16 @@ class _MaintenancePageState extends ConsumerState<MaintenancePage>
   @override
   void initState() {
     super.initState();
-    _pulseController = AnimationController(
+    _intro = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 1800),
-    )..repeat(reverse: true);
-    _pulseAnimation = Tween<double>(begin: 0.7, end: 1.0).animate(
-      CurvedAnimation(parent: _pulseController, curve: Curves.easeInOut),
-    );
+      duration: const Duration(milliseconds: 1100),
+    )..forward();
+    _loop = AnimationController(
+      vsync: this,
+      duration: const Duration(seconds: 6),
+    )..repeat();
+    // One soft cue as the notice appears (the phone's silent mode mutes it).
+    unawaited(playMotionSound('audio/maintenance_lock.wav', volume: .5));
     _poll = Timer.periodic(const Duration(seconds: 3), (_) {
       if (!mounted) return;
       ref.read(platformControlsProvider.notifier).refresh().then((_) {
@@ -62,7 +69,8 @@ class _MaintenancePageState extends ConsumerState<MaintenancePage>
   @override
   void dispose() {
     _poll?.cancel();
-    _pulseController.dispose();
+    _intro.dispose();
+    _loop.dispose();
     super.dispose();
   }
 
@@ -127,14 +135,54 @@ class _MaintenancePageState extends ConsumerState<MaintenancePage>
     return hasSectionAccess(status, other) ? other : null;
   }
 
+  /// Switch with the app's own section motion (owner 04-12: never a jump).
   Future<void> _switchTo(String section) async {
-    ref.read(activeSectionProvider.notifier).state =
-        section == 'business' ? AppSection.business : AppSection.personal;
-    await ref.read(authProvider.notifier).setUsageMode(section);
-    if (!mounted) return;
-    context.go(section == 'business'
+    final l10n = AppLocalizations.of(context);
+    final router = GoRouter.of(context);
+    final target = section == 'business'
         ? RouteNames.dashboard
-        : RouteNames.personalDashboard);
+        : RouteNames.personalDashboard;
+    final container = ProviderScope.containerOf(context, listen: false);
+    await PremiumSwitch.run(
+      kind: section == 'business'
+          ? PremiumSwitchKind.business
+          : PremiumSwitchKind.personal,
+      from: l10n.translate(section == 'business'
+          ? 'maintenanceSectionPersonal'
+          : 'maintenanceSectionBusiness'),
+      to: l10n.translate(section == 'business'
+          ? 'maintenanceSectionBusiness'
+          : 'maintenanceSectionPersonal'),
+      arabic: l10n.locale.languageCode == 'ar',
+      arrived: () =>
+          router.routerDelegate.currentConfiguration.uri.path.startsWith(target),
+      action: () async {
+        container.read(activeSectionProvider.notifier).state =
+            section == 'business' ? AppSection.business : AppSection.personal;
+        await container.read(authProvider.notifier).setUsageMode(section);
+        router.go(target);
+      },
+    );
+  }
+
+  Widget _stagger(int index, Widget child) {
+    final start = (index * .12).clamp(0.0, .7);
+    final anim = CurvedAnimation(
+      parent: _intro,
+      curve: Interval(start, (start + .45).clamp(0.0, 1.0),
+          curve: Curves.easeOutCubic),
+    );
+    return AnimatedBuilder(
+      animation: anim,
+      child: child,
+      builder: (_, c) => Opacity(
+        opacity: anim.value,
+        child: Transform.translate(
+          offset: Offset(0, 18 * (1 - anim.value)),
+          child: c,
+        ),
+      ),
+    );
   }
 
   @override
@@ -142,214 +190,401 @@ class _MaintenancePageState extends ConsumerState<MaintenancePage>
     final l10n = AppLocalizations.of(context);
     final key = _queryKey(context);
     final isSection = _isSectionLevel(key);
-    final isLight = AppColors.isLightMode;
     final other = _openOtherSection(key);
+    final ar = l10n.locale.languageCode == 'ar';
 
     final String title;
     final String body;
-
-    if (key == 'all') {
-      title = l10n.translate('maintenanceModalAppTitle');
-      body = l10n.translate('maintenanceModalAppBody');
-    } else if (isSection) {
-      final sectionName = l10n.translate(key == 'personal'
-          ? 'maintenanceSectionPersonal'
-          : 'maintenanceSectionBusiness');
-      title = l10n.translate('maintenanceModalTitle');
-      body = l10n.translate('maintenanceModalSectionBody',
-          params: {'section': sectionName});
+    final IconData icon;
+    if (key == 'all' || key == null) {
+      title = l10n.translate('maintenanceAppTitleShort');
+      body = l10n.translate('maintenanceAppBodyShort');
+      icon = Icons.settings_suggest_rounded;
+    } else if (key == 'business') {
+      title = l10n.translate('maintenanceBusinessTitle');
+      body = l10n.translate('maintenanceBusinessBody');
+      icon = Icons.storefront_rounded;
+    } else if (key == 'personal') {
+      title = l10n.translate('maintenancePersonalTitle');
+      body = l10n.translate('maintenancePersonalBody');
+      icon = Icons.account_balance_wallet_rounded;
     } else {
-      final featureName = _featureLabel(l10n, key ?? '');
-      title = l10n.translate('maintenanceModalFeatureTitle');
-      body = l10n.translate('maintenanceModalFeatureBody',
-          params: {'feature': featureName});
+      title = l10n.translate('maintenanceFeatureTitleShort',
+          params: {'feature': _featureLabel(l10n, key)});
+      body = l10n.translate('maintenanceFeatureBodyShort');
+      icon = Icons.tune_rounded;
     }
+    // Sections and the whole app are announced on the device; a single
+    // feature only inside the app (owner 04-12).
+    final note = l10n.translate(
+        isSection ? 'maintenanceNotifyDevice' : 'maintenanceNotifyInApp');
 
     return Scaffold(
       backgroundColor: AppColors.background,
-      body: SafeArea(
-        child: Center(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.symmetric(horizontal: 28),
-            child: Container(
-              width: double.infinity,
-              constraints: const BoxConstraints(maxWidth: 420),
-              padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 36),
-              decoration: BoxDecoration(
-                color: AppColors.surface,
-                borderRadius: BorderRadius.circular(28),
-                border: Border.all(
-                  color: AppColors.danger.withAlpha(isLight ? 100 : 70),
-                  width: 1.5,
-                ),
-                boxShadow: [
-                  BoxShadow(
-                    color: AppColors.danger.withAlpha(isLight ? 30 : 20),
-                    blurRadius: 40,
-                    spreadRadius: 4,
-                  ),
-                  BoxShadow(
-                    color: Colors.black.withAlpha(25),
-                    blurRadius: 20,
-                    offset: const Offset(0, 8),
-                  ),
-                ],
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  ScaleTransition(
-                    scale: _pulseAnimation,
-                    child: Container(
-                      width: 88,
-                      height: 88,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        gradient: LinearGradient(
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
-                          colors: [
-                            AppColors.danger.withAlpha(35),
-                            AppColors.danger.withAlpha(10),
-                          ],
-                        ),
-                        border: Border.all(
-                          color: AppColors.danger.withAlpha(50),
-                          width: 1.5,
-                        ),
-                      ),
-                      child: const Icon(
-                        Icons.build_rounded,
-                        color: AppColors.danger,
-                        size: 42,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 24),
-                  Text(
-                    title,
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontFamily: 'Cairo',
-                      fontSize: 19,
-                      fontWeight: FontWeight.w900,
-                      color: AppColors.textPrimary,
-                      height: 1.4,
-                    ),
-                  ),
-                  const SizedBox(height: 14),
-                  Text(
-                    body,
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontFamily: 'Cairo',
-                      fontSize: 14,
-                      color: AppColors.textSecondary,
-                      height: 1.8,
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                    decoration: BoxDecoration(
-                      color: AppColors.surfaceVariant,
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: AppColors.border),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(Icons.notifications_active_rounded,
-                            size: 14, color: AppColors.textSecondary),
-                        const SizedBox(width: 8),
-                        Flexible(
-                          child: Text(
-                            l10n.translate('maintenanceNotifyNote'),
-                            textAlign: TextAlign.center,
-                            style: TextStyle(
-                              fontFamily: 'Cairo',
-                              fontSize: 11.5,
-                              color: AppColors.textSecondary.withAlpha(210),
-                              height: 1.4,
-                            ),
-                          ),
-                        ),
+      body: Stack(
+        children: [
+          // Soft breathing glow behind the card.
+          Positioned.fill(
+            child: AnimatedBuilder(
+              animation: _loop,
+              builder: (_, _) {
+                final t = (math.sin(_loop.value * 2 * math.pi) + 1) / 2;
+                return DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: RadialGradient(
+                      center: const Alignment(0, -.45),
+                      radius: .9 + .15 * t,
+                      colors: [
+                        AppColors.primary.withAlpha(
+                            (AppColors.isLightMode ? 28 : 40) + (14 * t).round()),
+                        AppColors.background.withAlpha(0),
                       ],
                     ),
                   ),
-                  const SizedBox(height: 28),
-                  if (other != null) ...[
-                    SizedBox(
-                      width: double.infinity,
-                      height: 54,
-                      child: ElevatedButton.icon(
-                        key: const Key('maintenance-switch-section'),
-                        onPressed: () => _switchTo(other),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: AppColors.primary,
-                          foregroundColor: Colors.white,
-                          elevation: 2,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(16),
+                );
+              },
+            ),
+          ),
+          SafeArea(
+            child: Center(
+              child: SingleChildScrollView(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 420),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      _stagger(
+                          0,
+                          ScaleTransition(
+                            scale: CurvedAnimation(
+                                parent: _intro,
+                                curve: const Interval(0, .55,
+                                    curve: Curves.easeOutBack)),
+                            child: _Emblem(loop: _loop, icon: icon),
+                          )),
+                      const SizedBox(height: 22),
+                      _stagger(1, _StatusChip(loop: _loop, arabic: ar)),
+                      const SizedBox(height: 16),
+                      _stagger(
+                        2,
+                        Text(
+                          title,
+                          key: const Key('maintenance-title'),
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontFamily: 'Cairo',
+                            fontSize: 22,
+                            fontWeight: FontWeight.w900,
+                            color: AppColors.textPrimary,
+                            height: 1.35,
                           ),
                         ),
-                        icon: Icon(
-                          other == 'personal'
-                              ? Icons.person_rounded
-                              : Icons.storefront_rounded,
-                          size: 20,
+                      ),
+                      const SizedBox(height: 10),
+                      _stagger(
+                        3,
+                        Text(
+                          body,
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontFamily: 'Cairo',
+                            fontSize: 14.5,
+                            color: AppColors.textSecondary,
+                            height: 1.75,
+                          ),
                         ),
-                        label: FittedBox(
-                          fit: BoxFit.scaleDown,
-                          child: Text(
-                            l10n.translate(other == 'personal'
-                                ? 'switchToPersonal'
-                                : 'switchToBusiness'),
-                            style: const TextStyle(
-                              fontFamily: 'Cairo',
-                              fontSize: 15,
-                              fontWeight: FontWeight.w800,
+                      ),
+                      const SizedBox(height: 18),
+                      _stagger(4, _NotifyNote(text: note, device: isSection)),
+                      const SizedBox(height: 28),
+                      if (other != null) ...[
+                        _stagger(
+                          5,
+                          SizedBox(
+                            width: double.infinity,
+                            height: 56,
+                            child: FilledButton.icon(
+                              key: const Key('maintenance-switch-section'),
+                              onPressed: () => _switchTo(other),
+                              style: FilledButton.styleFrom(
+                                backgroundColor: AppColors.primary,
+                                foregroundColor: Colors.white,
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(18),
+                                ),
+                              ),
+                              icon: const Icon(Icons.swap_horiz_rounded,
+                                  size: 22),
+                              label: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: Text(
+                                  l10n.translate(other == 'personal'
+                                      ? 'switchToPersonal'
+                                      : 'switchToBusiness'),
+                                  style: const TextStyle(
+                                    fontFamily: 'Cairo',
+                                    fontSize: 15.5,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                      ],
+                      _stagger(
+                        6,
+                        SizedBox(
+                          width: double.infinity,
+                          height: 52,
+                          child: OutlinedButton.icon(
+                            onPressed: _navigateBack,
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: AppColors.primary,
+                              side: BorderSide(
+                                  color: AppColors.primary.withAlpha(120),
+                                  width: 1.4),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(18),
+                              ),
+                            ),
+                            icon: Icon(
+                                ar
+                                    ? Icons.arrow_forward_rounded
+                                    : Icons.arrow_back_rounded,
+                                size: 19),
+                            label: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                l10n.translate('maintenanceModalBackToHome'),
+                                style: const TextStyle(
+                                  fontFamily: 'Cairo',
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
                             ),
                           ),
                         ),
                       ),
-                    ),
-                    const SizedBox(height: 10),
-                  ],
-                  SizedBox(
-                    width: double.infinity,
-                    height: 54,
-                    child: ElevatedButton.icon(
-                      onPressed: _navigateBack,
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: AppColors.danger,
-                        foregroundColor: Colors.white,
-                        elevation: 2,
-                        shadowColor: AppColors.danger.withAlpha(80),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(16),
-                        ),
-                      ),
-                      icon: const Icon(Icons.arrow_back_rounded, size: 19),
-                      label: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        child: Text(
-                          l10n.translate('maintenanceModalBackToHome'),
-                          style: TextStyle(
-                            fontFamily: 'Cairo',
-                            fontSize: 15,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                      ),
-                    ),
+                    ],
                   ),
-                ],
+                ),
               ),
             ),
           ),
-        ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The emblem: a turning arc ring and a slowly turning gear around the
+/// section's own icon.
+class _Emblem extends StatelessWidget {
+  const _Emblem({required this.loop, required this.icon});
+  final Animation<double> loop;
+  final IconData icon;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: 148,
+      height: 148,
+      child: AnimatedBuilder(
+        animation: loop,
+        builder: (_, _) {
+          final t = loop.value;
+          final breathe = (math.sin(t * 2 * math.pi) + 1) / 2;
+          return Stack(
+            alignment: Alignment.center,
+            children: [
+              CustomPaint(
+                size: const Size(148, 148),
+                painter: _RingPainter(turn: t, color: AppColors.primary),
+              ),
+              Container(
+                width: 98,
+                height: 98,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  gradient: const LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [AppColors.primaryLight, AppColors.primaryDark],
+                  ),
+                  boxShadow: [
+                    BoxShadow(
+                      color: AppColors.primary
+                          .withAlpha(70 + (50 * breathe).round()),
+                      blurRadius: 22 + 10 * breathe,
+                      spreadRadius: 1,
+                    ),
+                  ],
+                ),
+                child: Icon(icon, color: Colors.white, size: 44),
+              ),
+              PositionedDirectional(
+                bottom: 14,
+                end: 14,
+                child: Transform.rotate(
+                  angle: t * 2 * math.pi,
+                  child: Container(
+                    width: 38,
+                    height: 38,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: AppColors.surface,
+                      border: Border.all(
+                          color: AppColors.primary.withAlpha(90), width: 1.4),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withAlpha(30),
+                          blurRadius: 8,
+                          offset: const Offset(0, 3),
+                        ),
+                      ],
+                    ),
+                    child: const Icon(Icons.settings_rounded,
+                        size: 22, color: AppColors.primary),
+                  ),
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _RingPainter extends CustomPainter {
+  _RingPainter({required this.turn, required this.color});
+  final double turn;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final c = size.center(Offset.zero);
+    final r = size.width / 2 - 4;
+    canvas.drawCircle(
+      c,
+      r,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.2
+        ..color = color.withAlpha(45),
+    );
+    final rect = Rect.fromCircle(center: c, radius: r);
+    final start = turn * 2 * math.pi;
+    final arc = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 3.2
+      ..strokeCap = StrokeCap.round
+      ..shader = SweepGradient(
+        startAngle: 0,
+        endAngle: 2 * math.pi,
+        transform: GradientRotation(start),
+        colors: [color.withAlpha(0), color.withAlpha(220)],
+      ).createShader(rect);
+    canvas.drawArc(rect, start, math.pi * 1.25, false, arc);
+    // Small orbiting dot at the arc head.
+    final head = start + math.pi * 1.25;
+    canvas.drawCircle(c + Offset(math.cos(head), math.sin(head)) * r, 4.2,
+        Paint()..color = color);
+  }
+
+  @override
+  bool shouldRepaint(_RingPainter old) => old.turn != turn || old.color != color;
+}
+
+class _StatusChip extends StatelessWidget {
+  const _StatusChip({required this.loop, required this.arabic});
+  final Animation<double> loop;
+  final bool arabic;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+      decoration: BoxDecoration(
+        color: AppColors.primary.withAlpha(22),
+        borderRadius: BorderRadius.circular(30),
+        border: Border.all(color: AppColors.primary.withAlpha(60)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          AnimatedBuilder(
+            animation: loop,
+            builder: (_, _) {
+              final t = (math.sin(loop.value * 6 * math.pi) + 1) / 2;
+              return Container(
+                width: 8,
+                height: 8,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: AppColors.primary.withAlpha(120 + (135 * t).round()),
+                ),
+              );
+            },
+          ),
+          const SizedBox(width: 8),
+          Text(
+            arabic ? 'صيانة جارية' : 'Maintenance in progress',
+            style: const TextStyle(
+              fontFamily: 'Cairo',
+              fontSize: 12,
+              fontWeight: FontWeight.w800,
+              color: AppColors.primary,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _NotifyNote extends StatelessWidget {
+  const _NotifyNote({required this.text, required this.device});
+  final String text;
+  final bool device;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: AppColors.border),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            device
+                ? Icons.notifications_active_rounded
+                : Icons.notifications_none_rounded,
+            size: 18,
+            color: AppColors.primary,
+          ),
+          const SizedBox(width: 10),
+          Flexible(
+            child: Text(
+              text,
+              style: TextStyle(
+                fontFamily: 'Cairo',
+                fontSize: 12.5,
+                color: AppColors.textSecondary,
+                height: 1.5,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

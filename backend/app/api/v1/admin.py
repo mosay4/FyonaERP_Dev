@@ -1985,8 +1985,10 @@ async def update_admin_controls(
 
         prev_m = (previous or {}).get("maintenance") or {}
         curr_m = current.get("maintenance") or {}
-        prev_b = (previous or {}).get("disabled_buttons") or {}
-        curr_b = current.get("disabled_buttons") or {}
+        # Both sides in the stored (canonical) form: the panel may send «debts»
+        # for the saved «personal/debts» — never a false stop/return notice.
+        prev_b = svc.normalize_disabled_buttons((previous or {}).get("disabled_buttons") or {})
+        curr_b = svc.normalize_disabled_buttons(current.get("disabled_buttons") or {})
 
         def _features(d: dict) -> set:
             out = set()
@@ -2008,6 +2010,7 @@ async def update_admin_controls(
                         f"{en_name} is currently under maintenance — we are working on it and you will be notified when it is back online.",
                     ),
                     type="warning", push=True, action_payload="maintenance-section",
+                    target=key,
                 )
             elif was_on and not now_on:
                 en_name = _sec_label(key, "en")
@@ -2018,31 +2021,38 @@ async def update_admin_controls(
                         f"Good news: {en_name} is back online.",
                     ),
                     type="success", push=True, action_payload="maintenance-section",
+                    target=key,
                 )
 
-        # ── Features (single buttons) — in-app rows ONLY (no device push) ──
-        prev_feats = _features(prev_b)
-        curr_feats = _features(curr_b)
-        newly_off = sorted(curr_feats - prev_feats)
-        newly_on = sorted(prev_feats - curr_feats)
-        if newly_off:
-            await _platform_broadcast(
-                db,
-                _bilingual(
-                    f"تم إيقاف: {_feature_names(newly_off, 'ar')} — هذه الوظيفة تحت الصيانة حالياً.",
-                    f"Disabled: {_feature_names(newly_off, 'en')} — this feature is currently under maintenance.",
-                ),
-                type="warning", push=False, action_payload="maintenance-feature",
-            )
-        if newly_on:
-            await _platform_broadcast(
-                db,
-                _bilingual(
-                    f"تم إعادة تفعيل: {_feature_names(newly_on, 'ar')} — عادت للعمل من جديد.",
-                    f"Enabled again: {_feature_names(newly_on, 'en')} — this feature is back online.",
-                ),
-                type="success", push=False, action_payload="maintenance-feature",
-            )
+        # ── Features (single buttons) — in-app rows ONLY (no device push),
+        #    and only to that section's users (owner 04-12): a Business
+        #    button never notifies Personal-only users and vice versa;
+        #    Premium (both sections) hears about both.
+        for mode in ("business", "personal", "all"):
+            prev_feats = _features({mode: prev_b.get(mode)})
+            curr_feats = _features({mode: curr_b.get(mode)})
+            newly_off = sorted(curr_feats - prev_feats)
+            newly_on = sorted(prev_feats - curr_feats)
+            if newly_off:
+                await _platform_broadcast(
+                    db,
+                    _bilingual(
+                        f"تم إيقاف: {_feature_names(newly_off, 'ar')} — هذه الوظيفة تحت الصيانة حالياً.",
+                        f"Disabled: {_feature_names(newly_off, 'en')} — this feature is currently under maintenance.",
+                    ),
+                    type="warning", push=False, action_payload="maintenance-feature",
+                    target=mode,
+                )
+            if newly_on:
+                await _platform_broadcast(
+                    db,
+                    _bilingual(
+                        f"تم إعادة تفعيل: {_feature_names(newly_on, 'ar')} — عادت للعمل من جديد.",
+                        f"Enabled again: {_feature_names(newly_on, 'en')} — this feature is back online.",
+                    ),
+                    type="success", push=False, action_payload="maintenance-feature",
+                    target=mode,
+                )
     except Exception:  # noqa: BLE001
         pass
     return ok(current)
@@ -2118,7 +2128,7 @@ def _controls_change_message(prev: dict, curr: dict) -> Optional[str]:
     return "، ".join(parts) if parts else None
 
 
-async def _platform_broadcast(db: AsyncSession, message: str, type: str = "info", push: bool = True, action_payload: str = "notifications", push_body: Optional[str] = None) -> None:
+async def _platform_broadcast(db: AsyncSession, message: str, type: str = "info", push: bool = True, action_payload: str = "notifications", push_body: Optional[str] = None, target: str = "all") -> None:
     """Broadcast an in-app notification to every org (maintenance events).
 
     Maintenance broadcasts NEVER send email: the fanout runs with
@@ -2131,15 +2141,20 @@ async def _platform_broadcast(db: AsyncSession, message: str, type: str = "info"
     the plain device-push text (defaults to the Arabic variant) — the raw
     JSON envelope is NEVER pushed to devices.
     """
+    target = target if target in ("personal", "business") else "all"
     notif = PlatformNotification(
         title="إشعار حالة النظام",
         message=message,
-        target="all",
+        target=target,
         type=type,
     )
     db.add(notif)
     await db.commit()
     await db.refresh(notif)
+    # Device push FIRST (owner 04-12: it arrived late): it no longer waits
+    # for the in-app rows of every account to be written.
+    if push:
+        await _maintenance_push(db, message, action_payload, push_body, target)
     try:
         # Inline fanout (no Celery worker tonight) so users get in-app rows now.
         # The audience marker travels WITH the fanout (the platform row has no
@@ -2148,8 +2163,11 @@ async def _platform_broadcast(db: AsyncSession, message: str, type: str = "info"
         await _fanout_platform_notification(str(notif.id), send_email=False, action_payload=action_payload)
     except Exception:
         pass
-    if not push:
-        return
+
+
+async def _maintenance_push(db: AsyncSession, message: str, action_payload: str,
+                            push_body: Optional[str], target: str) -> None:
+    push_body_en = None
     if push_body is None:
         try:
             _parsed = json.loads(message)
@@ -2159,9 +2177,9 @@ async def _platform_broadcast(db: AsyncSession, message: str, type: str = "info"
             push_body = message
             push_body_en = None
     try:
-        from ...domain.services.push_service import notify_all_users
-        await notify_all_users(
-            db,
+        from ...domain.services.push_service import notify_by_target
+        await notify_by_target(
+            db, target,
             title="إشعار حالة النظام",
             body=push_body,
             action_payload=action_payload,

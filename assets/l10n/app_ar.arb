@@ -7274,5 +7274,15 @@
   "reentryPasswordChanged": "تم تغيير كلمة المرور. أدخل كلمة المرور الجديدة",
   "reentryPasswordChangedSubtitle": "تم تغيير كلمة المرور لهذا الحساب. أدخل كلمة المرور الجديدة للدخول، أو غيّرها مرة أخرى",
   "reentryNewPasswordHint": "كلمة المرور الجديدة",
-  "reentryEnterPassword": "انتهت الجلسة. أدخل كلمة مرور حسابك للدخول"
+  "reentryEnterPassword": "انتهت الجلسة. أدخل كلمة مرور حسابك للدخول",
+  "maintenanceBusinessTitle": "قسم الأعمال تحت الصيانة",
+  "maintenanceBusinessBody": "نحسّن قسم الأعمال الآن. بياناتك محفوظة، وسنشعرك فور عودته.",
+  "maintenancePersonalTitle": "القسم الشخصي تحت الصيانة",
+  "maintenancePersonalBody": "نحسّن القسم الشخصي الآن. بياناتك محفوظة، وسنشعرك فور عودته.",
+  "maintenanceAppTitleShort": "فيونا تحت الصيانة",
+  "maintenanceAppBodyShort": "نجري تحديثات لتحسين تجربتك. بياناتك محفوظة، وسنشعرك فور الانتهاء.",
+  "maintenanceFeatureTitleShort": "{feature} تحت الصيانة",
+  "maintenanceFeatureBodyShort": "هذه الميزة متوقفة مؤقتاً، وباقي التطبيق يعمل كالمعتاد.",
+  "maintenanceNotifyDevice": "سيصلك إشعار على جهازك فور العودة",
+  "maintenanceNotifyInApp": "سيصلك إشعار داخل التطبيق فور العودة"
 }
