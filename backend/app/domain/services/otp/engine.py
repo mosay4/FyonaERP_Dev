@@ -459,6 +459,32 @@ async def resend(db: AsyncSession, ch: OtpChallenge, channel: Optional[str] = No
     return ch
 
 
+async def _provider_confirms(db: AsyncSession, ch: OtpChallenge, code: str) -> bool:
+    """Codes a provider made itself (owner 04-12: SMS.to Verify WhatsApp,
+    Tawked Verify SMS). Accepted ONLY on that provider's explicit success
+    for THIS challenge's current message id (bound to its number), never on
+    format or on delivery. The caller holds the challenge row lock and
+    counts the attempt, so a code is never accepted twice or guessed past
+    max_attempts; each provider also enforces its own expiry and tries."""
+    candidates = []
+    if ch.wa_message_id and ch.wa_status != "failed":
+        candidates.append(("whatsapp", ch.wa_message_id))
+    if ch.sms_sent and ch.sms_message_id:
+        candidates.append(("sms", ch.sms_message_id))
+    for kind, message_id in candidates:
+        check = getattr(providers.get(kind), "check_external", None)
+        if check is None:
+            continue
+        try:
+            if await check(message_id, code) is True:
+                await _event(db, ch.id, "provider_confirmed", kind)
+                return True
+        except Exception as exc:  # noqa: BLE001 - a provider error is "not confirmed"
+            logger.warning("otp_external_check_failed", channel=kind,
+                           error=type(exc).__name__)
+    return False
+
+
 async def verify(db: AsyncSession, challenge_id, code: str, *,
                  purposes: Iterable[str]) -> tuple[OtpChallenge, Optional[dict], Optional[str]]:
     """Check a code. Wrong codes are COMMITTED (attempts survive the error).
@@ -484,14 +510,8 @@ async def verify(db: AsyncSession, challenge_id, code: str, *,
         raise OtpError("otp_denied", 403)
     clean = "".join(c for c in (code or "") if c.isdigit())
     matched = len(clean) == 6 and code_matches(str(ch.id), clean, ch.code_hmac)
-    if not matched and ch.sms_sent and 4 <= len(clean) <= 8:
-        # Saudi SMS (Tawked Verify): Tawked made that code and checks it.
-        check = getattr(providers.get("sms"), "check_external", None)
-        if check is not None:
-            try:
-                matched = bool(await check(ch.sms_message_id, clean))
-            except Exception as exc:  # noqa: BLE001
-                logger.warning("otp_external_check_failed", error=type(exc).__name__)
+    if not matched and 4 <= len(clean) <= 8:
+        matched = await _provider_confirms(db, ch, clean)
     if not matched:
         ch.attempts += 1
         left = max(ch.max_attempts - ch.attempts, 0)

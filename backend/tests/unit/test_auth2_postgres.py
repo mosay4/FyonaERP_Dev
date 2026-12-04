@@ -100,3 +100,52 @@ async def test_parallel_fallbacks_send_one_sms_on_postgres(pg, monkeypatch):
         assert len(sms.sent) == 1 and n == 1 and ch.sms_sent
     finally:
         providers.reset_defaults()
+
+
+async def test_provider_code_accepted_once_under_parallel_attempts(pg, monkeypatch):
+    """Owner 04-12: a code the provider makes and confirms (SMS.to Verify
+    WhatsApp). Even a provider that would say "yes" every time is asked
+    under FYONA's row lock: one success, the rest already used."""
+    from app.domain.services.otp import engine, providers
+    from app.domain.services.otp.engine import OtpError
+
+    factory = async_sessionmaker(pg, expire_on_commit=False)
+
+    class ConfirmingWhatsApp(FakeProvider):
+        asked = 0
+
+        async def check_external(self, message_id, code):
+            ConfirmingWhatsApp.asked += 1
+            await asyncio.sleep(0.05)  # widen the race
+            return message_id == "whatsapp_cloud-msg-1" and code == "735102"
+
+    wa = ConfirmingWhatsApp("whatsapp", "whatsapp_cloud")
+    providers.register(wa)
+    providers.register(FakeProvider("sms", "smsto"))
+    monkeypatch.setattr(engine, "session_factory", factory)
+    monkeypatch.setattr(engine, "kick_enabled", False)
+    try:
+        async with factory() as db:
+            ch = await engine.start(db, purpose="signup", phone_e164="+447700900123",
+                                    ip="192.0.2.11", device_id="dev-pg0000000001",
+                                    country="GB")
+            await db.commit()
+            cid = ch.id
+        await engine.process(cid)
+
+        async def attempt():
+            async with factory() as db:
+                try:
+                    await engine.verify(db, cid, "735102", purposes=["signup"])
+                    await db.commit()
+                    return "ok"
+                except OtpError as exc:
+                    await db.rollback()
+                    return exc.code
+
+        results = await asyncio.gather(*(attempt() for _ in range(6)))
+        assert results.count("ok") == 1
+        assert set(results) - {"ok"} == {"otp_already_used"}
+        assert ConfirmingWhatsApp.asked == 1, "the provider is asked once, under the lock"
+    finally:
+        providers.reset_defaults()

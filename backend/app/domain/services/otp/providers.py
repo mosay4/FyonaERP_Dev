@@ -507,6 +507,13 @@ class WhatsAppRouter:
                         callback_url: Optional[str] = None) -> SendResult:
         return await self.smsto.send_code(to_e164=to_e164, code=code, locale=locale)
 
+    async def check_external(self, message_id: Optional[str], code: str) -> Optional[bool]:
+        """A WhatsApp code SMS.to made itself: SMS.to confirms it."""
+        if (message_id and message_id.startswith(regional.SMSTO_VERIFY)
+                and self.smsto.makes_own_code()):
+            return await self.smsto.check(message_id, code)
+        return None
+
 
 def resolve(provider, to_e164: Optional[str]):
     """The concrete provider for this number (routers pick one)."""

@@ -333,18 +333,45 @@ class SmsToVerifyWhatsApp:
         payload = {
             "guid": settings.SMSTO_VERIFY_GUID,
             "recipient": "+" + digits(to_e164),
-            "code": code,
             "channels": [{"channel": "whatsapp", "priority": 1,
                           # SMS.to refuses more than 60 s per channel (live
                           # answer 04-12); our code's own lifetime is ours.
                           "expiry_time": min(int(settings.AUTH_OTP_TTL_SECONDS),
                                              SMSTO_MAX_CHANNEL_EXPIRY)}],
         }
+        if settings.SMSTO_VERIFY_CUSTOM_CODE:
+            payload["code"] = code  # only once SMS.to allows it on the account
         if reference:
             payload["reference"] = reference
         if _lang(locale) == "en":
             payload["message_language"] = "en"  # Arabic: the application's default template
         return payload
+
+    @staticmethod
+    def makes_own_code() -> bool:
+        """SMS.to generates the WhatsApp code and checks it (owner 04-12):
+        FYONA accepts it only on SMS.to's own confirmation."""
+        return not settings.SMSTO_VERIFY_CUSTOM_CODE
+
+    @staticmethod
+    async def check(message_id: str, code: str) -> Optional[bool]:
+        """SMS.to's verdict on a code typed by the user: True only on its
+        explicit success; None when SMS.to could not be asked (no answer)."""
+        if not (message_id or "").startswith(SMSTO_VERIFY) or not settings.SMS_TO_API_KEY:
+            return None
+        vid = message_id[len(SMSTO_VERIFY):]
+        try:
+            resp = await outbound_http.request(
+                "POST", _smsto_verify_url("verifications/confirm"), idempotent=False,
+                label="smsto_verify_confirm", retries=0, timeout=6.0,
+                headers=_smsto_headers(),
+                json={"id": vid, "verification_id": vid, "password": code})
+        except outbound_http.OutboundError:
+            return None
+        if resp.status_code >= 500 or resp.status_code == 429:
+            return None
+        data = _json(resp)
+        return bool(200 <= resp.status_code < 300 and data.get("success") is True)
 
     async def send_code(self, *, to_e164: str, code: str, locale: str,
                         callback_url: Optional[str] = None, **_ignored) -> object:

@@ -214,6 +214,10 @@ class Settings(BaseSettings):
     SMSTO_VERIFY_BASE_URL: str = "https://verifyapi.sms.to/api/v1"
     SMSTO_VERIFY_GUID: Optional[str] = None
     SMSTO_VERIFY_WHATSAPP_ENABLED: bool = True
+    # Send OUR code to SMS.to (needs SMS.to to allow custom codes on the
+    # account: 403 "Not Authorized to use custom code" on 04-12). False:
+    # SMS.to makes the WhatsApp code and confirms it (owner 04-12).
+    SMSTO_VERIFY_CUSTOM_CODE: bool = False
     TAWKED_DIAL_CODES: str = "966"
     # Approved WhatsApp authentication template name (set once Meta approves
     # it in the Tawked console); unset = no Saudi WhatsApp, SMS straight away.

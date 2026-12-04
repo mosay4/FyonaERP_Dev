@@ -103,7 +103,13 @@ class TestSmsToVerify:
     def app(self, keys, monkeypatch):
         monkeypatch.setattr(settings, "SMSTO_VERIFY_GUID", "guid-test-1")
 
-    async def test_sends_our_code_whatsapp_only_no_smsto_fallback(self, app, http):
+    async def test_custom_code_only_when_smsto_allows_it(self, app, http, monkeypatch):
+        monkeypatch.setattr(settings, "SMSTO_VERIFY_CUSTOM_CODE", True)
+        body = regional.SmsToVerifyWhatsApp.build_payload(SA, "482913", "ar")
+        assert body["code"] == "482913"
+        assert not regional.SmsToVerifyWhatsApp.makes_own_code()
+
+    async def test_whatsapp_only_smsto_makes_the_code(self, app, http):
         http.box["handler"] = lambda req: httpx.Response(200, json={
             "success": True, "message": "queued", "data": {"trackingId": "trk-1"}})
         result = await regional.SmsToVerifyWhatsApp().send_code(
@@ -114,7 +120,7 @@ class TestSmsToVerify:
         assert req.headers["authorization"] == "Bearer smsto_test_x"
         body = json.loads(req.content)
         assert body["guid"] == "guid-test-1" and body["recipient"] == SA
-        assert body["code"] == "482913", "one code: ours, whatever channel carries it"
+        assert "code" not in body, "SMS.to makes the WhatsApp code (custom codes refused)"
         assert [c["channel"] for c in body["channels"]] == ["whatsapp"], \
             "SMS.to must never send its own SMS: the country's provider does"
         assert "message_language" not in body  # Arabic: the app's default template
@@ -165,37 +171,38 @@ class TestSmsToVerify:
         assert not regional.SmsToVerifyWhatsApp().configured()
 
 
+@pytest.fixture()
+def net(env, keys, http, no_meta_receipts, monkeypatch):
+    monkeypatch.setattr(settings, "SMSTO_VERIFY_GUID", "guid-test-1")
+    monkeypatch.setattr(settings, "TAWKED_SMS_ENABLED", True)
+    state = {"wa": "FAILED"}
+
+    def handler(req):
+        host, path = req.url.host, req.url.path
+        if host == "verifyapi.sms.to" and path.endswith("/create"):
+            return httpx.Response(200, json={"success": True, "data": {"trackingId": "t1"}})
+        if host == "verifyapi.sms.to":
+            return httpx.Response(200, json={"success": True, "data": {
+                "status": "active", "attempted_channels": [
+                    {"channel": "whatsapp", "status": state["wa"]}]}})
+        if host == "tawked.com":
+            return httpx.Response(200, json={"id": "v1", "status": "pending"})
+        if host == "sms.msgplus.tech":
+            return httpx.Response(200, json={"success": True, "data": {"id": 77}})
+        if host == "quickconnect-ye.com" or "quickconnect" in host:
+            return httpx.Response(201, json={"success": True, "data": {"id": "q1"}})
+        if host == "api.sms.to":
+            return httpx.Response(200, json={"success": True, "message_id": "w1"})
+        return httpx.Response(404, json={})
+    http.box["handler"] = handler
+    providers.reset_defaults()
+    yield type("Net", (), {"http": http, "state": state})
+    providers.reset_defaults()
+
+
 class TestCountryFlow:
     """Engine + real routers, only the network is fake: WhatsApp (SMS.to)
     fails → the right country's SMS, one code, one paid SMS at most."""
-
-    @pytest.fixture()
-    def net(self, env, keys, http, no_meta_receipts, monkeypatch):
-        monkeypatch.setattr(settings, "SMSTO_VERIFY_GUID", "guid-test-1")
-        monkeypatch.setattr(settings, "TAWKED_SMS_ENABLED", True)
-        state = {"wa": "FAILED"}
-
-        def handler(req):
-            host, path = req.url.host, req.url.path
-            if host == "verifyapi.sms.to" and path.endswith("/create"):
-                return httpx.Response(200, json={"success": True, "data": {"trackingId": "t1"}})
-            if host == "verifyapi.sms.to":
-                return httpx.Response(200, json={"success": True, "data": {
-                    "status": "active", "attempted_channels": [
-                        {"channel": "whatsapp", "status": state["wa"]}]}})
-            if host == "tawked.com":
-                return httpx.Response(200, json={"id": "v1", "status": "pending"})
-            if host == "sms.msgplus.tech":
-                return httpx.Response(200, json={"success": True, "data": {"id": 77}})
-            if host == "quickconnect-ye.com" or "quickconnect" in host:
-                return httpx.Response(201, json={"success": True, "data": {"id": "q1"}})
-            if host == "api.sms.to":
-                return httpx.Response(200, json={"success": True, "message_id": "w1"})
-            return httpx.Response(404, json={})
-        http.box["handler"] = handler
-        providers.reset_defaults()
-        yield type("Net", (), {"http": http, "state": state})
-        providers.reset_defaults()
 
     @pytest.mark.parametrize("phone,sms_host", [
         (SA, "tawked.com"), (SY, "sms.msgplus.tech"), (UK, "api.sms.to")])
@@ -210,8 +217,10 @@ class TestCountryFlow:
         assert [r.url.host for r in sms_calls] == [sms_host], "exactly one SMS, right provider"
         create = json.loads(next(r for r in net.http.seen
                                  if r.url.path.endswith("/create")).content)
-        if sms_host != "tawked.com":  # Tawked Verify makes its own code
-            assert create["code"] in sms_calls[0].content.decode(), "the same code"
+        assert "code" not in create  # SMS.to makes the WhatsApp code
+        if sms_host != "tawked.com":  # send-only SMS: FYONA's own code
+            from app.domain.services.otp.secrets_box import decrypt
+            assert decrypt(ch.code_enc) in sms_calls[0].content.decode()
 
     async def test_yemen_whatsapp_failed_goes_to_quickconnect(self, env, net):
         cid = await _start(env, phone=YE)
@@ -253,7 +262,164 @@ def test_smsto_channel_expiry_never_above_60(monkeypatch):
     assert p["channels"][0]["expiry_time"] == 60  # SMS.to: "cannot be greater than 60"
 
 
-class TestSmsToVerifyWebhook(TestCountryFlow):
+class TestProviderCodes:
+    """Owner 04-12: providers that make and check their own codes (SMS.to
+    Verify WhatsApp, Tawked SMS) — FYONA accepts such a code only on the
+    provider's explicit success for this challenge's current message."""
+
+    WA_CODE = "735102"
+    TK_CODE = "551177"
+
+    @pytest.fixture()
+    def codes(self, net):
+        inner = net.http.box["handler"]
+        box = {"wa_used": False, "wa_expired": False, "down": False, "tk_used": False}
+
+        def handler(req):
+            if req.url.host == "verifyapi.sms.to" and req.url.path.endswith("/confirm"):
+                if box["down"]:
+                    return httpx.Response(503, json={})
+                body = json.loads(req.content)
+                ok = (body.get("id") == "t1" and body.get("password") == self.WA_CODE
+                      and not box["wa_used"] and not box["wa_expired"])
+                box["wa_used"] = box["wa_used"] or ok
+                return httpx.Response(200, json={"success": ok,
+                                                  "message": "Verified" if ok else "Invalid"})
+            if req.url.host == "tawked.com" and req.url.path.endswith("/verify/check"):
+                body = json.loads(req.content)
+                ok = body.get("code") == self.TK_CODE and not box["tk_used"]
+                box["tk_used"] = box["tk_used"] or ok
+                return httpx.Response(200, json={"verified": ok,
+                                                  "status": "verified" if ok else "invalid_code"})
+            return inner(req)
+        net.http.box["handler"] = handler
+        return box
+
+    @staticmethod
+    def _confirms(net):
+        return [r for r in net.http.seen if r.url.path.endswith("/confirm")]
+
+    @staticmethod
+    async def _verify(env, cid, code):
+        async with env.factory() as db:
+            try:
+                ch, _payload, _phone = await engine.verify(db, cid, code,
+                                                           purposes=["password_reset"])
+                await db.commit()
+                return "ok"
+            except OtpError as exc:
+                await db.rollback()
+                return exc.code
+
+    async def _wa_sent(self, env, phone=UK, state="DELIVERED", net=None):
+        if net is not None:
+            net.state["wa"] = state
+        cid = await _start(env, phone=phone)
+        await drain(env)
+        return cid
+
+    async def test_whatsapp_code_confirmed_by_smsto(self, env, net, codes):
+        cid = await self._wa_sent(env, net=net)
+        assert await self._verify(env, cid, self.WA_CODE) == "ok"
+        assert (await _ch(env, cid)).status == "verified"
+
+    async def test_never_on_format_or_delivery(self, env, net, codes):
+        cid = await self._wa_sent(env, net=net)  # WhatsApp DELIVERED
+        assert await self._verify(env, cid, "123456") == "otp_invalid_code"
+        assert (await _ch(env, cid)).attempts == 1
+
+    async def test_no_reuse(self, env, net, codes):
+        cid = await self._wa_sent(env, net=net)
+        assert await self._verify(env, cid, self.WA_CODE) == "ok"
+        assert await self._verify(env, cid, self.WA_CODE) == "otp_already_used"
+
+    async def test_concurrent_attempts_one_success(self, env, net, codes):
+        import asyncio
+        cid = await self._wa_sent(env, net=net)
+        results = await asyncio.gather(*[self._verify(env, cid, self.WA_CODE)
+                                         for _ in range(4)])
+        # SQLite has no row lock here: the provider's single use holds the
+        # line; the lock itself is proven on PostgreSQL
+        # (test_auth2_postgres::test_provider_code_accepted_once_under_parallel_attempts).
+        assert results.count("ok") == 1
+        assert (await _ch(env, cid)).status == "verified"
+
+    async def test_guessing_stops_at_max_attempts(self, env, net, codes):
+        cid = await self._wa_sent(env, net=net)
+        out = [await self._verify(env, cid, f"00000{i}")
+               for i in range(settings.AUTH_OTP_MAX_ATTEMPTS)]
+        assert out[-1] == "otp_locked"
+        asked = len(self._confirms(net))
+        assert await self._verify(env, cid, self.WA_CODE) == "otp_locked"
+        assert len(self._confirms(net)) == asked, "a locked session asks nobody"
+
+    async def test_expired_at_smsto_or_at_fyona(self, env, net, codes):
+        cid = await self._wa_sent(env, net=net)
+        codes["wa_expired"] = True  # SMS.to's own window (60 s) is over
+        assert await self._verify(env, cid, self.WA_CODE) == "otp_invalid_code"
+        codes["wa_expired"] = False
+        env.clock.advance(settings.AUTH_OTP_TTL_SECONDS + 1)  # FYONA's session is over
+        asked = len(self._confirms(net))
+        assert await self._verify(env, cid, self.WA_CODE) == "otp_expired"
+        assert len(self._confirms(net)) == asked
+
+    async def test_provider_down_is_not_success(self, env, net, codes):
+        cid = await self._wa_sent(env, net=net)
+        codes["down"] = True
+        assert await self._verify(env, cid, self.WA_CODE) == "otp_invalid_code"
+        codes["down"] = False
+        assert await self._verify(env, cid, self.WA_CODE) == "ok"
+
+    @pytest.mark.parametrize("which", ["whatsapp", "sms"])
+    async def test_whatsapp_late_then_sms_both_codes_work(self, env, net, codes, which):
+        # WhatsApp still pending at the deadline → the country's SMS (send-only,
+        # FYONA's code). Either code completes the same session, once.
+        cid = await self._wa_sent(env, net=net, state="SENT")
+        env.clock.advance(settings.AUTH_OTP_DELIVERY_DEADLINE_SECONDS + 1)
+        await drain(env)
+        ch = await _ch(env, cid)
+        assert ch.sms_sent
+        from app.domain.services.otp.secrets_box import decrypt
+        code = self.WA_CODE if which == "whatsapp" else decrypt(ch.code_enc)
+        assert await self._verify(env, cid, code) == "ok"
+        other = decrypt(ch.code_enc) if which == "whatsapp" else self.WA_CODE
+        assert await self._verify(env, cid, other) == "otp_already_used"
+
+    async def test_failed_whatsapp_is_not_asked(self, env, net, codes):
+        cid = await self._wa_sent(env, net=net, state="FAILED")
+        env.clock.advance(settings.AUTH_OTP_DELIVERY_DEADLINE_SECONDS + 1)
+        await drain(env)
+        assert await self._verify(env, cid, self.WA_CODE) == "otp_invalid_code"
+        assert self._confirms(net) == [], "its code never reached anyone"
+
+    async def test_saudi_tawked_sms_code(self, env, net, codes):
+        cid = await self._wa_sent(env, phone=SA, net=net, state="FAILED")
+        env.clock.advance(settings.AUTH_OTP_DELIVERY_DEADLINE_SECONDS + 1)
+        await drain(env)
+        assert (await _ch(env, cid)).sms_sent
+        assert await self._verify(env, cid, "999999") == "otp_invalid_code"
+        assert await self._verify(env, cid, self.TK_CODE) == "ok"
+
+    async def test_number_and_session_bound(self, env, net, codes):
+        # A second session (another number) never borrows the first one's code.
+        cid1 = await self._wa_sent(env, net=net)
+        async with env.factory() as db:
+            ch2 = await engine.start(db, purpose="password_reset", phone_e164=SY,
+                                     ip="203.0.113.10", device_id="dev-regional-2",
+                                     country="SY")
+            await db.commit()
+            cid2 = ch2.id
+        await drain(env)
+        # Both got tracking id "t1" from the fake; mark the second's as another one.
+        async with env.factory() as db:
+            ch = await engine.get(db, cid2, lock=True)
+            ch.wa_message_id = "stv:other"
+            await db.commit()
+        assert await self._verify(env, cid2, self.WA_CODE) == "otp_invalid_code"
+        assert await self._verify(env, cid1, self.WA_CODE) == "ok"
+
+
+class TestSmsToVerifyWebhook:
     """The SMS.to Verify app callback (owner 04-12): unsigned, so only a hint;
     the status applied is SMS.to's own, read back with our key."""
 
@@ -326,7 +492,7 @@ class TestSmsToVerifyWebhook(TestCountryFlow):
         assert not (await _ch(env, cid)).sms_sent
 
 
-class TestQuickConnectWebhook(TestCountryFlow):
+class TestQuickConnectWebhook:
     """Quick Connect status webhook (Yemen SMS): signed with X-QC-Signature."""
 
     @staticmethod
