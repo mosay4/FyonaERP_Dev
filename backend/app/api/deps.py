@@ -604,7 +604,10 @@ async def require_maintenance_allowed(
         trial_allowed = trial_cfg.get("enabled", True) and not ctrl.get("force_paid_subscription")
         access = access_snapshot(org, trial_allowed=trial_allowed) if org else None
         if not access or not access["sections"][section]["active"]:
-            if section == 'business':
+            # «The store's subscription has ended» is for an employee working
+            # in a merchant's workspace (owner 04-12); the account's own
+            # Business section without a subscription gets the plain answer.
+            if section == 'business' and str(effective_org_id) != str(u.organization_id):
                 from ..domain.services.merchant_subscription_service import require_merchant_subscription
                 require_merchant_subscription(org, trial_allowed=trial_allowed)
             detail = "اشتراك قسم الأعمال مطلوب" if section == "business" else "اشتراك القسم الشخصي مطلوب"

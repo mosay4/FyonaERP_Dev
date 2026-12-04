@@ -595,7 +595,7 @@ class TestTawked:
         def handler(req):
             body = json.loads(req.content)
             if req.url.path.endswith("/verify/start"):
-                assert body == {"to": SA, "channel": "sms", "lang": "ar"}
+                assert body == {"to": SA, "channel": "sms", "lang": "ar", "autofill": "none"}
                 return httpx.Response(201, json={"id": "ver_9", "status": "pending"})
             assert body["id"] == "ver_9"
             ok = body["code"] == "7314"
@@ -1013,3 +1013,34 @@ class TestDeliveryFollowUp:
         assert ch.sms_status == "failed" and ch.status == "failed"
         hosts = {x.url.host for x in net.http.seen if x.method == "POST"}
         assert hosts <= {"verifyapi.sms.to", "sms.msgplus.tech"}
+
+
+class TestEarlyWhatsAppFailure:
+    """Live 04-12 (Saudi number): SMS.to marked the WhatsApp FAILED within
+    ~20 s and never called back; the SMS must not wait the full 40 s."""
+
+    async def test_failed_whatsapp_falls_back_before_the_deadline(self, env, net):
+        net.state["wa"] = "PENDING"
+        cid = await _start(env, phone=UK)
+        await drain(env)
+        env.clock.advance(engine.WA_EARLY_AT[0] + 1)
+        await drain(env)
+        ch = await _ch(env, cid)
+        assert ch.status == "sent" and not ch.sms_sent  # still waiting, no SMS
+        net.state["wa"] = "FAILED"
+        env.clock.advance(engine.WA_EARLY_AT[1] - engine.WA_EARLY_AT[0])
+        await drain(env)
+        ch = await _ch(env, cid)
+        assert ch.sms_sent and ch.status_reason == "whatsapp_failed"
+        # Switched at the 25 s read, well before the 40 s deadline.
+        assert engine.WA_EARLY_AT[1] < settings.AUTH_OTP_DELIVERY_DEADLINE_SECONDS
+
+    async def test_delivered_whatsapp_early_sends_no_sms(self, env, net):
+        net.state["wa"] = "DELIVERED"
+        cid = await _start(env, phone=UK)
+        await drain(env)
+        for _ in range(8):
+            env.clock.advance(10)
+            await drain(env)
+        ch = await _ch(env, cid)
+        assert ch.wa_status == "delivered" and not ch.sms_sent and ch.next_action_at is None

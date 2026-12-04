@@ -630,6 +630,13 @@ async def _process(db: AsyncSession, challenge_id) -> None:
             if ch.status == "fallback_sms" and not ch.sms_sent:
                 await _send_sms(db, ch.id)
             return
+        deadline = _aw(ch.delivery_deadline_at)
+        if deadline is not None and now < deadline:
+            # Early read before the deadline (owner 04-12): a WhatsApp
+            # failure is acted on at once instead of after the full wait.
+            ch.next_action_at = _next_wa_check(ch, now)
+            await db.commit()
+            return
         ch.next_action_at = None
         # Cost guard: a silent timeout only means "not delivered" when receipts
         # are proven to flow (one arrived for this message, or recently for
@@ -697,7 +704,7 @@ async def _dispatch_whatsapp(db: AsyncSession, ch: OtpChallenge, now: datetime) 
         ch.delivery_deadline_at = now + timedelta(seconds=settings.AUTH_OTP_DELIVERY_DEADLINE_SECONDS)
         # A provider whose status we can read (Tawked) needs no webhook
         # proof: at the deadline we simply ask it.
-        ch.next_action_at = (ch.delivery_deadline_at
+        ch.next_action_at = (_next_wa_check(ch, now)
                              if ch.purpose in SMS_PURPOSES and (
                                  auto_fallback_active() or _wa_polls(provider)) else None)
         await _event(db, ch.id, "wa_accepted", "whatsapp")
@@ -827,6 +834,24 @@ _POLLED = frozenset({"sent", "delivered", "read", "failed"})
 
 def _wa_polls(provider) -> bool:
     return getattr(provider, "fetch_status", None) is not None
+
+
+# WhatsApp status reads before the deadline (s after the send): SMS.to
+# marks a failed WhatsApp within ~20 s (live 04-12, Saudi number) but does
+# not call back; the deadline read stays the last one.
+WA_EARLY_AT = (15, 25)
+
+
+def _next_wa_check(ch: OtpChallenge, now: datetime) -> Optional[datetime]:
+    sent = _aw(ch.last_sent_at) or now
+    deadline = _aw(ch.delivery_deadline_at)
+    if ch.wa_message_id and _wa_polls(providers.resolve(
+            providers.get("whatsapp"), decrypt(ch.target_enc))):
+        for t in WA_EARLY_AT:
+            at = sent + timedelta(seconds=t)
+            if at > now and (deadline is None or at < deadline):
+                return at
+    return deadline
 
 
 async def _poll_whatsapp(db: AsyncSession, ch: OtpChallenge) -> tuple[bool, bool]:

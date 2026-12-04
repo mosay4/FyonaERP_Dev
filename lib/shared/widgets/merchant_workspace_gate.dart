@@ -43,8 +43,11 @@ class MerchantWorkspaceGate extends ConsumerWidget {
     final blocked =
         company?['owner_expired'] == true ||
         ref.watch(merchantSubscriptionBlockedScopeProvider) == scopeKey;
-    if (!blocked) return child;
     final employee = org != null && org != user?.organizationId;
+    // Only an employee in a merchant's workspace sees «the store's
+    // subscription has ended» (owner 04-12); the account's own Business
+    // section keeps its normal subscription screens.
+    if (!blocked || !employee) return child;
     final ar = Localizations.localeOf(context).languageCode == 'ar';
     return Center(
       child: SingleChildScrollView(

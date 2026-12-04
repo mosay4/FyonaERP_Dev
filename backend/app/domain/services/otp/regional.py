@@ -170,7 +170,10 @@ class TawkedVerifySms:
             resp = await outbound_http.request(
                 "POST", _tawked_url("verify/start"), idempotent=False,
                 label="tawked_verify", headers=_tawked_headers(),
-                json={"to": "+" + digits(to_e164), "channel": "sms", "lang": _lang(locale)})
+                # autofill "none" (official option, owner 04-12): only the
+                # code text, no «@domain #code» line (and one segment less).
+                json={"to": "+" + digits(to_e164), "channel": "sms", "lang": _lang(locale),
+                      "autofill": "none"})
         except outbound_http.OutboundError as exc:
             return _result(ok=False, error_code=f"transport_{exc.kind}", permanent=True)
         data = _json(resp)
@@ -448,6 +451,7 @@ class SmsToVerifyWhatsApp:
             return seen, None
         overall = str(body.get("status") or "").lower()
         if seen == "failed" or overall in _SMSTO_FINAL_FAILED:
-            reason = str(body.get("failed_reason") or overall or "failed")[:40]
+            reason = str(body.get("failed_reason")
+                         or ("channel_failed" if seen == "failed" else overall) or "failed")[:40]
             return "failed", f"smsto_wa_{reason}"
         return "accepted", None

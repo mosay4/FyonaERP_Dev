@@ -324,10 +324,15 @@ async def test_owner_subscription_controls_workspace_and_renewal_notifies_once(
         if inactive == 'expired':
             org.subscription_end_date = datetime.now(timezone.utc) - timedelta(days=1)
         await db.commit()
-    for headers in [h, _h(s['owner_token'])]:
-        r = await client.get(f'{API}/business/project-settings', headers=headers)
-        assert r.status_code == 403, r.text
-        assert r.json()['message']['code'] == 'merchant_subscription_expired'
+    r = await client.get(f'{API}/business/project-settings', headers=h)
+    assert r.status_code == 403, r.text
+    assert r.json()['message']['code'] == 'merchant_subscription_expired'
+    # The owner's own account: closed too, but never with the employees'
+    # «the store's subscription has ended» (owner 04-12).
+    r = await client.get(f'{API}/business/project-settings', headers=_h(s['owner_token']))
+    assert r.status_code == 403, r.text
+    msg = r.json().get('message')
+    assert not (isinstance(msg, dict) and msg.get('code') == 'merchant_subscription_expired')
     r = await client.get(f'{API}/branches/access', headers=_h(s['worker_token']))
     company = next(c for c in r.json()['data']['companies'] if c['organization_id'] == str(s['org'].id))
     assert company['owner_expired'] and company['owner_subscription_status'] == inactive

@@ -230,4 +230,42 @@ void main() {
     expect(find.text('Store workspace'), findsOneWidget);
     expect(container.read(merchantSubscriptionBlockedScopeProvider), isNull);
   });
+
+  testWidgets('own account never sees the store-expired screen', (
+    tester,
+  ) async {
+    BranchScope.organizationId = null;
+    BranchScope.token = null;
+    final container = ProviderContainer(
+      overrides: [
+        currentUserProvider.overrideWithValue(
+          const UserModel(id: 'user', organizationId: 'own', role: 'owner'),
+        ),
+        branchAccessProvider.overrideWith(
+          (ref) async => [
+            {'organization_id': 'own', 'role': 'owner', 'owner_expired': true},
+          ],
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+    container.read(merchantSubscriptionBlockedScopeProvider.notifier).state =
+        '__own__';
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const MaterialApp(
+          home: Scaffold(
+            body: MerchantWorkspaceGate(
+              route: '/dashboard',
+              child: Text('My business'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('My business'), findsOneWidget);
+    expect(find.text('The store subscription has expired'), findsNothing);
+  });
 }

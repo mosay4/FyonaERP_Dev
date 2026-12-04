@@ -46,7 +46,11 @@ class Auth2Shell extends StatelessWidget {
                               child: ClipRRect(
                                 borderRadius: BorderRadius.circular(22),
                                 child: Image.asset(
-                                  'assets/images/fyona_logo_light.png',
+                                  // White logo on a dark background, the
+                                  // black one on a light background.
+                                  AppColors.background.computeLuminance() > 0.5
+                                      ? 'assets/images/fyona_logo_dark.png'
+                                      : 'assets/images/fyona_logo_light.png',
                                   width: 84,
                                   height: 84,
                                   fit: BoxFit.cover,
