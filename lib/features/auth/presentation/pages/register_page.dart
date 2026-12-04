@@ -5,10 +5,12 @@ import 'package:go_router/go_router.dart';
 import '../../../../core/router/route_names.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../auth2/auth2_flow.dart';
+import '../../auth2/auth2_models.dart';
 import '../../auth2/auth2_service.dart';
 import '../../auth2/auth2_strings.dart';
 import '../../auth2/widgets/auth2_widgets.dart';
 import '../../auth2/widgets/phone_field.dart';
+import '../providers/auth_provider.dart';
 
 /// Create account: full name, phone, password + confirm → OTP (WhatsApp first).
 class RegisterPage extends ConsumerStatefulWidget {
@@ -53,6 +55,23 @@ class _RegisterPageState extends ConsumerState<RegisterPage> {
       _error = null;
     });
     try {
+      // No code at sign-up (owner, 04-12): the account is created and
+      // signed in at once; the number is verified after a paid
+      // subscription. An older server without /register keeps the code flow.
+      try {
+        final r = await ref.read(auth2ServiceProvider).register(
+              fullName: _name.text.trim(),
+              phoneE164: phone,
+              password: _password.text,
+            );
+        await ref.read(authProvider.notifier).completeAuth2(r,
+            password: _password.text, usageMode: 'personal');
+        if (!mounted) return;
+        setState(() => _busy = false);
+        return;
+      } on Auth2Exception catch (e) {
+        if (e.statusCode != 404 && e.statusCode != 405) rethrow;
+      }
       final challenge = await ref.read(auth2ServiceProvider).registerStart(
             fullName: _name.text.trim(),
             phoneE164: phone,

@@ -18,6 +18,7 @@ import '../storage/secure_storage.dart';
 import '../../features/branches/data/branch_epoch.dart';
 import '../../features/branches/data/branch_scope.dart';
 import '../../features/branches/data/branch_revocation.dart';
+import '../../features/auth/auth2/account_verification.dart';
 
 bool _readOnlyDialogOpen = false;
 
@@ -278,6 +279,14 @@ final dioProvider = Provider<Dio>((ref) {
                   (e.response!.data as Map)['message']
             : null;
         final code = detail is Map ? '${detail['code'] ?? ''}' : '';
+        if (e.response?.statusCode == 403 &&
+            code == 'phone_verification_required') {
+          // Paid but the number not verified yet (owner, 04-12): open the
+          // verification screen; the subscription is kept.
+          ref.read(accountVerificationProvider.notifier).markRequired();
+          handler.next(e);
+          return;
+        }
         if (e.response?.statusCode == 403 &&
             code == 'merchant_subscription_expired') {
           final token = opts.headers['X-Branch-Token']?.toString();

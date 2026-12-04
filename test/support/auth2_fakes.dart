@@ -124,6 +124,55 @@ class FakeAuth2Api implements Auth2Api {
     return fakeChallenge();
   }
 
+  /// `/auth2/register` (no code, owner 04-12). Null = signs in;
+  /// set it to make the server refuse (e.g. 404 = an older server).
+  Auth2Exception? registerError;
+
+  @override
+  Future<Auth2Authenticated> register({
+    required String fullName,
+    required String phoneE164,
+    required String password,
+    required DeviceDescriptor device,
+    required String nonce,
+    required String signature,
+  }) async {
+    calls.add(ApiCall('register', {
+      'full_name': fullName,
+      'phone': phoneE164,
+      'nonce': nonce,
+      'signature': signature,
+    }));
+    if (registerError != null) throw registerError!;
+    return fakeAuthenticated();
+  }
+
+  @override
+  Future<OtpChallenge> accountVerifyStart({
+    String? phoneE164,
+    required String nonce,
+    required String signature,
+    required String idempotencyKey,
+  }) async {
+    calls.add(ApiCall('accountVerifyStart', {
+      'phone': phoneE164,
+      'nonce': nonce,
+      'signature': signature,
+    }));
+    if (startError != null) throw startError!;
+    return fakeChallenge(id: 'acct-verify-1');
+  }
+
+  @override
+  Future<Map<String, dynamic>> accountVerify({
+    required String challengeId,
+    required String code,
+  }) async {
+    calls.add(ApiCall('accountVerify', {'id': challengeId, 'code': code}));
+    _check(code);
+    return {'verified': true};
+  }
+
   @override
   Future<OtpStatus> otpStatus(String challengeId) async {
     calls.add(ApiCall('otpStatus', {'id': challengeId}));
@@ -219,6 +268,21 @@ class FakeAuth2Api implements Auth2Api {
     calls.add(ApiCall('socialPhoneStart', {'session': socialSession, 'phone': phoneE164}));
     if (startError != null) throw startError!;
     return fakeChallenge(id: 'ch-social');
+  }
+
+  Auth2Exception? socialCompleteError;
+
+  @override
+  Future<Auth2Authenticated> socialPhoneComplete({
+    required String socialSession,
+    required String phoneE164,
+    required String nonce,
+    required String signature,
+  }) async {
+    calls.add(ApiCall('socialPhoneComplete',
+        {'session': socialSession, 'phone': phoneE164, 'nonce': nonce}));
+    if (socialCompleteError != null) throw socialCompleteError!;
+    return fakeAuthenticated();
   }
 
   @override

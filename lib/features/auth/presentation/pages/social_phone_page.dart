@@ -4,10 +4,12 @@ import 'package:go_router/go_router.dart';
 
 import '../../../../core/router/route_names.dart';
 import '../../auth2/auth2_flow.dart';
+import '../../auth2/auth2_models.dart';
 import '../../auth2/auth2_service.dart';
 import '../../auth2/auth2_strings.dart';
 import '../../auth2/widgets/auth2_widgets.dart';
 import '../../auth2/widgets/phone_field.dart';
+import '../providers/auth_provider.dart';
 
 /// First Google/Apple sign-in: the account is not usable until a phone
 /// number is added and verified by OTP.
@@ -46,6 +48,19 @@ class _SocialPhonePageState extends ConsumerState<SocialPhonePage> {
       _error = null;
     });
     try {
+      // No code at sign-up (owner, 04-12); an older server keeps the code.
+      try {
+        final r = await ref
+            .read(auth2ServiceProvider)
+            .socialPhoneComplete(session, phone);
+        await ref.read(authProvider.notifier).completeAuth2(r, usageMode: 'personal');
+        ref.read(auth2FlowProvider.notifier).state = const Auth2Flow();
+        if (!mounted) return;
+        setState(() => _busy = false);
+        return;
+      } on Auth2Exception catch (e) {
+        if (e.statusCode != 404 && e.statusCode != 405) rethrow;
+      }
       final challenge = await ref
           .read(auth2ServiceProvider)
           .socialPhoneStart(session, phone, _idemKey);

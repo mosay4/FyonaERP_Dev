@@ -17,6 +17,7 @@ import 'package:fyona_flutter/core/network/api_exceptions.dart';
 import 'package:fyona_flutter/core/router/app_router.dart';
 import 'package:fyona_flutter/core/router/route_names.dart';
 import 'package:fyona_flutter/core/services/connectivity_service.dart';
+import 'package:fyona_flutter/features/auth/auth2/account_verification.dart';
 import 'package:fyona_flutter/features/auth/presentation/providers/auth_provider.dart';
 import 'package:fyona_flutter/features/branches/data/branch_api.dart';
 import 'package:fyona_flutter/features/branches/data/branch_scope.dart';
@@ -268,6 +269,14 @@ Future<GoRouter> _mountDrawer(
         path: '/account-entry',
         builder: (_, _) => const Scaffold(body: Text('Account entry')),
       ),
+      GoRoute(
+        path: RouteNames.accountVerify,
+        builder: (_, _) => const Scaffold(body: Text('Verify number')),
+      ),
+      GoRoute(
+        path: '/subscription',
+        builder: (_, _) => const Scaffold(body: Text('Plans')),
+      ),
     ],
   );
   addTearDown(router.dispose);
@@ -476,6 +485,38 @@ void main() {
       expect(BranchScope.branchId, _hadda);
       expect(BranchScope.token, isNot(old));
       expect(BranchScope.awaitingServerSelection, isFalse);
+    },
+  );
+
+  testWidgets(
+    'paid, number not verified: questions first, then the one verification, '
+    'then the system (owner, 04-12)',
+    (tester) async {
+      final fx = _fixture();
+      await tester.runAsync(() => _seed(fx.container));
+      fx.container.read(accountVerificationProvider.notifier).markRequired();
+      final router = await _mountDrawer(tester, fx.container);
+
+      expect(router.routerDelegate.currentConfiguration.uri.path,
+          RouteNames.accountVerify);
+      expect(find.text('Verify number'), findsOneWidget);
+      // The subscription pages (and the setup questions) stay reachable.
+      router.go('/subscription');
+      await tester.pumpAndSettle();
+      expect(find.text('Plans'), findsOneWidget);
+      router.go(RouteNames.personalDashboard);
+      await tester.pumpAndSettle();
+      expect(router.routerDelegate.currentConfiguration.uri.path,
+          RouteNames.accountVerify);
+      // Verified: never asked again, the system opens.
+      fx.container.read(accountVerificationProvider.notifier).markVerified();
+      router.go(RouteNames.dashboard);
+      await tester.pumpAndSettle();
+      expect(router.routerDelegate.currentConfiguration.uri.path,
+          RouteNames.dashboard);
+      router.go(RouteNames.accountVerify);
+      await tester.pumpAndSettle();
+      expect(router.routerDelegate.currentConfiguration.uri.path, '/account-entry');
     },
   );
 

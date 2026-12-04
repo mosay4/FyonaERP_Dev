@@ -18,6 +18,8 @@ abstract final class ProofPurpose {
   static const phoneChange = 'phone_change';
   static const enroll = 'enroll';
   static const passwordReset = 'password_reset';
+  static const register = 'register';
+  static const accountVerify = 'account_verify';
 }
 
 class EnrolledDevice {
@@ -61,6 +63,38 @@ class Auth2Service {
         device: await identity.descriptor(),
         idempotencyKey: idempotencyKey,
       );
+
+  /// Sign-up without a code (owner, 04-12).
+  Future<Auth2Authenticated> register({
+    required String fullName,
+    required String phoneE164,
+    required String password,
+  }) async {
+    final p = await proof(ProofPurpose.register);
+    return api.register(
+      fullName: fullName,
+      phoneE164: phoneE164,
+      password: password,
+      device: await identity.descriptor(),
+      nonce: p.nonce,
+      signature: p.signature,
+    );
+  }
+
+  /// The one verification after a paid subscription; [phoneE164] corrects
+  /// the number.
+  Future<OtpChallenge> accountVerifyStart({
+    String? phoneE164,
+    required String idempotencyKey,
+  }) async {
+    final p = await proof(ProofPurpose.accountVerify);
+    return api.accountVerifyStart(
+      phoneE164: phoneE164,
+      nonce: p.nonce,
+      signature: p.signature,
+      idempotencyKey: idempotencyKey,
+    );
+  }
 
   Future<Auth2Authenticated> registerVerify(String challengeId, String code) async {
     final p = await proof(ProofPurpose.registerVerify);
@@ -128,6 +162,12 @@ class Auth2Service {
           socialSession: socialSession,
           phoneE164: phoneE164,
           idempotencyKey: idempotencyKey);
+
+  Future<Auth2Authenticated> socialPhoneComplete(String socialSession, String phoneE164) async {
+    final p = await proof(ProofPurpose.socialPhoneVerify);
+    return api.socialPhoneComplete(
+        socialSession: socialSession, phoneE164: phoneE164, nonce: p.nonce, signature: p.signature);
+  }
 
   Future<Auth2Authenticated> socialPhoneVerify(String challengeId, String code) async {
     final p = await proof(ProofPurpose.socialPhoneVerify);

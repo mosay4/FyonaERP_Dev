@@ -53,6 +53,8 @@ import '../../features/auth/presentation/pages/reset_password_page.dart';
 import '../../features/auth/auth2/security/approvals_page.dart';
 import '../../features/auth/auth2/security/change_phone_page.dart';
 import '../../features/auth/auth2/security/devices_page.dart';
+import '../../features/auth/auth2/account_verification.dart';
+import '../../features/auth/presentation/pages/account_verify_page.dart';
 import '../../features/auth/presentation/pages/forgot_password_page.dart';
 import '../../features/auth/presentation/pages/change_password_page.dart';
 import '../../features/auth/presentation/pages/choose_usage_page.dart';
@@ -377,6 +379,19 @@ final goRouterProvider = Provider<GoRouter>((ref) {
       if (!isAuthenticated && !isAuthRoute && !isSplash && !isReentry) {
         return RouteNames.login;
       }
+      // Paid, number not verified yet (owner, 04-12): the subscription
+      // pages and the system customization questions come first, then the
+      // one verification, then the system. The server refuses the paid
+      // sections until then anyway.
+      final isAccountVerify = state.matchedLocation == RouteNames.accountVerify;
+      final mustVerify =
+          isAuthenticated && ref.read(accountVerificationProvider).required;
+      if (mustVerify && !isAccountVerify && !isSetupRoute && !isSplash) {
+        return RouteNames.accountVerify;
+      }
+      // The verification screen is final while it is required (no later
+      // section rule may move it), and closed once verified.
+      if (isAccountVerify) return mustVerify ? null : '/account-entry';
 
       final path = state.matchedLocation;
       final debtOperation = path == '/debts/operation';
@@ -746,6 +761,11 @@ final goRouterProvider = Provider<GoRouter>((ref) {
         path: RouteNames.forgotPassword,
         name: 'forgotPassword',
         builder: (_, _) => const ForgotPasswordPage(),
+      ),
+      GoRoute(
+        path: RouteNames.accountVerify,
+        name: 'accountVerify',
+        builder: (_, _) => const AccountVerifyPage(),
       ),
       GoRoute(
         path: RouteNames.authOtp,
@@ -2004,6 +2024,7 @@ final goRouterProvider = Provider<GoRouter>((ref) {
   );
 
   ref.listen(authProvider, (_, __) => router.refresh());
+  ref.listen(accountVerificationProvider, (_, __) => router.refresh());
   if (DirectoryPilotBuild.enabled) {
     ref.listen(branchEpochProvider, (_, __) {
       if (!router.routeInformationProvider.value.uri.path.startsWith('/personal')) {

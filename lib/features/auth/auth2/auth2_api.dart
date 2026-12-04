@@ -21,6 +21,31 @@ abstract class Auth2Api {
     required String idempotencyKey,
   });
 
+  /// Creates the account WITHOUT a code (owner, 04-12): the number is
+  /// verified once a paid subscription is confirmed.
+  Future<Auth2Authenticated> register({
+    required String fullName,
+    required String phoneE164,
+    required String password,
+    required DeviceDescriptor device,
+    required String nonce,
+    required String signature,
+  });
+
+  /// One code to the account's number (or a corrected one) after payment.
+  Future<OtpChallenge> accountVerifyStart({
+    String? phoneE164,
+    required String nonce,
+    required String signature,
+    required String idempotencyKey,
+  });
+
+  /// Returns the updated user JSON.
+  Future<Map<String, dynamic>> accountVerify({
+    required String challengeId,
+    required String code,
+  });
+
   Future<OtpStatus> otpStatus(String challengeId);
 
   Future<OtpChallenge> otpResend(String challengeId, {String? channel});
@@ -72,6 +97,14 @@ abstract class Auth2Api {
   Future<Auth2Authenticated> socialPhoneVerify({
     required String challengeId,
     required String code,
+    required String nonce,
+    required String signature,
+  });
+
+  /// First social sign-in completed by the phone WITHOUT a code (owner, 04-12).
+  Future<Auth2Authenticated> socialPhoneComplete({
+    required String socialSession,
+    required String phoneE164,
     required String nonce,
     required String signature,
   });
@@ -238,6 +271,49 @@ class DioAuth2Api implements Auth2Api {
       }));
 
   @override
+  Future<Auth2Authenticated> register({
+    required String fullName,
+    required String phoneE164,
+    required String password,
+    required DeviceDescriptor device,
+    required String nonce,
+    required String signature,
+  }) async =>
+      parseAuthenticated(await _post('$_p/register', {
+        'full_name': fullName,
+        'phone_e164': phoneE164,
+        'password': password,
+        'device': device.toJson(),
+        'nonce': nonce,
+        'signature': signature,
+      }));
+
+  @override
+  Future<OtpChallenge> accountVerifyStart({
+    String? phoneE164,
+    required String nonce,
+    required String signature,
+    required String idempotencyKey,
+  }) async =>
+      OtpChallenge.fromJson(await _post('$_p/account/verify/start', {
+        if (phoneE164 != null) 'phone_e164': phoneE164,
+        'nonce': nonce,
+        'signature': signature,
+        'idempotency_key': idempotencyKey,
+      }));
+
+  @override
+  Future<Map<String, dynamic>> accountVerify({
+    required String challengeId,
+    required String code,
+  }) async {
+    final j = await _post('$_p/account/verify',
+        {'challenge_id': challengeId, 'code': code});
+    final user = j['user'];
+    return user is Map ? Map<String, dynamic>.from(user) : j;
+  }
+
+  @override
   Future<OtpStatus> otpStatus(String challengeId) async => OtpStatus.fromJson(
       await _post('$_p/otp/status', {'challenge_id': challengeId}));
 
@@ -334,6 +410,20 @@ class DioAuth2Api implements Auth2Api {
         'social_session': socialSession,
         'phone_e164': phoneE164,
         'idempotency_key': idempotencyKey,
+      }));
+
+  @override
+  Future<Auth2Authenticated> socialPhoneComplete({
+    required String socialSession,
+    required String phoneE164,
+    required String nonce,
+    required String signature,
+  }) async =>
+      parseAuthenticated(await _post('$_p/social/phone/complete', {
+        'social_session': socialSession,
+        'phone_e164': phoneE164,
+        'nonce': nonce,
+        'signature': signature,
       }));
 
   @override

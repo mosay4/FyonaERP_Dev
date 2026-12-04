@@ -20,7 +20,15 @@ const Map<String, Map<String, String>> _strings = {
     'createAccount': 'إنشاء حساب جديد',
     'forgot': 'نسيت كلمة المرور؟',
     'registerTitle': 'إنشاء حساب',
-    'registerSubtitle': 'سنرسل رمز التحقق إلى واتساب على رقمك',
+    // No code at sign-up anymore (owner, 04-12): the number is verified
+    // once a paid subscription is confirmed.
+    'registerSubtitle': 'أنشئ حسابك برقم هاتفك وتصفّح الباقات',
+    'accountVerifyTitle': 'توثيق رقم الهاتف',
+    'accountVerifySubtitle':
+        'تم تأكيد اشتراكك. وثّق رقمك مرة واحدة لتفعيله، وسيبقى اشتراكك محفوظاً',
+    'accountVerifySend': 'إرسال رمز التحقق',
+    'accountVerifyCorrect': 'تصحيح الرقم',
+    'accountVerifyLater': 'تسجيل الخروج',
     'continue': 'متابعة',
     'haveAccount': 'لديك حساب؟ سجّل الدخول',
     'errName': 'أدخل اسمك الكامل',
@@ -164,7 +172,13 @@ const Map<String, Map<String, String>> _strings = {
     'createAccount': 'Create a new account',
     'forgot': 'Forgot password?',
     'registerTitle': 'Create account',
-    'registerSubtitle': 'We will send a verification code to WhatsApp on your number',
+    'registerSubtitle': 'Create your account with your phone number and browse the plans',
+    'accountVerifyTitle': 'Verify your phone number',
+    'accountVerifySubtitle':
+        'Your subscription is confirmed. Verify your number once to activate it; your subscription stays safe',
+    'accountVerifySend': 'Send the verification code',
+    'accountVerifyCorrect': 'Correct the number',
+    'accountVerifyLater': 'Sign out',
     'continue': 'Continue',
     'haveAccount': 'Have an account? Sign in',
     'errName': 'Enter your full name',

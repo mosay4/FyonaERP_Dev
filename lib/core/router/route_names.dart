@@ -7,6 +7,8 @@ class RouteNames {
   static const String register = '/register';
   static const String verifyEmail = '/verify-email';
   static const String forgotPassword = '/forgot-password';
+  /// The one number verification after a paid subscription (owner, 04-12).
+  static const String accountVerify = '/account-verify';
   // ── Phone-first sign-in (auth2) ──
   static const String authOtp = '/auth/otp';
   static const String verifyDevice = '/auth/verify-device';

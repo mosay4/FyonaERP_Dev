@@ -45,8 +45,36 @@ void main() {
     FlutterSecureStorage.setMockInitialValues({});
   });
 
-  testWidgetsOn(TargetPlatform.android, 'register → OTP (WhatsApp status) → signed in as primary', (tester) async {
+  testWidgetsOn(TargetPlatform.android, 'register → signed in at once, no code and no message (owner, 04-12)', (tester) async {
     final h = Auth2Harness();
+    await h.pump(tester, initial: RouteNames.register);
+
+    await tester.enterText(find.byKey(const Key('name_input')), 'Sara Ali');
+    await _pickCountry(tester, 'YE', search: '967');
+    await _typePhone(tester, '0771234567');
+    await tester.enterText(find.byKey(const Key('password_input')), 'Secret#2026xyz');
+    await tester.enterText(find.byKey(const Key('confirm_input')), 'Secret#2026xyz');
+    await tester.tap(find.byKey(const Key('register_submit')));
+    await pumpFor(tester);
+
+    final reg = h.api.last('register');
+    expect(reg.args['phone'], '+967771234567');
+    expect(
+      h.identity.signed.last,
+      DeviceKeyIdentity.proofMessage(
+          nonce: reg.args['nonce'] as String, deviceId: h.identity.id, purpose: 'register'),
+    );
+    expect(h.api.names(), isNot(contains('registerStart')), reason: 'no code is sent');
+    expect(h.auth.completed, hasLength(1));
+    expect(h.auth.lastUsageMode, 'personal');
+    expect(h.auth.lastPassword, 'Secret#2026xyz');
+    expect(find.text('HOME'), findsOneWidget);
+    await pumpFor(tester, const Duration(seconds: 1));
+  });
+
+  testWidgetsOn(TargetPlatform.android, 'register on an older server → OTP (WhatsApp status) → signed in as primary', (tester) async {
+    final h = Auth2Harness();
+    h.api.registerError = const Auth2Exception(code: 'not_found', statusCode: 404);
     await h.pump(tester, initial: RouteNames.register);
 
     await tester.enterText(find.byKey(const Key('name_input')), 'Sara Ali');
@@ -92,6 +120,7 @@ void main() {
     await pumpFor(tester);
     expect(find.text('Passwords do not match'), findsOneWidget);
     expect(h.api.names(), isNot(contains('registerStart')));
+    expect(h.api.names(), isNot(contains('register')));
   });
 
   testWidgetsOn(TargetPlatform.android, 'login on a trusted device goes straight in (with a device proof)', (tester) async {
@@ -177,8 +206,27 @@ void main() {
     await pumpFor(tester, const Duration(seconds: 1));
   });
 
-  testWidgetsOn(TargetPlatform.android, 'Google first time → mandatory phone completion → OTP → in', (tester) async {
+  testWidgetsOn(TargetPlatform.android, 'Google first time → phone completion → in, no code (owner, 04-12)', (tester) async {
     final h = Auth2Harness();
+    await h.pump(tester);
+    await tester.tap(find.byKey(const Key('google_button')));
+    await pumpFor(tester);
+    expect(h.router.routerDelegate.currentConfiguration.uri.path, RouteNames.socialPhone);
+    await _typePhone(tester, '771234567');
+    await tester.tap(find.byKey(const Key('social_phone_submit')));
+    await pumpFor(tester);
+    final done = h.api.last('socialPhoneComplete');
+    expect(done.args['session'], 'social-session-1');
+    expect(done.args['nonce'], startsWith('nonce-'));
+    expect(h.api.names(), isNot(contains('socialPhoneStart')), reason: 'no code is sent');
+    expect(h.auth.completed, hasLength(1));
+    expect(find.text('HOME'), findsOneWidget);
+    await pumpFor(tester, const Duration(seconds: 1));
+  });
+
+  testWidgetsOn(TargetPlatform.android, 'Google first time on an older server → phone completion → OTP → in', (tester) async {
+    final h = Auth2Harness();
+    h.api.socialCompleteError = const Auth2Exception(code: 'not_found', statusCode: 404);
     await h.pump(tester);
     expect(find.byKey(const Key('google_button')), findsOneWidget);
     expect(find.byKey(const Key('apple_button')), findsNothing);
