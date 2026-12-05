@@ -68,6 +68,8 @@ from .api.v1.chat import router as chat_router
 from .api.v1.suggestions import router as suggestions_router
 from .api.v1.files import router as files_router
 from .api.v1.payments import router as payments_router
+from .api.v1.apple_iap import router as apple_iap_router
+from .api.v1.legal import router as legal_router
 from .api.v1.push import router as push_router
 from .api.v1.subscription_invoices import router as subscription_invoices_router
 from .api.deps import require_maintenance_allowed
@@ -434,5 +436,7 @@ app.include_router(chat_router, prefix=settings.API_PREFIX, tags=["Chat"])
 app.include_router(suggestions_router, prefix=settings.API_PREFIX, tags=["Suggestions"], dependencies=_personal_maint)
 app.include_router(files_router)
 app.include_router(payments_router, prefix=settings.API_PREFIX, tags=["Payments"])
+app.include_router(apple_iap_router, prefix=settings.API_PREFIX, tags=["Payments"])
+app.include_router(legal_router, prefix=settings.API_PREFIX)  # /api/v1/legal/privacy (public)
 app.include_router(push_router, prefix=settings.API_PREFIX, tags=["Push"])
 app.include_router(subscription_invoices_router, prefix=settings.API_PREFIX, tags=["Subscription Invoices"])

@@ -14,7 +14,7 @@ from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ...api.deps import get_current_user_uuid
+from ...api.deps import get_current_user_uuid, require_platform_admin
 from ...api.responses import ok
 from ...core.database import get_db
 from ...domain.services import chat_service as svc
@@ -264,3 +264,71 @@ async def upload_media(
         "code": "chat_media_moved",
         "message": "حدّث التطبيق لإرسال المرفقات",
     })
+
+
+class ChatBlockIn(BaseModel):
+    blocked: bool = True
+
+
+class ChatReportIn(BaseModel):
+    reason: str = Field(..., max_length=30)
+    message_id: Optional[UUID] = None
+    excerpt: Optional[str] = Field(None, max_length=1000)
+    block: bool = False
+
+
+@router.post("/chat/{link_id}/block", summary="حظر / إلغاء حظر الطرف الآخر")
+async def block(link_id: UUID, data: ChatBlockIn,
+                user_id: UUID = Depends(get_current_user_uuid),
+                db: AsyncSession = Depends(get_db)):
+    try:
+        res = await svc.set_block(db, user_id, link_id, data.blocked)
+        await db.commit()
+        return ok(res)
+    except ValueError as e:
+        raise HTTPException(status_code=403, detail=str(e))
+
+
+@router.post("/chat/{link_id}/report", summary="الإبلاغ عن محتوى مسيء")
+async def report(link_id: UUID, data: ChatReportIn,
+                 user_id: UUID = Depends(get_current_user_uuid),
+                 db: AsyncSession = Depends(get_db)):
+    try:
+        res = await svc.report(db, user_id, link_id, reason=data.reason,
+                               message_id=data.message_id, excerpt=data.excerpt,
+                               block=data.block)
+        await db.commit()
+        return ok(res)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.get("/admin/chat-reports", summary="بلاغات المحادثات (المشرفون)")
+async def admin_chat_reports(status: Optional[str] = Query(default="open"),
+                             _admin=Depends(require_platform_admin),
+                             db: AsyncSession = Depends(get_db)):
+    from sqlalchemy import select as _select
+    from ...domain.entities.chat_entities import ChatReport
+    q = _select(ChatReport).order_by(ChatReport.created_at.desc()).limit(200)
+    if status:
+        q = q.where(ChatReport.status == status)
+    rows = (await db.execute(q)).scalars().all()
+    return ok([{
+        "id": str(r.id), "link_id": str(r.link_id), "reason": r.reason,
+        "excerpt": r.excerpt, "status": r.status,
+        "reporter_user_id": str(r.reporter_user_id),
+        "reported_user_id": str(r.reported_user_id) if r.reported_user_id else None,
+        "created_at": r.created_at.isoformat() if r.created_at else None,
+    } for r in rows])
+
+
+@router.post("/admin/chat-reports/{report_id}/reviewed", summary="تعليم البلاغ كمراجَع")
+async def admin_chat_report_reviewed(report_id: UUID, _admin=Depends(require_platform_admin),
+                                     db: AsyncSession = Depends(get_db)):
+    from ...domain.entities.chat_entities import ChatReport
+    row = await db.get(ChatReport, report_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="not_found")
+    row.status = "reviewed"
+    await db.commit()
+    return ok({"id": str(row.id), "status": row.status})

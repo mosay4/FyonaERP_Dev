@@ -56,3 +56,30 @@ class ChatPresence(Base):
     __tablename__ = "chat_presence"
     user_id = Column(UUID(as_uuid=True), primary_key=True)
     last_seen_at = Column(DateTime(timezone=True), default=_now, index=True)
+
+
+class ChatBlock(Base):
+    """A participant blocked the other side of a conversation (App Store 1.2).
+    While any block exists on the link, neither side can send."""
+    __tablename__ = "chat_blocks"
+    __table_args__ = (UniqueConstraint("link_id", "blocker_user_id", name="uq_chat_block"),)
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    link_id = Column(UUID(as_uuid=True), nullable=False, index=True)
+    blocker_user_id = Column(UUID(as_uuid=True), nullable=False)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+
+class ChatReport(Base):
+    """User report of objectionable content, reviewed by the platform admins.
+    Messages are deleted from the server after delivery, so the reporter's
+    device sends the reported text with the report (≤ 1000 chars)."""
+    __tablename__ = "chat_reports"
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    link_id = Column(UUID(as_uuid=True), nullable=False, index=True)
+    reporter_user_id = Column(UUID(as_uuid=True), nullable=False)
+    reported_user_id = Column(UUID(as_uuid=True))
+    message_id = Column(UUID(as_uuid=True))
+    reason = Column(String(30), nullable=False)
+    excerpt = Column(Text)
+    status = Column(String(20), nullable=False, default="open")  # open | reviewed
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))

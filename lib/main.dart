@@ -1,3 +1,4 @@
+import 'package:fyona_flutter/features/subscription/presentation/providers/apple_iap_provider.dart';
 import 'dart:async';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
@@ -398,6 +399,9 @@ class _AppWithSyncState extends ConsumerState<_AppWithSync>
       });
       try { ref.read(syncEngineProvider).init(); } catch (_) {}
       try { ref.read(fcmServiceProvider).init(); } catch (_) {}
+      // iOS: App Store transactions (renewals, Ask to Buy, unfinished
+      // purchases) reach the server even when the payment page is closed.
+      try { ref.read(appleIapProvider.notifier).attach(); } catch (_) {}
       // Sara smart notifications: silent on-device planner (no AI calls).
       try { ref.read(saraSmartCoordinatorProvider).start(); } catch (_) {}
       // Media files (product photos, chat files) reach the cloud in the background.

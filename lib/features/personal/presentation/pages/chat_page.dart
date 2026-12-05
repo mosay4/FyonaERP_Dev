@@ -1637,6 +1637,19 @@ class _ChatPageState extends ConsumerState<ChatPage>
                   _editMessage(m);
                 },
               ),
+            if (!mine)
+              ListTile(
+                key: const ValueKey('chat-report-message'),
+                leading: const Icon(Icons.flag_outlined, color: AppColors.danger),
+                title: Text(
+                  l10n.translate('chatReport'),
+                  style: const TextStyle(fontFamily: 'Cairo'),
+                ),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _report(message: m);
+                },
+              ),
             if (canDelete)
               ListTile(
                 leading: const Icon(
@@ -1656,6 +1669,150 @@ class _ChatPageState extends ConsumerState<ChatPage>
         ),
       ),
     );
+  }
+
+  Widget _blockedBar(AppLocalizations l10n) {
+    final mine = _info['blocked_by_me'] == true;
+    return SafeArea(
+      top: false,
+      child: Container(
+        key: const ValueKey('chat-blocked-bar'),
+        margin: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: AppColors.danger.withAlpha(60)),
+        ),
+        child: Row(children: [
+          const Icon(Icons.block_rounded, color: AppColors.danger, size: 20),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              l10n.translate(mine ? 'chatBlockedByMe' : 'chatBlockedByOther'),
+              style: const TextStyle(fontFamily: 'Cairo', fontSize: 13, color: ChatStyle.ink),
+            ),
+          ),
+          if (mine)
+            TextButton(
+              key: const ValueKey('chat-unblock'),
+              onPressed: () => _setBlocked(false),
+              child: Text(l10n.translate('chatUnblock'), style: const TextStyle(fontFamily: 'Cairo')),
+            ),
+        ]),
+      ),
+    );
+  }
+
+  Future<void> _setBlocked(bool blocked) async {
+    final l10n = AppLocalizations.of(context);
+    if (blocked) {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text(l10n.translate('chatBlock'),
+              style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.w800)),
+          content: Text(l10n.translate('chatBlockConfirm'),
+              style: const TextStyle(fontFamily: 'Cairo', fontSize: 13)),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false),
+                child: Text(l10n.translate('chatCancel'), style: const TextStyle(fontFamily: 'Cairo'))),
+            FilledButton(
+              key: const ValueKey('chat-block-confirm'),
+              style: FilledButton.styleFrom(backgroundColor: AppColors.danger),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: Text(l10n.translate('chatBlock'), style: const TextStyle(fontFamily: 'Cairo')),
+            ),
+          ],
+        ),
+      );
+      if (ok != true || !mounted) return;
+    }
+    try {
+      final state = await ref.read(merchantApiProvider).blockChat(widget.linkId, blocked);
+      if (!mounted) return;
+      setState(() => _info = {..._info, ...state});
+      _snack(l10n.translate(blocked ? 'chatBlockDone' : 'chatUnblockDone'), ok: true);
+    } catch (_) {
+      _snack(l10n.translate('chatActionFailed'));
+    }
+  }
+
+  Future<void> _report({Map? message}) async {
+    final l10n = AppLocalizations.of(context);
+    const reasons = {
+      'abuse': 'chatReportReason_abuse',
+      'spam': 'chatReportReason_spam',
+      'fraud': 'chatReportReason_fraud',
+      'inappropriate': 'chatReportReason_inappropriate',
+      'other': 'chatReportReason_other',
+    };
+    var reason = 'abuse';
+    var alsoBlock = false;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          title: Text(l10n.translate('chatReport'),
+              style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.w800)),
+          content: SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              for (final r in reasons.keys)
+                RadioListTile<String>(
+                  key: ValueKey('chat-report-$r'),
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  value: r,
+                  groupValue: reason,
+                  onChanged: (v) => setLocal(() => reason = v ?? reason),
+                  title: Text(l10n.translate(reasons[r]!),
+                      style: const TextStyle(fontFamily: 'Cairo', fontSize: 13)),
+                ),
+              if (_info['blocked_by_me'] != true)
+                CheckboxListTile(
+                  key: const ValueKey('chat-report-block'),
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  value: alsoBlock,
+                  onChanged: (v) => setLocal(() => alsoBlock = v ?? false),
+                  title: Text(l10n.translate('chatReportAlsoBlock'),
+                      style: const TextStyle(fontFamily: 'Cairo', fontSize: 13)),
+                ),
+            ]),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false),
+                child: Text(l10n.translate('chatCancel'), style: const TextStyle(fontFamily: 'Cairo'))),
+            FilledButton(
+              key: const ValueKey('chat-report-send'),
+              style: FilledButton.styleFrom(backgroundColor: AppColors.danger),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: Text(l10n.translate('chatReportSend'), style: const TextStyle(fontFamily: 'Cairo')),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (ok != true || !mounted) return;
+    try {
+      final text = message == null ? null : '${message['text'] ?? ''}';
+      final state = await ref.read(merchantApiProvider).reportChat(
+            widget.linkId,
+            reason: reason,
+            messageId: message?['id']?.toString(),
+            excerpt: text,
+            block: alsoBlock,
+          );
+      if (!mounted) return;
+      setState(() => _info = {
+            ..._info,
+            if (state.containsKey('blocked')) 'blocked': state['blocked'],
+            if (state.containsKey('blocked_by_me')) 'blocked_by_me': state['blocked_by_me'],
+          });
+      _snack(l10n.translate('chatReportDone'), ok: true);
+    } catch (_) {
+      _snack(l10n.translate('chatActionFailed'));
+    }
   }
 
   Future<void> _editMessage(Map m) async {
@@ -1956,7 +2113,7 @@ class _ChatPageState extends ConsumerState<ChatPage>
                     child: const Icon(Icons.keyboard_double_arrow_down),
                   ),
                 if (_recording) _recordingBar(l10n),
-                _composer(l10n),
+                if (_info['blocked'] == true) _blockedBar(l10n) else _composer(l10n),
               ],
             ),
           ),
@@ -2043,7 +2200,24 @@ class _ChatPageState extends ConsumerState<ChatPage>
               ],
             ),
           ),
-          const SizedBox(width: 6),
+          PopupMenuButton<String>(
+            key: const ValueKey('chat-safety-menu'),
+            icon: const Icon(Icons.more_vert_rounded, color: ChatStyle.grey),
+            onSelected: (v) => v == 'report' ? _report() : _setBlocked(v == 'block'),
+            itemBuilder: (_) => [
+              PopupMenuItem(
+                value: 'report',
+                child: Text(l10n.translate('chatReport'), style: const TextStyle(fontFamily: 'Cairo')),
+              ),
+              PopupMenuItem(
+                value: _info['blocked_by_me'] == true ? 'unblock' : 'block',
+                child: Text(
+                  l10n.translate(_info['blocked_by_me'] == true ? 'chatUnblock' : 'chatBlock'),
+                  style: const TextStyle(fontFamily: 'Cairo', color: AppColors.danger),
+                ),
+              ),
+            ],
+          ),
           InkWell(
             key: const ValueKey('chat-back'),
             onTap: () {

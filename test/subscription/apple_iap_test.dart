@@ -1,0 +1,240 @@
+import 'dart:async';
+
+import 'package:dio/dio.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:fyona_flutter/core/di/providers.dart';
+import 'package:fyona_flutter/core/localization/app_localizations.dart';
+import 'package:fyona_flutter/core/network/api_client.dart';
+import 'package:fyona_flutter/features/subscription/data/apple_iap/apple_store.dart';
+import 'package:fyona_flutter/features/subscription/presentation/pages/payment_page.dart';
+import 'package:fyona_flutter/features/subscription/presentation/providers/apple_iap_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+/// StoreKit stand-in: what Apple would return, plus what the app told it.
+class FakeAppleStore implements AppleStore {
+  FakeAppleStore({this.storefrontCode = 'SAU', this.canPay = true});
+  final String storefrontCode;
+  final bool canPay;
+  final _updates = StreamController<List<AppleTxn>>.broadcast();
+  final bought = <String>[];
+  final tokens = <String>[];
+  final finished = <String>[];
+  List<AppleTxn> restorable = const [];
+
+  void emit(List<AppleTxn> t) => _updates.add(t);
+
+  @override
+  bool get supported => true;
+  @override
+  Future<bool> available() async => canPay;
+  @override
+  Future<String> storefront() async => storefrontCode;
+  @override
+  Future<Map<String, AppleProduct>> products(Set<String> ids) async => {
+        for (final id in ids)
+          id: AppleProduct(id: id, price: '399.99 ر.س', rawPrice: 399.99, currencyCode: 'SAR'),
+      };
+  @override
+  Stream<List<AppleTxn>> get updates => _updates.stream;
+  @override
+  Future<void> buy(String productId, {required String accountToken}) async {
+    bought.add(productId);
+    tokens.add(accountToken);
+  }
+
+  @override
+  Future<void> restore() async {
+    if (restorable.isNotEmpty) emit(restorable);
+  }
+
+  @override
+  Future<void> finish(AppleTxn txn) async => finished.add(txn.jws);
+}
+
+AppleTxn txn(String jws, [AppleTxnStatus s = AppleTxnStatus.purchased]) =>
+    AppleTxn(productId: 'fyona.business.yearly', status: s, jws: jws);
+
+/// Server stand-in: config + transaction answers by JWS.
+class FakeServer extends Interceptor {
+  FakeServer({this.enabled = true, this.external = const ['USA']});
+  final bool enabled;
+  final List<String> external;
+  final submitted = <Map>[];
+  final answers = <String, (int, Map)>{};
+
+  @override
+  void onRequest(RequestOptions o, RequestInterceptorHandler h) {
+    if (o.path == '/payments/apple/config') {
+      return h.resolve(Response(requestOptions: o, statusCode: 200, data: {
+        'data': {
+          'enabled': enabled,
+          'products': [
+            {'product_id': 'fyona.personal.yearly', 'plan': 'personal'},
+            {'product_id': 'fyona.business.yearly', 'plan': 'business'},
+            {'product_id': 'fyona.super.yearly', 'plan': 'premium'},
+          ],
+          'external_purchase_storefronts': external,
+        }
+      }));
+    }
+    if (o.path == '/payments/apple/transactions') {
+      final body = Map<String, dynamic>.from(o.data as Map);
+      submitted.add(body);
+      final (code, data) = answers[body['signed_transaction']] ?? (200, {'status': 'active', 'plan': 'business'});
+      final res = Response(requestOptions: o, statusCode: code, data: code == 200 ? {'data': data} : {'detail': data});
+      if (code == 200) return h.resolve(res);
+      return h.reject(DioException(requestOptions: o, response: res, type: DioExceptionType.badResponse));
+    }
+    if (o.path == '/payments/stripe/plans') {
+      return h.resolve(Response(requestOptions: o, statusCode: 200, data: {'data': {'enabled': true, 'plans': []}}));
+    }
+    h.resolve(Response(requestOptions: o, statusCode: 200, data: {'data': {}}));
+  }
+}
+
+ProviderContainer container(FakeAppleStore store, FakeServer server, {bool preview = true}) {
+  final dio = Dio(BaseOptions(baseUrl: 'https://x.test'))..interceptors.add(server);
+  return ProviderContainer(overrides: [
+    appleStoreProvider.overrideWithValue(store),
+    apiClientProvider.overrideWithValue(ApiClient(dio: dio)),
+    applePaymentsPreviewProvider.overrideWithValue(preview),
+  ]);
+}
+
+Future<void> settle() => Future<void>.delayed(const Duration(milliseconds: 30));
+
+void main() {
+  setUp(() => SharedPreferences.setMockInitialValues({}));
+
+  test('purchase: server verifies the JWS first, then the transaction is finished', () async {
+    final store = FakeAppleStore();
+    final server = FakeServer();
+    final c = container(store, server);
+    addTearDown(c.dispose);
+    final ctl = c.read(appleIapProvider.notifier);
+    await ctl.load();
+    final s = c.read(appleIapProvider);
+    expect(s.ready, isTrue);
+    expect(s.productFor('premium')!.price, '399.99 ر.س');
+    expect(s.externalAllowed, isFalse, reason: 'SAU is not a link-out storefront');
+    store.emit([txn('jws-1')]);
+    await settle();
+    expect(server.submitted.single, {'signed_transaction': 'jws-1', 'source': 'app'});
+    expect(store.finished, ['jws-1']);
+    expect(c.read(appleIapProvider).outcome, AppleOutcome.activated);
+    await Future<void>.delayed(const Duration(milliseconds: 300)); // profile refresh settles
+  });
+
+  test('another account: refused and finished; a server outage keeps it for the next launch', () async {
+    final store = FakeAppleStore();
+    final server = FakeServer()
+      ..answers['jws-other'] = (409, {'code': 'purchase_belongs_to_another_account', 'message_ar': 'مرتبط بحساب آخر'})
+      ..answers['jws-down'] = (503, {'code': 'down'});
+    final c = container(store, server);
+    addTearDown(c.dispose);
+    await c.read(appleIapProvider.notifier).load();
+    store.emit([txn('jws-other')]);
+    await settle();
+    expect(c.read(appleIapProvider).outcome, AppleOutcome.otherAccount);
+    expect(c.read(appleIapProvider).message, 'مرتبط بحساب آخر');
+    store.emit([txn('jws-down')]);
+    await settle();
+    expect(store.finished, ['jws-other'], reason: 'never finish what the server did not record');
+    expect(c.read(appleIapProvider).outcome, AppleOutcome.failed);
+  });
+
+  test('cancel and Ask to Buy never reach the server', () async {
+    final store = FakeAppleStore();
+    final server = FakeServer();
+    final c = container(store, server);
+    addTearDown(c.dispose);
+    await c.read(appleIapProvider.notifier).load();
+    store.emit([txn('', AppleTxnStatus.canceled)]);
+    await settle();
+    expect(c.read(appleIapProvider).outcome, AppleOutcome.cancelled);
+    store.emit([txn('', AppleTxnStatus.pending)]);
+    await settle();
+    expect(c.read(appleIapProvider).outcome, AppleOutcome.pending);
+    expect(server.submitted, isEmpty);
+  });
+
+  test('restore sends each restored transaction as a restore; nothing found is said plainly', () async {
+    final store = FakeAppleStore();
+    final server = FakeServer();
+    final c = container(store, server);
+    addTearDown(c.dispose);
+    final ctl = c.read(appleIapProvider.notifier);
+    await ctl.load();
+    await ctl.restore();
+    expect(c.read(appleIapProvider).outcome, AppleOutcome.nothingToRestore);
+    store.restorable = [txn('jws-r', AppleTxnStatus.restored)];
+    await ctl.restore();
+    expect(server.submitted.last, {'signed_transaction': 'jws-r', 'source': 'restore'});
+    expect(c.read(appleIapProvider).outcome, AppleOutcome.activated);
+    await Future<void>.delayed(const Duration(milliseconds: 300)); // profile refresh settles
+  });
+
+  test('outside iOS nothing changes: no Apple, other methods allowed', () async {
+    const s = AppleIapState(supported: false);
+    expect(s.showApple, isFalse);
+    expect(s.externalAllowed, isTrue);
+  });
+
+  group('payment page on iPhone', () {
+    Future<void> pump(WidgetTester tester, FakeAppleStore store, FakeServer server, {bool preview = true}) async {
+      await tester.runAsync(() => AppLocalizations.preload('ar'));
+      tester.view.physicalSize = const Size(1179, 2556);
+      tester.view.devicePixelRatio = 3;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final dio = Dio(BaseOptions(baseUrl: 'https://x.test'))..interceptors.add(server);
+      await tester.pumpWidget(ProviderScope(
+        overrides: [
+          appleStoreProvider.overrideWithValue(store),
+          apiClientProvider.overrideWithValue(ApiClient(dio: dio)),
+          applePaymentsPreviewProvider.overrideWithValue(preview),
+        ],
+        child: MaterialApp(
+          locale: const Locale('ar'),
+          supportedLocales: AppLocalizations.supportedLocales,
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          home: const PaymentPage(planId: 'business', planName: 'الأعمال', planPrice: '399', planCurrency: 'SAR'),
+        ),
+      ));
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+    }
+
+    testWidgets('Saudi storefront: only Apple, with the StoreKit price; buying sends the user token',
+        (tester) async {
+      final store = FakeAppleStore();
+      await pump(tester, store, FakeServer());
+      expect(find.byKey(const Key('apple-store-section')), findsOneWidget);
+      expect(find.byKey(const Key('pay-method-apple')), findsNothing, reason: 'one method: no picker');
+      expect(find.text('399.99 ر.س / سنوياً'), findsWidgets);
+      expect(find.byKey(const Key('apple-restore')), findsOneWidget);
+      expect(find.byKey(const Key('apple-terms')), findsOneWidget);
+      expect(find.byKey(const Key('apple-privacy')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('US storefront: Apple first, Stripe link-out and bank transfer offered too', (tester) async {
+      await pump(tester, FakeAppleStore(storefrontCode: 'USA'), FakeServer());
+      expect(find.byKey(const Key('pay-method-apple')), findsOneWidget);
+      expect(find.byKey(const Key('apple-store-section')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('Apple not switched on: disabled button in dev builds, nothing fake in store builds',
+        (tester) async {
+      await pump(tester, FakeAppleStore(), FakeServer(enabled: false));
+      expect(find.text('App Store — يتفعّل قريباً'), findsOneWidget);
+      await pump(tester, FakeAppleStore(), FakeServer(enabled: false), preview: false);
+      expect(find.byKey(const Key('apple-buy-button')), findsNothing);
+      expect(find.byKey(const Key('payment-ios-unavailable')), findsOneWidget);
+    });
+  });
+}

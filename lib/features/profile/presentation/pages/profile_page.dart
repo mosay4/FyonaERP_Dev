@@ -1,3 +1,6 @@
+import 'package:fyona_flutter/features/subscription/presentation/widgets/apple_store_section.dart' show fyonaPrivacyUrl;
+import 'package:url_launcher/url_launcher.dart';
+import 'package:fyona_flutter/core/privacy/ai_consent.dart';
 import '../../../workspace/presentation/workspace_profile_tile.dart';
 import '../../../workspace/presentation/workspace_providers.dart';
 import 'dart:async';
@@ -517,6 +520,18 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
             // the connection dot in the header already shows its state.
             _buildBackupSection(isOnline),
           ],
+          const SizedBox(height: 18),
+          const _AiConsentTile(),
+          Center(
+            child: TextButton(
+              key: const Key('profile-privacy-policy'),
+              onPressed: () => launchUrl(Uri.parse(fyonaPrivacyUrl), mode: LaunchMode.externalApplication),
+              child: Text(
+                AppLocalizations.of(context).translate('applePrivacy'),
+                style: TextStyle(fontFamily: 'Cairo', fontSize: R.fontSize(context, 12.5), color: AppColors.textSecondary),
+              ),
+            ),
+          ),
           if (!_employee) ...[
             const SizedBox(height: 28),
             _buildLogoutButton(),
@@ -5511,4 +5526,42 @@ class _CircleMaskPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _CircleMaskPainter oldDelegate) =>
       oldDelegate.circleRadius != circleRadius;
+}
+
+/// Withdraw / give Sara's external-AI consent (App Store 5.1.2(i)).
+class _AiConsentTile extends StatefulWidget {
+  const _AiConsentTile();
+  @override
+  State<_AiConsentTile> createState() => _AiConsentTileState();
+}
+
+class _AiConsentTileState extends State<_AiConsentTile> {
+  bool? _on;
+
+  @override
+  void initState() {
+    super.initState();
+    AiConsent.granted().then((v) {
+      if (mounted) setState(() => _on = v);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SwitchListTile.adaptive(
+      key: const Key('profile-ai-consent'),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+      value: _on ?? false,
+      onChanged: _on == null
+          ? null
+          : (v) async {
+              await AiConsent.setGranted(v);
+              if (mounted) setState(() => _on = v);
+            },
+      title: Text(
+        AppLocalizations.of(context).translate('aiConsentSetting'),
+        style: TextStyle(fontFamily: 'Cairo', fontSize: R.fontSize(context, 13), color: AppColors.textSecondary),
+      ),
+    );
+  }
 }

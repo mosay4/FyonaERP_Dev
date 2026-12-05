@@ -1,3 +1,5 @@
+import 'package:fyona_flutter/core/privacy/ai_consent.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:convert';
 import 'dart:typed_data';
 import 'package:dio/dio.dart';
@@ -46,6 +48,8 @@ void main() {
         BranchScope.allMode = original.$2;
       });
       BranchScope.allMode = true;
+      // Sara/Falcon consent already given (the gate has its own tests).
+      SharedPreferences.setMockInitialValues({AiConsent.prefsKey: true});
       // Same shape as a server-signed permitted write scope. No JWT validation
       // is bypassed in production: this test exercises only client preflight.
       BranchScope.token =

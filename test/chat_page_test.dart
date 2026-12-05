@@ -677,4 +677,71 @@ void main() {
     expect(status.top, greaterThan(name.top));
     expect(back.right, lessThan(name.left));
   });
+
+  testWidgets('report from the menu, block, then the composer becomes the blocked bar', (
+    tester,
+  ) async {
+    await tester.runAsync(() => AppLocalizations.preload('ar'));
+    SharedPreferences.setMockInitialValues(const {});
+    tester.view.physicalSize = const Size(1080, 2400);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final api = _SafetyChat();
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [merchantApiProvider.overrideWithValue(api)],
+        child: MaterialApp(
+          theme: AppTheme.lightTheme,
+          locale: const Locale('ar'),
+          supportedLocales: AppLocalizations.supportedLocales,
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          home: const ChatPage(linkId: 'L1', isMerchant: false),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.byKey(const ValueKey('chat-blocked-bar')), findsNothing);
+
+    await tester.tap(find.byKey(const ValueKey('chat-safety-menu')));
+    for (var i = 0; i < 8; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    await tester.tap(find.text('إبلاغ').last);
+    for (var i = 0; i < 8; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    await tester.tap(find.byKey(const ValueKey('chat-report-spam')));
+    await tester.tap(find.byKey(const ValueKey('chat-report-block')));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('chat-report-send')));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(api.reports.single, {'reason': 'spam', 'block': true});
+    expect(find.byKey(const ValueKey('chat-blocked-bar')), findsOneWidget);
+    expect(find.text('حظرت هذه المحادثة.'), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('chat-unblock')));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(api.blocks, [false]);
+    expect(find.byKey(const ValueKey('chat-blocked-bar')), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+}
+
+class _SafetyChat extends _FakeChat {
+  final reports = <Map<String, Object?>>[];
+  final blocks = <bool>[];
+  @override
+  Future<Map<String, dynamic>> reportChat(String linkId,
+      {required String reason, String? messageId, String? excerpt, bool block = false}) async {
+    reports.add({'reason': reason, 'block': block});
+    return {'blocked': block, 'blocked_by_me': block};
+  }
+
+  @override
+  Future<Map<String, dynamic>> blockChat(String linkId, bool blocked) async {
+    blocks.add(blocked);
+    return {'blocked': blocked, 'blocked_by_me': blocked};
+  }
 }

@@ -27,8 +27,12 @@ import '../../../../core/router/route_names.dart';
 import '../../../../core/services/connectivity_service.dart';
 import '../../../../core/services/currency/currency_engine.dart';
 import '../../../../core/utils/subscription_identity.dart';
+import 'package:url_launcher/url_launcher.dart';
+import '../providers/apple_iap_provider.dart';
+import '../../../../core/di/providers.dart' show apiClientProvider;
+import '../widgets/apple_store_section.dart';
 
-enum _PaymentMethod { bank, electronic }
+enum _PaymentMethod { bank, electronic, apple }
 
 class _PaymentMessage implements Exception {
   const _PaymentMessage(this.message);
@@ -74,6 +78,7 @@ class _PaymentPageState extends ConsumerState<PaymentPage> {
           : AppLocalizations.of(context).translate(key);
 
   _PaymentMethod _method = _PaymentMethod.bank;
+  bool _methodPicked = false;
   bool _stripeEnabled = false;
   bool _stripePaying = false;
   StripePlan? _stripePlan;
@@ -90,7 +95,29 @@ class _PaymentPageState extends ConsumerState<PaymentPage> {
   void initState() {
     super.initState();
     _loadStripeState();
+    // iOS: App Store products, storefront and server switch (no-op elsewhere).
+    Future.microtask(() => ref.read(appleIapProvider.notifier).load());
   }
+
+  /// The FYONA package this page sells (personal | business | premium).
+  String get _packageKey =>
+      subscriptionIdentityKey(widget.planId.isNotEmpty ? widget.planId : widget.planName);
+
+  /// Methods this device may offer. On iPhone/iPad: Apple In-App Purchase,
+  /// plus Stripe (in the external browser) and bank transfer ONLY in App
+  /// Store storefronts where Apple allows other purchase methods.
+  List<_PaymentMethod> _methods(AppleIapState apple) => [
+        if (apple.showApple && widget.period == 'yearly' && applePlanProducts.containsKey(_packageKey))
+          _PaymentMethod.apple,
+        // Same order and default as before on Android/Windows: bank, then card.
+        if (apple.externalAllowed) _PaymentMethod.bank,
+        if (apple.externalAllowed && _stripeEnabled) _PaymentMethod.electronic,
+      ];
+
+  /// The user's pick, else the first offered method (App Store first on iOS).
+  _PaymentMethod? _effective(List<_PaymentMethod> methods) => methods.isEmpty
+      ? null
+      : (_methodPicked && methods.contains(_method) ? _method : methods.first);
 
   Future<void> _loadStripeState() async {
     try {
@@ -113,6 +140,12 @@ class _PaymentPageState extends ConsumerState<PaymentPage> {
     // also guards this route, and the backend rejects duplicates).
     final statusMap = ref.watch(subscriptionStatusProvider).valueOrNull;
     final hasPending = statusMap?['status'] == 'pending';
+    final apple = ref.watch(appleIapProvider);
+    ref.listen<AppleIapState>(appleIapProvider, (prev, next) {
+      if (prev?.outcome != next.outcome) _onAppleOutcome(next);
+    });
+    final methods = _methods(apple);
+    final method = _effective(methods);
     return Scaffold(
       backgroundColor: AppColors.background,
       appBar: AppBar(
@@ -140,13 +173,26 @@ class _PaymentPageState extends ConsumerState<PaymentPage> {
           children: [
             _summaryCard(),
             SizedBox(height: R.spacing(context, AppSpacing.lg)),
-            if (_stripeEnabled) ...[
-              _buildMethodSelector(context),
+            if (methods.length > 1) ...[
+              _buildMethodSelector(context, methods, method),
               SizedBox(height: R.spacing(context, AppSpacing.lg)),
             ],
-            if (_method == _PaymentMethod.bank && hasPending) ...[
+            if (method == null) ...[
+              if (apple.loading)
+                const Center(child: Padding(padding: EdgeInsets.all(24), child: CircularProgressIndicator()))
+              else
+                AppleUnavailableNotice(key: const Key('payment-ios-unavailable')),
+            ] else if (method == _PaymentMethod.apple) ...[
+              AppleStoreSection(
+                key: const Key('apple-store-section'),
+                apple: apple,
+                plan: _packageKey,
+                planName: widget.planName,
+                renew: widget.renew,
+              ),
+            ] else if (method == _PaymentMethod.bank && hasPending) ...[
               _buildPendingNotice(),
-            ] else if (_method == _PaymentMethod.bank) ...[
+            ] else if (method == _PaymentMethod.bank) ...[
               Text(
                 AppLocalizations.of(context).translate('subPayBankHint'),
                 style: TextStyle(
@@ -350,7 +396,14 @@ class _PaymentPageState extends ConsumerState<PaymentPage> {
   }
 
   String _summaryPrice() {
-    if (_method == _PaymentMethod.electronic) {
+    final apple = ref.read(appleIapProvider);
+    final current = _effective(_methods(apple));
+    final appleProduct = apple.productFor(_packageKey);
+    if (current == _PaymentMethod.apple && appleProduct != null) {
+      // Apple's own price for this storefront (StoreKit), never converted.
+      return AppLocalizations.t('applePricePerYear', {'price': appleProduct.price});
+    }
+    if (current == _PaymentMethod.electronic) {
       final amount = _displayAmount;
       if (amount > 0) {
         final sym = _currencySymbol(_displayCurrency);
@@ -466,24 +519,36 @@ class _PaymentPageState extends ConsumerState<PaymentPage> {
     );
   }
 
-  Widget _buildMethodSelector(BuildContext context) {
+  Widget _buildMethodSelector(BuildContext context, List<_PaymentMethod> methods, _PaymentMethod? current) {
+    final l10n = AppLocalizations.of(context);
+    Widget option(_PaymentMethod m) => switch (m) {
+          _PaymentMethod.apple => AppleMethodChip(
+              key: const Key('pay-method-apple'),
+              selected: current == m,
+              onTap: () => setState(() {
+                _method = m;
+                _methodPicked = true;
+              }),
+            ),
+          _PaymentMethod.bank => _methodOption(
+              icon: Icons.account_balance_wallet,
+              label: l10n.translate('subPayBankTransfer'),
+              method: m,
+              selectedNow: current == m,
+            ),
+          _PaymentMethod.electronic => _methodOption(
+              icon: Icons.credit_card,
+              label: l10n.translate('intlPayTitle'),
+              method: m,
+              selectedNow: current == m,
+            ),
+        };
     return Row(
       children: [
-        Expanded(
-          child: _methodOption(
-            icon: Icons.account_balance_wallet,
-            label: AppLocalizations.of(context).translate('subPayBankTransfer'),
-            method: _PaymentMethod.bank,
-          ),
-        ),
-        SizedBox(width: R.spacing(context, AppSpacing.md)),
-        Expanded(
-          child: _methodOption(
-            icon: Icons.credit_card,
-            label: AppLocalizations.of(context).translate('intlPayTitle'),
-            method: _PaymentMethod.electronic,
-          ),
-        ),
+        for (var i = 0; i < methods.length; i++) ...[
+          if (i > 0) SizedBox(width: R.spacing(context, AppSpacing.md)),
+          Expanded(child: option(methods[i])),
+        ],
       ],
     );
   }
@@ -492,11 +557,15 @@ class _PaymentPageState extends ConsumerState<PaymentPage> {
     required IconData icon,
     required String label,
     required _PaymentMethod method,
+    bool? selectedNow,
   }) {
-    final selected = _method == method;
+    final selected = selectedNow ?? _method == method;
     final planColor = subscriptionIdentityColor(widget.planId);
     return InkWell(
-      onTap: () => setState(() => _method = method),
+      onTap: () => setState(() {
+        _method = method;
+        _methodPicked = true;
+      }),
       borderRadius: BorderRadius.circular(AppRadius.cardRadius),
       child: Container(
         padding: EdgeInsets.symmetric(vertical: R.spacing(context, 14), horizontal: 10),
@@ -752,7 +821,62 @@ class _PaymentPageState extends ConsumerState<PaymentPage> {
   /// Entry point for card payments: the native FYONA screen when its flag is
   /// on, otherwise the untouched PaymentSheet path. The flag + fallback keep
   /// the current flow restorable without any backend change.
+  /// iPhone/iPad (only in storefronts where Apple allows it): Stripe
+  /// Checkout opens in the external browser — never an in-app card sheet or
+  /// WebView (App Store 3.1.1(a)).
+  Future<void> _stripeExternalCheckout() async {
+    final l10n = AppLocalizations.of(context);
+    final planId = _stripePlan?.id;
+    if (planId == null) {
+      showSnackbar(context, message: l10n.translate('chatActionFailed'), color: AppColors.warning);
+      return;
+    }
+    setState(() => _stripePaying = true);
+    try {
+      final r = await ref.read(apiClientProvider).post<dynamic>('/payments/stripe/create-checkout-session', data: {
+        'plan_id': planId,
+        'period': widget.period,
+        'target_currency': _chargeCurrency.toLowerCase(),
+        'idempotency_key': _idemKeyFor(planId),
+      });
+      final d = r.data is Map ? (r.data['data'] ?? r.data) : null;
+      final url = d is Map ? '${d['checkout_url'] ?? ''}' : '';
+      final uri = Uri.tryParse(url);
+      if (uri == null || uri.scheme != 'https') throw StateError('no_checkout_url');
+      await launchUrl(uri, mode: LaunchMode.externalApplication);
+    } catch (_) {
+      if (mounted) showSnackbar(context, message: l10n.translate('chatActionFailed'), color: AppColors.warning);
+    } finally {
+      if (mounted) setState(() => _stripePaying = false);
+    }
+  }
+
+  void _onAppleOutcome(AppleIapState s) {
+    if (!mounted) return;
+    final l10n = AppLocalizations.of(context);
+    final key = switch (s.outcome) {
+      AppleOutcome.activated => 'appleActivated',
+      AppleOutcome.pending => 'applePending',
+      AppleOutcome.otherAccount => 'appleOtherAccount',
+      AppleOutcome.conflict => 'appleConflict',
+      AppleOutcome.expired => 'appleExpired',
+      AppleOutcome.nothingToRestore => 'appleNothingToRestore',
+      AppleOutcome.failed => 'appleFailed',
+      AppleOutcome.cancelled || AppleOutcome.none => null,
+    };
+    if (key == null) return;
+    final ok = s.outcome == AppleOutcome.activated;
+    showSnackbar(context,
+        message: s.outcome == AppleOutcome.otherAccount && (s.message ?? '').isNotEmpty ? s.message! : l10n.translate(key),
+        color: ok ? AppColors.success : AppColors.warning);
+    if (ok && context.canPop()) context.pop();
+  }
+
   Future<void> _onStripePayPressed() async {
+    if (ref.read(appleIapProvider).supported) {
+      await _stripeExternalCheckout();
+      return;
+    }
     if (!FyonaCardPaymentConfig.enabled) {
       await _payWithStripe();
       return;

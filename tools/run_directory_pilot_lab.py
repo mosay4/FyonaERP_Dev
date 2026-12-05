@@ -235,6 +235,11 @@ async def qa_private_accounts_only(request, call_next):
             '/api/v1/payments/stripe/return',
             '/api/v1/payments/stripe/cancel'):
         return await call_next(request)
+    # Apple In-App Purchase (StoreKit 2): every payload is Apple-signed and
+    # verified on the server; the notifications URL is App Store Connect's.
+    if path in ('/api/v1/payments/apple/config', '/api/v1/payments/apple/transactions',
+                '/api/v1/payments/apple/status', '/api/v1/payments/apple/notifications'):
+        return await call_next(request)
     if os.environ.get('FYONA_ADMIN_PANEL_HASH') and (
             path == '/fyona-admin' or path.startswith('/fyona-admin/') or (
                 path.startswith('/api/v1/admin') and request.scope.get('fyona_admin_internal'))):

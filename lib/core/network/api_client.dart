@@ -1,3 +1,4 @@
+import '../privacy/ai_consent.dart';
 import 'dart:io';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
@@ -151,6 +152,8 @@ final dioProvider = Provider<Dio>((ref) {
     }));
   }
   dio.interceptors.addAll([
+    // Nothing reaches Sara's external AI before the user's consent.
+    AiConsent.interceptor(),
     AuthInterceptor(secureStorage),
     InterceptorsWrapper(
       onRequest: (options, handler) async {

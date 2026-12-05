@@ -211,6 +211,7 @@ async def conversation_info(
         "unread": int(unread or 0),
         "party_kind": link.party_kind,
         "edit_window_minutes": int(EDIT_WINDOW.total_seconds() // 60),
+        **(await _block_state(db, link.id, user_id)),
     }
 
 
@@ -486,6 +487,8 @@ async def send_message(
     client_id = client_message_id or client_id or idempotency_key or None
     link = await _link_for_participant(db, user_id, link_id)
     side = _require_side(link, user_id, side)
+    if await blocked_by(db, link.id):
+        raise ValueError("chat_blocked")
     kind = (kind or "text").strip().lower()
     if kind not in ("text", "image", "video", "voice", "invoice", "file",
                     "album"):
@@ -719,3 +722,58 @@ async def list_invoices_for_chat(
          "remaining": str(i.balance or 0)}
         for i in rows
     ]
+
+
+# ── Safety: block and report (App Store guideline 1.2) ──────────────────────
+
+REPORT_REASONS = ("abuse", "spam", "fraud", "inappropriate", "other")
+
+
+async def blocked_by(db: AsyncSession, link_id: UUID) -> List[UUID]:
+    from app.domain.entities.chat_entities import ChatBlock
+    rows = (await db.execute(select(ChatBlock.blocker_user_id).where(ChatBlock.link_id == link_id))).all()
+    return [r[0] for r in rows]
+
+
+async def _block_state(db: AsyncSession, link_id: UUID, user_id: UUID) -> Dict[str, Any]:
+    who = await blocked_by(db, link_id)
+    return {"blocked": bool(who), "blocked_by_me": user_id in who}
+
+
+async def set_block(db: AsyncSession, user_id: UUID, link_id: UUID, blocked: bool) -> Dict[str, Any]:
+    from app.domain.entities.chat_entities import ChatBlock
+    link = await _link_for_participant(db, user_id, link_id)
+    row = (await db.execute(select(ChatBlock).where(
+        ChatBlock.link_id == link.id, ChatBlock.blocker_user_id == user_id))).scalar_one_or_none()
+    if blocked and row is None:
+        db.add(ChatBlock(link_id=link.id, blocker_user_id=user_id))
+    elif not blocked and row is not None:
+        await db.delete(row)
+    await db.flush()
+    return await _block_state(db, link.id, user_id)
+
+
+async def report(db: AsyncSession, user_id: UUID, link_id: UUID, *, reason: str,
+                 message_id: Optional[UUID] = None, excerpt: Optional[str] = None,
+                 block: bool = False) -> Dict[str, Any]:
+    from app.domain.entities.chat_entities import ChatReport
+    from app.domain.services import push_service
+    if reason not in REPORT_REASONS:
+        raise ValueError("سبب البلاغ غير معروف")
+    link = await _link_for_participant(db, user_id, link_id)
+    other = link.invited_by if user_id == link.external_user_id else link.external_user_id
+    rep = ChatReport(link_id=link.id, reporter_user_id=user_id, reported_user_id=other,
+                     message_id=message_id, reason=reason,
+                     excerpt=(excerpt or "").strip()[:1000] or None)
+    db.add(rep)
+    if block:
+        await set_block(db, user_id, link.id, True)
+    await db.flush()
+    try:
+        await push_service.notify_platform_admins(
+            db, title="بلاغ محادثة جديد",
+            body=f"بلاغ ({reason}) على محادثة — راجع بلاغات المحادثات.",
+            action="open_screen", action_payload="/admin/chat-reports")
+    except Exception:  # noqa: BLE001  never blocks the report itself
+        pass
+    return {"report_id": str(rep.id), **(await _block_state(db, link.id, user_id))}

@@ -705,6 +705,26 @@ class MerchantApi {
   Future<void> deleteChat(String linkId, String messageId) =>
       _client.delete('/chat/$linkId/messages/$messageId');
 
+  /// Block / unblock the other side (App Store 1.2). Returns the new state.
+  Future<Map<String, dynamic>> blockChat(String linkId, bool blocked) async {
+    final r = await _client.post('/chat/$linkId/block', data: {'blocked': blocked});
+    final d = r.data is Map ? (r.data['data'] ?? r.data) : null;
+    return d is Map ? Map<String, dynamic>.from(d) : {'blocked': blocked, 'blocked_by_me': blocked};
+  }
+
+  /// Report objectionable content to the platform admins.
+  Future<Map<String, dynamic>> reportChat(String linkId,
+      {required String reason, String? messageId, String? excerpt, bool block = false}) async {
+    final r = await _client.post('/chat/$linkId/report', data: {
+      'reason': reason,
+      if (messageId != null) 'message_id': messageId,
+      if (excerpt != null && excerpt.isNotEmpty) 'excerpt': excerpt,
+      'block': block,
+    });
+    final d = r.data is Map ? (r.data['data'] ?? r.data) : null;
+    return d is Map ? Map<String, dynamic>.from(d) : const {};
+  }
+
   Future<List<Map<String, dynamic>>> chatInvoices(String linkId, {String? q}) async {
     // Device-ledger merchant: the invoices both sides hold in the shared debt
     // copy (works offline; ids match on both devices).
