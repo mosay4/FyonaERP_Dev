@@ -47,5 +47,8 @@ async def install(engine) -> None:
                 "DROP INDEX IF EXISTS uq_otp_deliveries_one_sms",
                 "CREATE UNIQUE INDEX IF NOT EXISTS uq_otp_deliveries_challenge_step "
                 "ON otp_deliveries (challenge_id, step)",
+                # Bank-transfer expected amount + discount (migration 125).
+                "ALTER TABLE IF EXISTS subscription_requests ADD COLUMN IF NOT EXISTS amount NUMERIC(12,2)",
+                "ALTER TABLE IF EXISTS subscription_requests ADD COLUMN IF NOT EXISTS discount_percent INTEGER",
             ):
                 await conn.execute(sa.text(stmt))
