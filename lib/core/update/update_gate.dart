@@ -18,6 +18,11 @@ enum UpdateRoute { play, store, windows }
 
 typedef RouteProbe = Future<UpdateRoute?> Function(String platform, AppUpdateInfo u);
 
+/// FYONA ERP on the App Store: used when an iOS release has no store link,
+/// so the optional / forced window always appears on iPhone (owner 05-12:
+/// release 1.4.138 had store_url null and nothing was shown at all).
+const kIosAppStoreUrl = 'https://apps.apple.com/app/id6839845206';
+
 Future<UpdateRoute?> probeRoute(String platform, AppUpdateInfo u) async {
   switch (platform) {
     case 'android':
@@ -30,7 +35,7 @@ Future<UpdateRoute?> probeRoute(String platform, AppUpdateInfo u) async {
       // an empty link used to show nothing at all).
       return UpdateRoute.store;
     case 'ios':
-      return u.storeUrl != null ? UpdateRoute.store : null;
+      return UpdateRoute.store; // the release link, else [kIosAppStoreUrl]
     case 'windows':
       return u.downloadPath != null && u.sha256 != null ? UpdateRoute.windows : null;
   }
@@ -38,14 +43,32 @@ Future<UpdateRoute?> probeRoute(String platform, AppUpdateInfo u) async {
 }
 
 bool _gateRan = false;
+DateTime? _lastGateRun;
+bool _promptOpen = false;
+
+/// How often a return to the app checks for a new release again.
+const kUpdateGateResumeEvery = Duration(minutes: 30);
 
 /// Runs once per app start, after the first screen is up: queues/shows the
 /// «what's new» window once per version, then offers the update. Every step
 /// fails soft — an offline device or a server error changes nothing.
+///
+/// [resume]: the app came back to the foreground. Checked again at most every
+/// [kUpdateGateResumeEvery], so people who keep the app in the background
+/// still see new releases (owner 05-12).
 Future<void> runUpdateGate(BuildContext context, WidgetRef ref,
-    {int? buildOverride, String? platformOverride, RouteProbe probe = probeRoute}) async {
-  if (_gateRan && buildOverride == null) return;
+    {int? buildOverride, String? platformOverride, RouteProbe probe = probeRoute,
+    bool resume = false, DateTime? now}) async {
+  final at = now ?? DateTime.now();
+  if (resume) {
+    final last = _lastGateRun;
+    if (!_gateRan || _promptOpen) return;
+    if (last != null && at.difference(last) < kUpdateGateResumeEvery) return;
+  } else if (_gateRan && buildOverride == null) {
+    return;
+  }
   _gateRan = true;
+  _lastGateRun = at;
   final platform = platformOverride ?? updatePlatform();
   if (platform == null) return;
   try {
@@ -65,15 +88,24 @@ Future<void> runUpdateGate(BuildContext context, WidgetRef ref,
     final u = res.update;
     if (u == null || !context.mounted || await svc.snoozed(u)) return;
     final route = await probe(platform, u);
-    if (route == null || !context.mounted) return;
-    await showUpdatePrompt(context, ref, u, route);
+    if (route == null || !context.mounted || _promptOpen) return;
+    _promptOpen = true;
+    try {
+      await showUpdatePrompt(context, ref, u, route);
+    } finally {
+      _promptOpen = false;
+    }
   } catch (_) {
     // Never let the update check disturb the app.
   }
 }
 
 @visibleForTesting
-void resetUpdateGateForTest() => _gateRan = false;
+void resetUpdateGateForTest() {
+  _gateRan = false;
+  _lastGateRun = null;
+  _promptOpen = false;
+}
 
 bool _ar(BuildContext c) => Localizations.localeOf(c).languageCode == 'ar';
 
@@ -363,6 +395,7 @@ class _UpdatePromptState extends ConsumerState<_UpdatePrompt> with TickerProvide
       final pkg = (await PackageInfo.fromPlatform()).packageName;
       if (pkg.isNotEmpty) url = 'https://play.google.com/store/apps/details?id=$pkg';
     }
+    if (url == null && Platform.isIOS) url = kIosAppStoreUrl;
     if (url == null) return;
     await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
   }

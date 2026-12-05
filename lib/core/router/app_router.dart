@@ -1718,7 +1718,9 @@ final goRouterProvider = Provider<GoRouter>((ref) {
           GoRoute(
             path: RouteNames.personalBudget,
             name: 'personalBudget',
-            builder: (_, _) => const PersonalBudgetPage(),
+            // A bottom-bar tab: replaced at once like the other tabs (the
+            // slide showed Goals under Budget on iPhone, owner 05-12).
+            pageBuilder: (_, state) => tabRootPage(state, const PersonalBudgetPage()),
           ),
           GoRoute(
             path: '/personal/budget/add',

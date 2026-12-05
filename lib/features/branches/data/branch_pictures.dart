@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
@@ -258,16 +259,63 @@ class BranchPicture extends ConsumerWidget {
       gaplessPlayback: true,
       errorBuilder: (_, _, _) => fallback,
     );
+    if (radius == null) {
+      return SizedBox(width: size, height: size, child: ClipOval(child: image));
+    }
+    // A round photo saved on a white (or transparent) square is shown as a
+    // clean circle: its white corners stood out in the dark theme (owner
+    // 05-12). Square logos keep the rounded frame.
     return SizedBox(
       width: size,
       height: size,
-      child: radius == null
-          ? ClipOval(child: image)
-          : ClipRRect(
-              borderRadius: BorderRadius.circular(radius!),
-              child: image,
-            ),
+      child: FutureBuilder<bool>(
+        future: roundPhoto(path),
+        initialData: _roundCache[path],
+        builder: (_, snap) => snap.data == true
+            ? ClipOval(child: image)
+            : ClipRRect(
+                borderRadius: BorderRadius.circular(radius!),
+                child: image,
+              ),
+      ),
     );
+  }
+
+  static final Map<String, bool> _roundCache = {};
+
+  /// True when the picture is a circle on a blank square: the four corners
+  /// are white or transparent and the circle reaches the edges.
+  static Future<bool> roundPhoto(String path) async {
+    final known = _roundCache[path];
+    if (known != null) return known;
+    var round = false;
+    try {
+      final codec = await ui.instantiateImageCodec(
+        await File(path).readAsBytes(),
+        targetWidth: 64,
+        targetHeight: 64,
+      );
+      final frame = await codec.getNextFrame();
+      final data = await frame.image.toByteData(format: ui.ImageByteFormat.rawRgba);
+      frame.image.dispose();
+      codec.dispose();
+      if (data != null) {
+        bool blank(int x, int y) {
+          final i = (y * 64 + x) * 4;
+          final a = data.getUint8(i + 3);
+          if (a < 40) return true;
+          return data.getUint8(i) > 232 && data.getUint8(i + 1) > 232 && data.getUint8(i + 2) > 232;
+        }
+        final corners = [blank(1, 1), blank(62, 1), blank(1, 62), blank(62, 62)];
+        // The edges' middles are inside a circle photo; a logo on a white
+        // square is blank there too and keeps its square frame.
+        final edges = [blank(32, 4), blank(4, 32), blank(59, 32), blank(32, 59)]
+            .where((c) => !c)
+            .length;
+        round = corners.every((c) => c) && edges >= 3;
+      }
+    } catch (_) {}
+    return _roundCache[path] = round;
   }
 
   /// Whether a device copy exists (for callers that choose a layout).

@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fyona_flutter/core/update/app_update_service.dart';
 import 'package:fyona_flutter/core/update/pre_migration_copy.dart';
 import 'package:fyona_flutter/core/update/update_gate.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 Map<String, dynamic> reply({Map? update, Map? whatsNew}) => {
@@ -106,6 +107,54 @@ void main() {
     await pump(t, (_, _, _) async => reply(update: {..._rel, 'kind': 'forced'}), 6193, probe: (_, _) async => null);
     expect(find.byKey(const Key('update-forced')), findsNothing);
   });
+
+  test('iOS release without a store link still has a route (App Store fallback)', () async {
+    final u = AppUpdateInfo.fromJson({..._rel, 'kind': 'forced', 'store_url': null})!;
+    expect(await probeRoute('ios', u), UpdateRoute.store);
+    expect(kIosAppStoreUrl, 'https://apps.apple.com/app/id6839845206');
+  });
+
+  test('a forced release is never snoozed', () async {
+    final svc = AppUpdateService(fetch: (_, _, _) async => reply());
+    final u = AppUpdateInfo.fromJson({..._rel, 'kind': 'forced'})!;
+    await svc.snooze(u);
+    expect(await svc.snoozed(u), isFalse);
+  });
+
+  testWidgets('returning to the app checks again, at most every 30 minutes', (t) async {
+    PackageInfo.setMockInitialValues(appName: 'FYONA ERP', packageName: 'com.fyona.erp',
+        version: '1.4.133', buildNumber: '6193', buildSignature: '');
+    var calls = 0;
+    var clock = DateTime(2026, 12, 5, 10);
+    await t.pumpWidget(ProviderScope(
+      overrides: [appUpdateServiceProvider.overrideWithValue(AppUpdateService(fetch: (_, _, _) async {
+        calls++;
+        return reply();
+      }))],
+      child: MaterialApp(
+        home: Consumer(builder: (context, ref, _) => Column(children: [
+          ElevatedButton(key: const Key('start'), onPressed: () => runUpdateGate(context, ref,
+              buildOverride: 6193, platformOverride: 'ios', now: clock), child: const Text('s')),
+          ElevatedButton(key: const Key('resume'), onPressed: () => runUpdateGate(context, ref,
+              platformOverride: 'ios', resume: true, now: clock), child: const Text('r')),
+        ])),
+      ),
+    ));
+    Future<void> tap(String k) async {
+      await t.tap(find.byKey(Key(k)));
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 100));
+    }
+    await tap('start');
+    expect(calls, 1);
+    clock = clock.add(const Duration(minutes: 10));
+    await tap('resume');
+    expect(calls, 1); // throttled
+    clock = clock.add(const Duration(minutes: 25));
+    await tap('resume');
+    expect(calls, 2);
+  });
+
 
   test('Windows package: size and SHA-256 must match', () async {
     final dir = await Directory.systemTemp.createTemp('fy-upd');

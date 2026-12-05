@@ -22,6 +22,7 @@ import '../../../../shared/services/notification_service.dart';
 import '../../../../shared/providers/platform_controls_provider.dart';
 import '../../../../core/network/api_exceptions.dart';
 import '../providers/subscription_providers.dart';
+import '../providers/urgency_countdown.dart';
 import '../../../../core/utils/currency_formatter.dart';
 import '../../../../core/localization/app_localizations.dart';
 import '../../../../core/services/currency/currency_engine.dart';
@@ -50,7 +51,7 @@ class PlansPage extends ConsumerStatefulWidget {
   ConsumerState<PlansPage> createState() => _PlansPageState();
 }
 
-class _PlansPageState extends ConsumerState<PlansPage> {
+class _PlansPageState extends ConsumerState<PlansPage> with WidgetsBindingObserver {
   /// Plans always open on USD (prices are USD-based); the selector below
   /// lists every world currency with search.
   String _currency = 'USD';
@@ -60,7 +61,9 @@ class _PlansPageState extends ConsumerState<PlansPage> {
   /// rebuilds the page so every plan card shows a LIVE descending timer while
   /// the user is looking at the plans screen. Zero-cost when unused.
   Timer? _tickTimer;
-  DateTime _countdownStart = DateTime.now();
+  /// Kept per plan across visits (see [UrgencyCountdowns]).
+  final UrgencyCountdowns _countdowns = UrgencyCountdowns();
+  bool _foreground = true;
 
   @override
   void initState() {
@@ -98,15 +101,22 @@ class _PlansPageState extends ConsumerState<PlansPage> {
         ref.read(currencyEngineProvider).refreshIfStale();
       } catch (_) {}
     });
-    _countdownStart = DateTime.now();
-    _tickTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+    WidgetsBinding.instance.addObserver(this);
+    _countdowns.restore().then((_) {
       if (mounted) setState(() {});
+    });
+    _tickTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      // Time away (background) is not counted: it continues where it stopped.
+      if (!mounted || !_foreground) return;
+      setState(_countdowns.tick);
     });
   }
 
-  /// Seconds elapsed since this screen opened (drives the descending timers).
-  int get _elapsedSeconds =>
-      DateTime.now().difference(_countdownStart).inSeconds.clamp(0, 60 * 60 * 24);
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _foreground = state == AppLifecycleState.resumed;
+    if (!_foreground) unawaited(_countdowns.persist());
+  }
 
   Future<void> _refreshPlans() async {
     ref.invalidate(subscriptionPlansProvider);
@@ -117,6 +127,8 @@ class _PlansPageState extends ConsumerState<PlansPage> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    unawaited(_countdowns.persist());
     _refreshTimer?.cancel();
     _controlsTimer?.cancel();
     _tickTimer?.cancel();
@@ -507,11 +519,7 @@ class _PlansPageState extends ConsumerState<PlansPage> {
       // ── Urgency countdown (admin, fake, descending) ──
       Duration? countdown;
       if (controls?.urgencyEnabled ?? false) {
-        final secs = controls!.urgencySecondsFor(key);
-        if (secs > 0) {
-          final left = secs - _elapsedSeconds;
-          if (left > 0) countdown = Duration(seconds: left);
-        }
+        countdown = _countdowns.display(key, controls!.urgencySecondsFor(key));
       }
 
       final converted = _convert(priceYearly, priceCurrency);
@@ -1238,7 +1246,7 @@ class _PlanCard extends StatelessWidget {
   }
 
   /// Live countdown label (ترقيم عكسي): "06:12" — driven by the admin's
-  /// fake urgency timer. Falls back to "--:--" once it hits zero.
+  /// fake urgency timer. Shows 00:00 for a second at zero, then loops.
   String countdownText() {
     final cd = countdown;
     if (cd == null) return '';

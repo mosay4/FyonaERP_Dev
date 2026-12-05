@@ -1,4 +1,5 @@
 import 'dart:async';
+import '../../../../core/utils/server_image_url.dart';
 import 'dart:convert';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -258,6 +259,8 @@ class AuthNotifier extends StateNotifier<AuthState> {
         // clearing the session, so the app works without internet.
         if (cachedUser != null) {
           unawaited(_warmNamespace(cachedUser.id));
+          // The picture saved on this device shows at once everywhere.
+          unawaited(_ref.read(avatarProvider.notifier).load(userId: cachedUser.id));
           state = state.copyWith(
             status: AuthStatus.authenticated,
             user: savedMode != null
@@ -275,6 +278,10 @@ class AuthNotifier extends StateNotifier<AuthState> {
         // Restore instantly from the local cache so startup stays fast;
         // refresh the profile from the network in the background.
         unawaited(_warmNamespace(cachedUser.id));
+        // The profile picture saved on this device shows at once in every
+        // place (header, menu, profile) without waiting for the network or
+        // for the profile page to be opened (owner 05-12).
+        unawaited(_ref.read(avatarProvider.notifier).load(userId: cachedUser.id));
         state = state.copyWith(
           status: AuthStatus.authenticated,
           user: savedMode != null
@@ -333,7 +340,19 @@ class AuthNotifier extends StateNotifier<AuthState> {
         preferredUsageMode: savedMode ?? updatedUser.preferredUsageMode,
       );
       await _localDataSource.saveUser(updatedUser);
-      _ref.read(avatarProvider.notifier).load(userId: updatedUser.id);
+      await _ref.read(avatarProvider.notifier).load(userId: updatedUser.id);
+      // A picture changed on another device of this account replaces the
+      // device copy now, not only when the profile page is opened.
+      final serverRel = updatedUser.avatar;
+      final absoluteUrl = serverImageUrl(serverRel);
+      if (serverRel != null && serverRel.isNotEmpty && absoluteUrl != null) {
+        unawaited(syncAvatarFromUrl(
+          _ref,
+          userId: updatedUser.id,
+          serverRel: serverRel,
+          absoluteUrl: absoluteUrl,
+        ));
+      }
     } catch (_) {
       // Keep the cached session; do not log the user out on a transient
       // network error.

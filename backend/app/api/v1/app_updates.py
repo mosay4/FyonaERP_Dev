@@ -173,6 +173,13 @@ def _check_store_url(u: Optional[str]) -> Optional[str]:
     return u
 
 
+def _require_ios_store_url(platform: str, url: Optional[str]) -> None:
+    """An iPhone can only update from the App Store: an iOS release without
+    its link showed nothing at all on iPhones (owner 05-12)."""
+    if platform == "ios" and not url:
+        raise HTTPException(400, detail="رابط App Store مطلوب لإصدارات iOS")
+
+
 @router.get("/admin/app-releases")
 async def list_releases(db: AsyncSession = Depends(get_db), _=Depends(require_admin_perm("admin_controls", "read"))):
     rows = sorted(await _load(db), key=lambda r: (r.get("platform", ""), -int(r.get("build", 0))))
@@ -186,6 +193,7 @@ async def create_release(body: ReleaseIn, db: AsyncSession = Depends(get_db),
         raise HTTPException(400, detail="منصة أو نوع غير صالح")
     if not _VERSION.match(body.version):
         raise HTTPException(400, detail="رقم الإصدار بصيغة 1.4.134")
+    _require_ios_store_url(body.platform, _check_store_url(body.store_url))
     rows = await _load(db)
     if any(r["platform"] == body.platform and int(r["build"]) == body.build for r in rows):
         raise HTTPException(409, detail="هذا الرقم موجود لهذه المنصة")
@@ -215,6 +223,7 @@ async def update_release(release_id: str, body: ReleasePatch, db: AsyncSession =
             patch[k] = _bullets(patch[k])
     if "store_url" in patch:
         patch["store_url"] = _check_store_url(patch["store_url"])
+        _require_ios_store_url(rel.get("platform", ""), patch["store_url"])
     rel.update(patch)
     rel["updated_at"] = _now()
     if patch.get("status") == "halted":

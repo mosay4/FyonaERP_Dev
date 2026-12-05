@@ -77,3 +77,12 @@ async def test_admin_flow_and_package(env, monkeypatch, tmp_path):
     assert (await c.get(u["download_path"])).status_code == 404
     assert (await c.get("/app/update", params={"platform": "symbian", "build": 1})).status_code == 400
     assert (await c.delete(f"/admin/app-releases/{rid}", headers=h)).status_code == 200
+    # iOS needs its App Store link (owner 05-12: a release with none showed
+    # nothing on iPhones), on create and on edit.
+    ios = {"platform": "ios", "version": "1.4.138", "build": 6400, "kind": "forced", "rollout": 100}
+    assert (await c.post("/admin/app-releases", headers=h, json=ios)).status_code == 400
+    r = await c.post("/admin/app-releases", headers=h, json={
+        **ios, "store_url": "https://apps.apple.com/app/id6839845206"})
+    assert r.status_code == 200, r.text
+    iid = r.json()["data"]["release"]["id"]
+    assert (await c.put(f"/admin/app-releases/{iid}", headers=h, json={"store_url": ""})).status_code == 400

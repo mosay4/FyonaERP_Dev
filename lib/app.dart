@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'core/router/shell_keys.dart';
+import 'core/update/update_gate.dart';
 import 'features/auth/auth2/security/approval_coordinator.dart';
 import 'package:flutter/material.dart';
 import 'core/services/currency/currency_engine.dart';
@@ -290,6 +292,16 @@ class _AppLockOverlayState extends ConsumerState<_AppLockOverlay>
       if (ref.read(authProvider).isAuthenticated) {
         unawaited(ref.read(fcmServiceProvider).refreshSubscriptionState());
       }
+    } catch (_) {}
+    // A release published while the app sat in the background is offered
+    // on return (throttled to every 30 min; a forced one is never snoozed).
+    try {
+      final nav = rootNavigatorKey.currentContext;
+      if (nav != null) unawaited(runUpdateGate(nav, ref, resume: true));
+    } catch (_) {}
+    // Plan prices edited by the admin while away show without a restart.
+    try {
+      ref.invalidate(subscriptionPlansProvider);
     } catch (_) {}
     try {
       ref.invalidate(debtUnreadProvider('personal'));

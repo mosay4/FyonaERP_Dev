@@ -41,17 +41,17 @@ class ReceiptCard extends StatelessWidget {
           SizedBox(height: 24 * s),
           _buildAmount(s),
           SizedBox(height: 28 * s),
-          if (_p.showSender || _p.showReceiver) _buildDivider(s),
-          if (_p.showSender || _p.showReceiver) SizedBox(height: 22 * s),
-          if (data.referenceNumber != null && _p.showReference) ...[
-            _buildInfoRow(AppLocalizations.t('referenceNumber'), data.referenceNumber!, s),
+          if (_p.showReference || _p.showSender || _p.showReceiver) _buildDivider(s),
+          if (_p.showReference || _p.showSender || _p.showReceiver) SizedBox(height: 22 * s),
+          if (shortReference(data.referenceNumber) != null && _p.showReference) ...[
+            _buildInfoRow(AppLocalizations.t('referenceNumber'), shortReference(data.referenceNumber)!, s),
             SizedBox(height: 14 * s),
           ],
-          if (_p.showSender && (data.senderName != null || data.senderAccount != null)) ...[
+          if (_p.showSender && _has(data.senderName, data.senderAccount)) ...[
             _buildSenderSection(s),
-            if (_p.showReceiver && (data.receiverName != null || data.receiverAccount != null)) SizedBox(height: 10 * s),
+            if (_p.showReceiver && _has(data.receiverName, data.receiverAccount)) SizedBox(height: 10 * s),
           ],
-          if (_p.showReceiver && (data.receiverName != null || data.receiverAccount != null))
+          if (_p.showReceiver && _has(data.receiverName, data.receiverAccount))
             _buildReceiverSection(s),
           if (_p.showDetails && data.details.isNotEmpty) ...[
             SizedBox(height: 20 * s),
@@ -69,6 +69,14 @@ class ReceiptCard extends StatelessWidget {
         ],
       ),
     );
+  }
+
+  /// A «from / to» box only when there is a real party to show.
+  static bool _has(String? name, String? account) =>
+      _filled(name) || _filled(account);
+  static bool _filled(String? v) {
+    final t = (v ?? '').trim();
+    return t.isNotEmpty && t != '-';
   }
 
   Widget _buildAccentBar(double s) {
@@ -184,12 +192,12 @@ class ReceiptCard extends StatelessWidget {
                   style: TextStyle(fontFamily: 'Cairo', fontSize: 10 * s, fontWeight: FontWeight.w700, color: _p.secondaryTextColor),
                 ),
                 SizedBox(height: 2 * s),
-                if (name != null)
-                  Text(name,
+                if (_filled(name))
+                  Text(name!,
                     style: TextStyle(fontFamily: 'Cairo', fontSize: 13 * s, fontWeight: FontWeight.w600, color: _p.textColor),
                   ),
-                if (account != null)
-                  Text(account,
+                if (_filled(account))
+                  Text(account!,
                     style: TextStyle(fontFamily: 'Cairo', fontSize: 11 * s, color: _p.secondaryTextColor),
                   ),
               ],
@@ -250,4 +258,17 @@ class ReceiptCard extends StatelessWidget {
       ],
     );
   }
+}
+
+/// Short, tidy reference for receipts: an internal id (a UUID such as
+/// a15b8ea2-2ce3-…) shows as TX-A15B8EA2 instead of 36 random characters
+/// (owner 05-12). Short references are kept as they are.
+String? shortReference(String? raw) {
+  final text = (raw ?? '').trim();
+  if (text.isEmpty) return null;
+  final m = RegExp(r'^(#?[A-Za-z]{1,6}-?#?)?([0-9a-fA-F]{8})-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{12}$')
+      .firstMatch(text);
+  if (m == null) return text;
+  final prefix = (m.group(1) ?? '').replaceAll('#', '').replaceAll('-', '').toUpperCase();
+  return '${prefix.isEmpty ? 'TX' : prefix}-${m.group(2)!.toUpperCase()}';
 }

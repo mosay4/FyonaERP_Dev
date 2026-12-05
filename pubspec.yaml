@@ -116,6 +116,8 @@ flutter:
     - assets/audio/product_alert.wav
     - assets/audio/product_select.wav
     - assets/audio/invoice_done.wav
+    - assets/audio/money_in.wav
+    - assets/audio/money_out.wav
     - assets/audio/recon_scan.mp3
     - assets/audio/recon_crystal.mp3
     - assets/audio/motion_section.wav

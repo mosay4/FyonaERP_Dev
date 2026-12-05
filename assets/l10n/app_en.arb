@@ -1295,30 +1295,16 @@
   "planChoose": "Choose the right plan for you",
   "planCurrency": "Choose currency",
   "planDesc_free": "Start for free with essential features. Upgrade anytime.",
-  "planDesc_personal": "Manage your own money on your device: spending, income, banks, debts and savings in one place.",
-  "planDesc_business": "Run your shop or company: sales, purchases, inventory, customers, employees and branches.",
+  "planDesc_personal": "Your personal money in one place.",
+  "planDesc_business": "Run your shop or company with ease.",
   "planDesc_premium": "Both plans on one account: the full Personal and Business sections, for less.",
   "planFeatures_free": [
     "Spending and income summary",
     "Basic expense tracking",
     "Data export (XML)"
   ],
-  "planFeatures_personal": [
-    "Record expenses and income by category, and transfer between accounts",
-    "Your bank accounts and wallet with each balance",
-    "Personal debts (owed to you and by you) and repayments",
-    "Savings goals with progress tracking",
-    "Personal reports and analytics, with Sara in the Personal section",
-    "Does not include the Business section (sales, inventory, employees)"
-  ],
-  "planFeatures_business": [
-    "Sales and purchase invoices, returns and printing",
-    "Products, inventory, stock counts and item movements",
-    "Customers and suppliers with their balances and debts",
-    "Bank accounts, expenses and income",
-    "Employees and branches with per-employee permissions, and Sara for business",
-    "Does not include the Personal section"
-  ],
+  "planFeatures_personal": ["Expenses and income by category", "Your banks, wallet and balances", "Debts: owed to you and by you", "Savings goals and budgets", "Personal reports with Sara"],
+  "planFeatures_business": ["Sales and purchase invoices", "Products and inventory", "Customers, suppliers and their debts", "Banks and expenses", "Employees and branches with Sara"],
   "planFeatures_premium": [
     "Everything in the Personal plan",
     "Everything in the Business plan",

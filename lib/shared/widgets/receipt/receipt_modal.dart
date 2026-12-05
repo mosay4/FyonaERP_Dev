@@ -28,18 +28,22 @@ class ReceiptModal extends StatefulWidget {
       barrierDismissible: true,
       barrierLabel: '',
       barrierColor: Colors.black.withAlpha(200),
-      transitionDuration: const Duration(milliseconds: 400),
+      // Quick in, quicker out: closing never lingers (owner 05-12).
+      transitionDuration: const Duration(milliseconds: 220),
       pageBuilder: (ctx, anim1, anim2) {
         final receipt = ReceiptModal(data: data, preset: preset);
         return protect?.call(receipt) ?? receipt;
       },
       transitionBuilder: (ctx, anim, secondaryAnim, child) {
+        final curved = CurvedAnimation(
+          parent: anim,
+          curve: Curves.easeOutCubic,
+          reverseCurve: Curves.easeInCubic,
+        );
         return FadeTransition(
-          opacity: anim,
+          opacity: curved,
           child: ScaleTransition(
-            scale: Tween<double>(begin: 0.88, end: 1.0).animate(
-              CurvedAnimation(parent: anim, curve: Curves.easeOutBack),
-            ),
+            scale: Tween<double>(begin: 0.94, end: 1.0).animate(curved),
             child: child,
           ),
         );
@@ -142,64 +146,61 @@ class _ReceiptModalState extends State<ReceiptModal> {
     if (mounted) setState(() => _isSaving = false);
   }
 
+  /// The whole receipt and its actions fit on one screen: no scrolling to
+  /// reach Save / Share / PDF (owner 05-12). One glass bar sits right on top
+  /// of the receipt with Close and the three actions.
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
     return Scaffold(
       backgroundColor: Colors.transparent,
       body: SafeArea(
-        child: Center(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                GestureDetector(
-                  onTap: () => Navigator.pop(context),
-                  child: Container(
-                    padding: const EdgeInsets.all(10),
-                    decoration: BoxDecoration(
-                      color: Colors.white.withAlpha(25),
-                      shape: BoxShape.circle,
-                      border: Border.all(color: Colors.white.withAlpha(30), width: 1),
-                    ),
-                    child: const Icon(Icons.close, color: Colors.white, size: 18),
-                  ),
-                ),
-                const SizedBox(height: 20),
-                RepaintBoundary(
-                  key: _boundaryKey,
-                  child: ReceiptCard(data: widget.data, preset: widget.preset),
-                ),
-                const SizedBox(height: 28),
-                Wrap(
-                  alignment: WrapAlignment.center,
-                  spacing: 12,
-                  runSpacing: 12,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          child: LayoutBuilder(
+            builder: (context, box) => Center(
+              child: ConstrainedBox(
+                constraints: BoxConstraints(maxHeight: box.maxHeight),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    _ActionBtn(
-                      icon: Icons.picture_as_pdf,
-                      label: 'PDF',
-                      color: AppColors.danger,
-                      isLoading: _isExportingPdf,
-                      onTap: _exportPdf,
+                    _GlassBar(
+                      onClose: () => Navigator.of(context).pop(),
+                      actions: [
+                        _GlassAction(
+                          icon: Icons.save_alt_rounded,
+                          label: l10n.translate('save'),
+                          busy: _isSaving,
+                          onTap: _save,
+                        ),
+                        _GlassAction(
+                          icon: Icons.ios_share_rounded,
+                          label: l10n.translate('share'),
+                          busy: _isSharing,
+                          onTap: _share,
+                        ),
+                        _GlassAction(
+                          icon: Icons.picture_as_pdf_rounded,
+                          label: 'PDF',
+                          busy: _isExportingPdf,
+                          onTap: _exportPdf,
+                        ),
+                      ],
                     ),
-                    _ActionBtn(
-                      icon: Icons.save_alt,
-                      label: AppLocalizations.of(context).translate('save'),
-                      color: AppColors.success,
-                      isLoading: _isSaving,
-                      onTap: _save,
-                    ),
-                    _ActionBtn(
-                      icon: Icons.share,
-                      label: AppLocalizations.of(context).translate('share'),
-                      color: AppColors.primary,
-                      isLoading: _isSharing,
-                      onTap: _share,
+                    const SizedBox(height: 10),
+                    Flexible(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.topCenter,
+                        child: RepaintBoundary(
+                          key: _boundaryKey,
+                          child: ReceiptCard(data: widget.data, preset: widget.preset),
+                        ),
+                      ),
                     ),
                   ],
                 ),
-              ],
+              ),
             ),
           ),
         ),
@@ -208,44 +209,96 @@ class _ReceiptModalState extends State<ReceiptModal> {
   }
 }
 
-class _ActionBtn extends StatelessWidget {
-  final IconData icon;
-  final String label;
-  final Color color;
-  final bool isLoading;
-  final VoidCallback onTap;
-
-  const _ActionBtn({
-    required this.icon,
-    required this.label,
-    required this.color,
-    required this.isLoading,
-    required this.onTap,
-  });
+/// Frosted glass bar for both themes: Close on one side, the actions on the
+/// other.
+class _GlassBar extends StatelessWidget {
+  const _GlassBar({required this.onClose, required this.actions});
+  final VoidCallback onClose;
+  final List<Widget> actions;
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: isLoading ? null : onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 14),
-        decoration: BoxDecoration(
-          color: color.withAlpha(isLoading ? 40 : 255),
-          borderRadius: BorderRadius.circular(16),
-          boxShadow: [
-            BoxShadow(color: color.withAlpha(isLoading ? 0 : 60), blurRadius: 20, offset: const Offset(0, 8)),
-          ],
-        ),
-        child: isLoading
-            ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2.5))
-            : Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(icon, color: Colors.white, size: 18),
-                  const SizedBox(width: 10),
-                  Text(label, style: const TextStyle(fontFamily: 'Cairo', fontSize: 14, fontWeight: FontWeight.w700, color: Colors.white)),
-                ],
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final width = MediaQuery.of(context).size.width > 420
+        ? 360.0
+        : MediaQuery.of(context).size.width * 0.86;
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(22),
+      child: BackdropFilter(
+        filter: ui.ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+        child: Container(
+          width: width,
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+          decoration: BoxDecoration(
+            color: dark ? Colors.white.withAlpha(22) : Colors.white.withAlpha(46),
+            borderRadius: BorderRadius.circular(22),
+            border: Border.all(color: Colors.white.withAlpha(dark ? 34 : 70), width: 1),
+          ),
+          child: Row(
+            children: [
+              _GlassAction(icon: Icons.close_rounded, onTap: onClose),
+              const SizedBox(width: 6),
+              Expanded(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: AlignmentDirectional.centerEnd,
+                  child: Row(mainAxisSize: MainAxisSize.min, children: actions),
+                ),
               ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _GlassAction extends StatelessWidget {
+  const _GlassAction({
+    required this.icon,
+    required this.onTap,
+    this.label,
+    this.busy = false,
+  });
+  final IconData icon;
+  final String? label;
+  final bool busy;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      type: MaterialType.transparency,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(16),
+        onTap: busy ? null : onTap,
+        child: Padding(
+          padding: EdgeInsets.symmetric(horizontal: label == null ? 10 : 9, vertical: 8),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              busy
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
+                    )
+                  : Icon(icon, color: Colors.white, size: 20),
+              if (label != null) ...[
+                const SizedBox(width: 5),
+                Text(
+                  label!,
+                  style: const TextStyle(
+                    fontFamily: 'Cairo',
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                    color: Colors.white,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
       ),
     );
   }

@@ -389,6 +389,9 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                                 ),
                                 const SizedBox(height: 14),
                               ],
+                              // Fixed-height buttons: no vertical padding and a
+                              // tight line height, so the Cairo text is never cut
+                              // at the bottom (iPhone, owner 05-12).
                               if (showApple)
                                 SizedBox(
                                   height: btnH,
@@ -396,6 +399,8 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                                     key: const Key('apple_button'),
                                     onPressed: isLoading ? null : () => _social(apple: true),
                                     style: ElevatedButton.styleFrom(
+                                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                                       backgroundColor: Colors.white,
                                       foregroundColor: Colors.black,
                                       shape: RoundedRectangleBorder(
@@ -408,6 +413,7 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                                         fontFamily: 'Cairo',
                                         fontSize: R.fontSize(context, 14),
                                         fontWeight: FontWeight.w700,
+                                        height: 1.25,
                                       ),
                                     ),
                                   ),
@@ -420,6 +426,8 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                                     key: const Key('google_button'),
                                     onPressed: isLoading ? null : () => _social(apple: false),
                                     style: OutlinedButton.styleFrom(
+                                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                                       foregroundColor: AppColors.textPrimary,
                                       side: BorderSide(color: AppColors.border, width: 1.2),
                                       backgroundColor: AppColors.surface,
@@ -433,6 +441,7 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                                         fontFamily: 'Cairo',
                                         fontSize: R.fontSize(context, 14),
                                         fontWeight: FontWeight.w700,
+                                        height: 1.25,
                                       ),
                                     ),
                                   ),
@@ -444,6 +453,8 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                                   key: const Key('register_button'),
                                   onPressed: isLoading ? null : _createAccount,
                                   style: OutlinedButton.styleFrom(
+                                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                                     foregroundColor: AppColors.primary,
                                     side: const BorderSide(color: AppColors.primary, width: 1.5),
                                   ),
@@ -453,6 +464,7 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                                       fontFamily: 'Cairo',
                                       fontSize: R.fontSize(context, 14),
                                       fontWeight: FontWeight.w700,
+                                        height: 1.25,
                                     ),
                                   ),
                                 ),

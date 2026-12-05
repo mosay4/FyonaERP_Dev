@@ -45,22 +45,47 @@ Future<void> _plansToCache(List<SubscriptionPlan> plans) async {
 /// server's own default list (guaranteeing the plans screen always renders).
 final _livePlansProvider = StateProvider<List<SubscriptionPlan>?>((_) => null);
 
+/// Set right before this file publishes a fresh server list, so the rebuild
+/// that publishing causes does not fetch again (no refresh loop).
+bool _plansOwnUpdate = false;
+
+String _plansKey(List<SubscriptionPlan> plans) =>
+    jsonEncode(plans.map((p) => p.toJson()).toList());
+
+/// Cache first for an instant paint, but EVERY build (page open, the 60 s
+/// timer, pull-to-refresh, app resume) asks GET /subscription/plans again and
+/// replaces the shown prices when they changed. The session copy used to
+/// short-circuit every refresh, so admin price edits needed an app restart
+/// (owner 05-12).
 final subscriptionPlansProvider = FutureProvider<List<SubscriptionPlan>>((ref) async {
   final service = ref.watch(subscriptionServiceProvider);
   final live = ref.watch(_livePlansProvider);
-  if (live != null) return live;
-  // The saved prices show at once; the server's list replaces them quietly
-  // (no loading screen). Without any saved copy the first list is awaited.
-  final cached = await _plansFromCache();
-  if (cached.isNotEmpty) {
+  void refreshInBackground(List<SubscriptionPlan> shown) {
     unawaited(() async {
       try {
         final plans = await service.getPlans();
         if (plans.isEmpty) return;
         await _plansToCache(plans);
+        if (_plansKey(plans) == _plansKey(shown)) return;
+        _plansOwnUpdate = true;
         ref.read(_livePlansProvider.notifier).state = plans;
       } catch (_) {}
     }());
+  }
+
+  if (live != null) {
+    if (_plansOwnUpdate) {
+      _plansOwnUpdate = false;
+      return live;
+    }
+    refreshInBackground(live);
+    return live;
+  }
+  // The saved prices show at once; the server's list replaces them quietly
+  // (no loading screen). Without any saved copy the first list is awaited.
+  final cached = await _plansFromCache();
+  if (cached.isNotEmpty) {
+    refreshInBackground(cached);
     return cached;
   }
   final plans = await service.getPlans();

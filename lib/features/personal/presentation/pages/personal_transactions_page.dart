@@ -789,8 +789,8 @@ class _TransactionCard extends ConsumerWidget {
         currencySymbol: currencySymbol(t.currency),
         dateTime: t.date != null ? formatDateTimeDisplay(t.date!) : '-',
         referenceNumber: '#TX-${t.id}',
-        senderName: isIncome ? (t.description ?? '-') : null,
-        receiverName: !isIncome ? (t.description ?? '-') : null,
+        // A deposit or an expense has no «from / to»: the description is
+        // listed below (owner 05-12). Transfers and debts keep both.
         details: [
           ReceiptDetail(label: l10n.translate('txDetailCategory'), value: _catLabel(t.category, AppLocalizations.of(context))),
           ReceiptDetail(label: l10n.translate('txDetailType'), value: isIncome ? l10n.translate('deposit') : l10n.translate('withdrawal')),

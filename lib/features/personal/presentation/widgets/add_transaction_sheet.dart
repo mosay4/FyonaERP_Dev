@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
+import '../../../../shared/services/scan_sfx.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../data/models/personal_models.dart';
 import '../../../../core/localization/app_localizations.dart';
@@ -259,6 +261,7 @@ class _AddTransactionSheetState extends ConsumerState<_AddTransactionSheet> {
     setState(() => _saving = false);
     if (message == null) {
       final isIncome = _formType == 'income';
+      unawaited(isIncome ? ScanSfx.moneyIn() : ScanSfx.moneyOut());
       // Budget withdrawals get their own full-data receipt (budget
       // customization) on top of the success notice.
       final budget = _selectedBudget;

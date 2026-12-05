@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import '../../../../../shared/services/scan_sfx.dart';
 
 
 import 'package:dio/dio.dart';
@@ -269,6 +272,7 @@ class _BusinessAddMovementSheetState
       }
       if (!mounted) return;
 
+      unawaited(_isIncome ? ScanSfx.moneyIn() : ScanSfx.moneyOut());
       Navigator.pop(context);
       widget.onDone?.call();
       _showResultOn(

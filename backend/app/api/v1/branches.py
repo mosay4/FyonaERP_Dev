@@ -459,29 +459,32 @@ async def upload_branch_image(
         img = Image.open(io.BytesIO(raw))
         img.verify()
         img = Image.open(io.BytesIO(raw))
-        if img.mode in ("RGBA", "LA", "P"):
-            bg = Image.new("RGB", img.size, (255, 255, 255))
-            bg.paste(img, mask=img.split()[-1]
-                     if img.mode in ("RGBA", "LA") else None)
-            img = bg
-        else:
-            img = img.convert("RGB")
+        # A picture with transparent parts (the round profile crop) keeps
+        # them as PNG: flattening onto white showed white corners around the
+        # branch picture in the dark theme (owner 05-12).
+        alpha = img.mode in ("RGBA", "LA") or (
+            img.mode == "P" and "transparency" in img.info)
+        img = img.convert("RGBA" if alpha else "RGB")
     except Exception:
         raise HTTPException(status_code=400, detail="ملف الصورة غير صالح")
     img.thumbnail((512, 512))
     out = io.BytesIO()
-    img.save(out, format="JPEG", quality=85, optimize=True)
+    if alpha:
+        img.save(out, format="PNG", optimize=True)
+        ext, mime = "png", "image/png"
+    else:
+        img.save(out, format="JPEG", quality=85, optimize=True)
+        ext, mime = "jpg", "image/jpeg"
     version = int(_dt.now(_tz.utc).timestamp())
     try:
         rel = await unified_upload(
-            "branch_avatars", f"{branch.id}.jpg", out.getvalue(),
-            "image/jpeg")
+            "branch_avatars", f"{branch.id}.{ext}", out.getvalue(), mime)
     except Exception:
         from app.core.paths import UPLOAD_ROOT
         from app.core.storage import LocalStorage
         rel = await LocalStorage(UPLOAD_ROOT).upload(
-            f"branch_avatars/{branch.id}.jpg",
-            io.BytesIO(out.getvalue()), "image/jpeg")
+            f"branch_avatars/{branch.id}.{ext}",
+            io.BytesIO(out.getvalue()), mime)
     branch.image = f"uploads/{rel}?v={version}"
     await db.commit()
     return ok({"image": branch.image, "branch": svc.branch_dict(branch)},

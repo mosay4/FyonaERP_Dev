@@ -28,6 +28,8 @@ class ScanSfx {
   static const String _badSrc = 'audio/product_alert.wav';
   static const String _selectSrc = 'audio/product_select.wav';
   static const String _doneSrc = 'audio/invoice_done.wav';
+  static const String _inSrc = 'audio/money_in.wav';
+  static const String _outSrc = 'audio/money_out.wav';
   // Reconciliation motion sounds — BOTH synthesized originally for FYONA
   // (license-free): a 4s scan composition synced to the motion phases, and a
   // 1.3s crystal confirmation chime for the equalization seal.
@@ -39,6 +41,8 @@ class ScanSfx {
   static final AudioPlayer _eq = AudioPlayer(playerId: 'fyona_recon_eq');
   static final AudioPlayer _pick = AudioPlayer(playerId: 'fyona_pick');
   static final AudioPlayer _done = AudioPlayer(playerId: 'fyona_invoice_done');
+  static final AudioPlayer _in = AudioPlayer(playerId: 'fyona_money_in');
+  static final AudioPlayer _out = AudioPlayer(playerId: 'fyona_money_out');
 
   static bool _warmed = false;
 
@@ -91,6 +95,12 @@ class ScanSfx {
   /// A sale/purchase invoice was created — short bell arpeggio, in sync
   /// with the success motion. Same silent/vibrate/DND rule.
   static Future<void> invoiceDone() => _cue(() => _done, _doneSrc);
+
+  /// Income / deposit completed (Personal and Business) — calm rising glass
+  /// chime. Expense / withdrawal — soft falling felt tone (owner 05-12).
+  /// Same silent/vibrate/DND rule as the other cues.
+  static Future<void> moneyIn() => _cue(() => _in, _inSrc);
+  static Future<void> moneyOut() => _cue(() => _out, _outSrc);
 
   static const MethodChannel _motion = MethodChannel('fyona/motion_audio');
   static final Set<String> _cueReady = {};
