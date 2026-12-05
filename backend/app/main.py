@@ -70,6 +70,7 @@ from .api.v1.files import router as files_router
 from .api.v1.payments import router as payments_router
 from .api.v1.apple_iap import router as apple_iap_router
 from .api.v1.legal import router as legal_router
+from .api.v1.web_billing import router as web_billing_router
 from .api.v1.push import router as push_router
 from .api.v1.subscription_invoices import router as subscription_invoices_router
 from .api.deps import require_maintenance_allowed
@@ -438,5 +439,6 @@ app.include_router(files_router)
 app.include_router(payments_router, prefix=settings.API_PREFIX, tags=["Payments"])
 app.include_router(apple_iap_router, prefix=settings.API_PREFIX, tags=["Payments"])
 app.include_router(legal_router, prefix=settings.API_PREFIX)  # /api/v1/legal/privacy (public)
+app.include_router(web_billing_router, prefix=settings.API_PREFIX)  # erp.fyonacompany.com/pay
 app.include_router(push_router, prefix=settings.API_PREFIX, tags=["Push"])
 app.include_router(subscription_invoices_router, prefix=settings.API_PREFIX, tags=["Subscription Invoices"])

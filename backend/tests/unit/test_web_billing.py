@@ -1,0 +1,159 @@
+"""Company-site checkout (erp.fyonacompany.com/pay): phone + code, billing
+token that no other API accepts, Stripe Checkout returning to the site."""
+
+from uuid import uuid4
+
+from sqlalchemy import select
+
+from app.domain.entities.auth_entities import UserSession
+from app.domain.services.payment_service import PaymentService
+
+from tests.unit.auth2_support import (  # noqa: F401
+    PHONE,
+    PHONE2,
+    DeviceKey,
+    auth_headers,
+    drain,
+    env,
+    proof,
+    register,
+)
+
+BROWSER = "b" + uuid4().hex[:20]
+
+
+async def _start(env, phone=PHONE, channel=None):
+    body = {"phone": phone, "browser_id": BROWSER}
+    if channel:
+        body["channel"] = channel
+    return await env.client.post("/web-billing/start", json=body)
+
+
+async def _signed_in(env, primary=None):
+    primary = primary or DeviceKey(name="Main phone")
+    p_auth = await register(env, primary)
+    r = await _start(env, channel="whatsapp")
+    assert r.status_code == 200, r.text
+    await drain(env)
+    r = await env.client.post("/web-billing/verify", json={
+        "challenge_id": r.json()["challenge_id"], "code": env.wa.last_code})
+    assert r.status_code == 200, r.text
+    return p_auth, primary, r.json()
+
+
+class TestWebBillingSignIn:
+    async def test_unknown_phone_is_refused(self, env):
+        r = await _start(env, phone=PHONE2)
+        assert r.status_code == 404 and r.json()["detail"]["code"] == "no_account"
+
+    async def test_main_device_first_then_whatsapp_with_masked_hint(self, env):
+        primary = DeviceKey(name="Main phone")
+        p_auth = await register(env, primary)
+        r = await _start(env)
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["channel"] == "device" and body["options"] == ["device", "whatsapp"]
+        assert body["primary_device"]["name"] == "Main phone"
+        assert "phone_hint" not in body
+        h = auth_headers(p_auth, primary)
+        pending = (await env.client.get("/auth2/approvals/pending", headers=h)).json()
+        assert [p["approval_id"] for p in pending] == [body["challenge_id"]]
+        assert pending[0]["device"]["model"] == "Web"
+        code = (await env.client.post(f"/auth2/approvals/{body['challenge_id']}/code",
+                                      json=await proof(env, primary, "approval_code"),
+                                      headers=h)).json()["code"]
+        sessions_before = await _sessions(env)
+        r = await env.client.post("/web-billing/verify",
+                                  json={"challenge_id": body["challenge_id"], "code": code})
+        assert r.status_code == 200, r.text
+        assert r.json()["token"] and r.json()["expires_in"] == 1800
+        # No app session and no device slot for the website.
+        assert await _sessions(env) == sessions_before
+
+        r = await env.client.post("/web-billing/resend",
+                                  json={"challenge_id": body["challenge_id"], "channel": "whatsapp"})
+        assert r.status_code in (404, 409, 410)
+
+    async def test_whatsapp_start_shows_masked_number(self, env):
+        await register(env, DeviceKey())
+        r = await _start(env, channel="whatsapp")
+        body = r.json()
+        assert body["channel"] == "whatsapp"
+        hint = body["phone_hint"]
+        digits = "".join(c for c in PHONE if c.isdigit())
+        assert hint.startswith("+" + digits[0]) and hint.endswith(digits[-2:])
+        assert digits[1:-2] not in hint
+
+    async def test_wrong_code_and_foreign_challenge(self, env):
+        await register(env, DeviceKey())
+        start = (await _start(env, channel="whatsapp")).json()
+        await drain(env)
+        r = await env.client.post("/web-billing/verify",
+                                  json={"challenge_id": start["challenge_id"], "code": "000000"
+                                        if env.wa.last_code != "000000" else "111111"})
+        assert r.status_code >= 400
+
+    async def test_app_login_challenge_is_not_a_web_challenge(self, env):
+        primary = DeviceKey()
+        await register(env, primary)
+        r = await env.client.post("/auth2/login", json={
+            "phone_e164": PHONE, "password": "Strong-pass-123", "device": DeviceKey().payload()})
+        vid = r.json().get("verification_id")
+        if vid:
+            s = await env.client.post("/auth2/login/verify/start",
+                                      json={"verification_id": vid, "channel": "whatsapp"})
+            await drain(env)
+            r = await env.client.post("/web-billing/verify", json={
+                "challenge_id": s.json()["challenge_id"], "code": env.wa.last_code})
+            assert r.status_code == 404
+
+
+class TestBillingToken:
+    async def test_billing_token_is_not_an_access_token(self, env):
+        _, _, signed = await _signed_in(env)
+        h = {"Authorization": f"Bearer {signed['token']}"}
+        assert (await env.client.get("/auth/me", headers=h)).status_code == 401
+        r = await env.client.get("/web-billing/me", headers=h)
+        assert r.status_code == 200 and "subscription" in r.json()
+
+    async def test_access_token_is_not_a_billing_token(self, env):
+        dev = DeviceKey()
+        auth = await register(env, dev)
+        r = await env.client.get("/web-billing/me", headers=auth_headers(auth, dev))
+        assert r.status_code == 401
+
+    async def test_checkout_returns_to_company_site(self, env, monkeypatch):
+        _, _, signed = await _signed_in(env)
+        seen = {}
+
+        async def fake_checkout(self, user, org, plan_id, period="yearly", target_currency=None,
+                                idempotency_key=None, *, success_url=None, cancel_url=None):
+            seen.update(period=period, currency=target_currency, success=success_url,
+                        cancel=cancel_url, user=user.id)
+            return {"checkout_url": "https://checkout.stripe.com/c/pay/x", "plan_name": "p",
+                    "display_amount": 12.99, "display_currency": "USD"}
+
+        monkeypatch.setattr(PaymentService, "create_checkout_session", fake_checkout)
+        h = {"Authorization": f"Bearer {signed['token']}"}
+        r = await env.client.post("/web-billing/checkout",
+                                  json={"plan_id": str(uuid4()), "currency": "sar"}, headers=h)
+        assert r.status_code == 200, r.text
+        assert r.json()["checkout_url"].startswith("https://checkout.stripe.com/")
+        assert seen["period"] == "yearly" and seen["currency"] == "sar"
+        assert seen["success"] == "https://erp.fyonacompany.com/pay/done?session_id={CHECKOUT_SESSION_ID}"
+        assert seen["cancel"] == "https://erp.fyonacompany.com/pay?cancelled=1"
+        r = await env.client.post("/web-billing/checkout",
+                                  json={"plan_id": str(uuid4())}, headers={})
+        assert r.status_code == 401
+
+    async def test_payment_status_only_for_own_session(self, env):
+        _, _, signed = await _signed_in(env)
+        h = {"Authorization": f"Bearer {signed['token']}"}
+        r = await env.client.get("/web-billing/payment", params={"session_id": "cs_live_other"},
+                                 headers=h)
+        assert r.status_code == 404
+
+
+async def _sessions(env) -> int:
+    async with env.factory() as db:
+        return len((await db.execute(select(UserSession))).scalars().all())

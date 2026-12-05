@@ -244,6 +244,8 @@ class Settings(BaseSettings):
         "1008683392214-2lmo76djt9t5bf77g3cunlc3ja8pfjik.apps.googleusercontent.com")
     # iPhone/iPad Google sign-in (Firebase iOS app, 05-12): public OAuth
     # client of com.fyona.erp.fyonaFlutter — iOS ID tokens may carry it as aud.
+    # Company-site subscription page (Stripe Checkout returns here).
+    WEB_BILLING_URL: str = "https://erp.fyonacompany.com/pay"
     GOOGLE_IOS_CLIENT_ID: str = "1008683392214-3gpvabn5vv0sfe2ubtbknth59n12j7fs.apps.googleusercontent.com"
     APPLE_TEAM_ID: Optional[str] = None
     APPLE_KEY_ID: Optional[str] = None

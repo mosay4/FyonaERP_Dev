@@ -561,7 +561,7 @@ class PaymentService:
                 logger.warning("stripe_price_fallback_failed", error=str(exc), price_id=price_id)
         raise ValueError("تعذر تحديد مبلغ الدفع: أسعار الصرف غير متوفرة حاليًا، حاول لاحقًا")
 
-    async def create_checkout_session(self, user: User, org: Organization, plan_id, period: str = "yearly", target_currency: Optional[str] = None, idempotency_key: Optional[str] = None) -> dict:
+    async def create_checkout_session(self, user: User, org: Organization, plan_id, period: str = "yearly", target_currency: Optional[str] = None, idempotency_key: Optional[str] = None, *, success_url: Optional[str] = None, cancel_url: Optional[str] = None) -> dict:
         if not await self._enabled():
             raise StripeNotConfiguredError("Stripe غير مفعّل")
         plan = await self.get_plan(plan_id)
@@ -591,8 +591,10 @@ class PaymentService:
         )
         self.db.add(payment)
         await self.db.flush()
-        success_url = f"{settings.API_BASE_URL}{settings.API_PREFIX}/payments/stripe/return?session_id={{CHECKOUT_SESSION_ID}}"
-        cancel_url = f"{settings.API_BASE_URL}{settings.API_PREFIX}/payments/stripe/cancel"
+        # The company-site checkout passes its own pages (fixed server-side
+        # URLs from settings, never client input); the app keeps the API pages.
+        success_url = success_url or f"{settings.API_BASE_URL}{settings.API_PREFIX}/payments/stripe/return?session_id={{CHECKOUT_SESSION_ID}}"
+        cancel_url = cancel_url or f"{settings.API_BASE_URL}{settings.API_PREFIX}/payments/stripe/cancel"
         session = stripe.checkout.Session.create(
             payment_method_types=["card"], mode="payment",
             locale="en",
