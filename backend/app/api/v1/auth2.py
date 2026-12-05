@@ -303,11 +303,31 @@ def _start_view(view: dict) -> dict:
                                  "expires_in", "can_request_sms")}
 
 
-async def _otp_started(db: AsyncSession, ch: OtpChallenge) -> dict:
+async def _otp_started(db: AsyncSession, ch: OtpChallenge,
+                       phone_hint: Optional[str] = None) -> dict:
     view = await engine.status_view(db, ch)
     await db.commit()
     engine.kick(ch.id)
-    return _start_view(view)
+    out = _start_view(view)
+    if phone_hint and out.get("channel") in ("whatsapp", "sms"):
+        out["phone_hint"] = phone_hint
+    return out
+
+
+def phone_hint(phone_e164: Optional[str]) -> Optional[str]:
+    """Owner 05-12: only the first digit and the last two are shown, and
+    only when the code cannot go to the main device (WhatsApp / SMS)."""
+    digits = "".join(c for c in (phone_e164 or "") if c.isdigit())
+    if len(digits) < 6:
+        return None
+    return "+" + digits[0] + "\u2022" * (len(digits) - 3) + digits[-2:]
+
+
+async def _new_device_hint(db: AsyncSession, ch: OtpChallenge) -> Optional[str]:
+    if ch.purpose != "new_device" or not ch.user_id:
+        return None
+    user = await db.get(User, ch.user_id)
+    return phone_hint(user.phone_e164) if user is not None else None
 
 
 async def _issue(db: AsyncSession, request: Request, user: User, dev) -> dict:
@@ -359,13 +379,17 @@ async def _caller(db: AsyncSession, request: Request, user_id: UUID,
 
 
 async def _needs_verification(db: AsyncSession, user: User, dev_payload: dict,
-                              method: str) -> JSONResponse:
+                              method: str, link: Optional[dict] = None) -> JSONResponse:
     trusted = [d for d in await a2.trusted_devices(db, user.id)
                if d.device_id != dev_payload["id"]]
     prim = next((d for d in trusted if d.is_primary), None)
     options = (["device"] if trusted else []) + ["whatsapp"]
-    token = a2.make_token("login_verif", {"sub": str(user.id), "dev": dev_payload,
-                                          "method": method}, VERIFICATION_TTL)
+    claims = {"sub": str(user.id), "dev": dev_payload, "method": method}
+    if link:
+        # A Google/Apple sign-in matched this account by its verified email:
+        # the provider is linked only AFTER the new device is verified.
+        claims["link"] = link
+    token = a2.make_token("login_verif", claims, VERIFICATION_TTL)
     return JSONResponse(status_code=202, content={
         "needs_verification": True,
         "verification_id": token,
@@ -476,7 +500,7 @@ async def otp_resend(body: ResendIn, db: AsyncSession = Depends(get_db)):
         # A new device may get an SMS only LAST (engine.can_request_sms:
         # after WhatsApp and one retry), owner 04-12.
         ch = await engine.resend(db, ch, body.channel, has_trusted_device=has_trusted)
-        return await _otp_started(db, ch)
+        return await _otp_started(db, ch, await _new_device_hint(db, ch))
     except (AuthError, OtpError) as err:
         _raise(err)
 
@@ -591,9 +615,9 @@ async def login_verify_start(body: LoginVerifyStartIn, request: Request,
             sms_hash=_sms_hash(request),
             device_id=dev["id"], idempotency_key=f"lv:{tok['jti']}:{body.channel}",
             payload={"kind": "login", "device": dev, "user_id": str(user.id),
-                     "method": tok.get("method")},
+                     "method": tok.get("method"), "link": tok.get("link")},
             context=context, country=user.phone_country)
-        return await _otp_started(db, ch)
+        return await _otp_started(db, ch, phone_hint(user.phone_e164))
     except (AuthError, OtpError) as err:
         _raise(err)
 
@@ -612,12 +636,45 @@ async def login_verify(body: VerifyIn, request: Request, db: AsyncSession = Depe
             raise AuthError("account_inactive", 403)
         await _ensure_slot(db, user, dev["id"])
         device = await a2.trust_device(db, user.id, dev, ip=_ip(request))
+        await _link_after_verification(db, user, payload.get("link"))
         result = await _issue(db, request, user, device)
         await _notify_user(db, user.id, "تسجيل دخول من جهاز جديد",
                            f"تم توثيق جهاز جديد على حسابك ({device.name or device.model or ''}).")
         return result
     except (AuthError, OtpError) as err:
         _raise(err)
+
+
+async def _link_after_verification(db: AsyncSession, user: User, link: Optional[dict]) -> None:
+    """Attach the Google/Apple identity that matched this account by email,
+    now that the new device passed the account's own verification."""
+    if not isinstance(link, dict) or not link.get("provider") or not link.get("subject"):
+        return
+    exists = (await db.execute(select(AuthIdentity).where(
+        AuthIdentity.provider == link["provider"],
+        AuthIdentity.subject == link["subject"]))).scalar_one_or_none()
+    if exists is not None:
+        return
+    db.add(AuthIdentity(user_id=user.id, provider=link["provider"], subject=link["subject"],
+                        email=link.get("email"), email_verified=True,
+                        is_private_email=False, last_login_at=a2.utcnow()))
+    await db.flush()
+
+
+async def _account_by_verified_email(db: AsyncSession, ident) -> Optional[User]:
+    """The existing account whose VERIFIED email is the one the provider just
+    proved (owner 05-12: Google on a second phone with the same email as the
+    Apple account must reach that account, not ask for a phone number)."""
+    email = (ident.email or "").strip().lower()
+    if not email or not ident.email_verified or ident.is_private_email:
+        return None
+    user = (await db.execute(select(User).where(
+        func.lower(User.email) == email))).scalar_one_or_none()
+    if user is None or user.status != "active" or not user.email_verified:
+        return None
+    if not user.phone_e164:
+        return None
+    return user
 
 
 async def _notify_user(db: AsyncSession, user_id: UUID, title: str, body: str) -> None:
@@ -679,6 +736,11 @@ async def social(body: SocialIn, request: Request, db: AsyncSession = Depends(ge
                                    f"تم تسجيل الدخول إلى حسابك من جهاز جديد ({device.name or device.model or ''}).")
                 return result
             return await _needs_verification(db, user, dev, ident.provider)
+        known = await _account_by_verified_email(db, ident)
+        if known is not None:
+            await _ensure_slot(db, known, dev["id"])
+            return await _needs_verification(db, known, dev, ident.provider, link={
+                "provider": ident.provider, "subject": ident.subject, "email": ident.email})
         name = None
         if body.full_name:
             try:
@@ -1524,7 +1586,11 @@ async def account_delete(body: AccountDeleteIn, request: Request,
         user = await db.get(User, user_id)
         await _proof(db, public_key=caller.public_key, device_id=caller.device_id,
                      purpose="account_delete", nonce=body.nonce, signature=body.signature)
-        if user.password_hash and not verify_password(body.password or "", user.password_hash):
+        # Owner 05-12: no password box — the trusted device's signature (and
+        # the app's Face ID / passcode when enabled) is the check. A password
+        # that IS sent must still be right.
+        if (body.password is not None and user.password_hash
+                and not verify_password(body.password, user.password_hash)):
             raise AuthError("invalid_credentials", 401)
         identities = (await db.execute(select(AuthIdentity).where(
             AuthIdentity.user_id == user_id))).scalars().all()

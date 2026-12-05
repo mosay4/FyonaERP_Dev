@@ -112,6 +112,8 @@ class SecurityHeaders:
                     h["Permissions-Policy"] = "camera=(), microphone=(self), geolocation=()"
                     if "content-security-policy" not in h:
                         h["Content-Security-Policy"] = API_CSP
+                elif "/legal/" in path and "content-security-policy" in h:
+                    pass  # legal pages send their own hash-pinned policy
                 elif path.startswith("/docs") or path.startswith("/redoc") or path.startswith("/openapi.json"):
                     h["Content-Security-Policy"] = DOCS_CSP
                 else:

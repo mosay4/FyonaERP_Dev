@@ -183,7 +183,8 @@ void main() {
   });
 
   group('payment page on iPhone', () {
-    Future<void> pump(WidgetTester tester, FakeAppleStore store, FakeServer server, {bool preview = true}) async {
+    Future<void> pump(WidgetTester tester, FakeAppleStore store, FakeServer server,
+        {bool preview = true, String planId = 'business', String planName = 'الأعمال'}) async {
       await tester.runAsync(() => AppLocalizations.preload('ar'));
       tester.view.physicalSize = const Size(1179, 2556);
       tester.view.devicePixelRatio = 3;
@@ -200,7 +201,7 @@ void main() {
           locale: const Locale('ar'),
           supportedLocales: AppLocalizations.supportedLocales,
           localizationsDelegates: AppLocalizations.localizationsDelegates,
-          home: const PaymentPage(planId: 'business', planName: 'الأعمال', planPrice: '399', planCurrency: 'SAR'),
+          home: PaymentPage(planId: planId, planName: planName, planPrice: '399', planCurrency: 'SAR'),
         ),
       ));
       for (var i = 0; i < 10; i++) {
@@ -221,17 +222,36 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('US storefront: Apple first, Stripe link-out and bank transfer offered too', (tester) async {
+    testWidgets('US storefront: bank first (default), then international, then App Store — equal buttons',
+        (tester) async {
       await pump(tester, FakeAppleStore(storefrontCode: 'USA'), FakeServer());
-      expect(find.byKey(const Key('pay-method-apple')), findsOneWidget);
+      final bank = find.byKey(const Key('pay-method-bank'));
+      final apple = find.byKey(const Key('pay-method-apple'));
+      expect(bank, findsOneWidget);
+      expect(apple, findsOneWidget);
+      expect(find.byKey(const Key('apple-store-section')), findsNothing, reason: 'bank is the default');
+      final rb = tester.getRect(bank), ra = tester.getRect(apple);
+      expect(rb.height, ra.height);
+      expect(rb.width, closeTo(ra.width, 0.5));
+      // RTL: the first method sits on the right.
+      expect(rb.left > ra.left, isTrue);
+      await tester.tap(apple);
+      await tester.pump();
       expect(find.byKey(const Key('apple-store-section')), findsOneWidget);
       expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('a raw package id is never shown as the plan name', (tester) async {
+      await pump(tester, FakeAppleStore(), FakeServer(), planId: 'premium', planName: 'premium');
+      expect(find.textContaining('باقة premium'), findsNothing);
+      expect(find.textContaining('أعمال + شخصي'), findsWidgets);
     });
 
     testWidgets('Apple not switched on: disabled button in dev builds, nothing fake in store builds',
         (tester) async {
       await pump(tester, FakeAppleStore(), FakeServer(enabled: false));
-      expect(find.text('App Store — يتفعّل قريباً'), findsOneWidget);
+      expect(find.text('App Store غير متاح الآن'), findsOneWidget);
+      expect(find.byKey(const Key('apple-retry')), findsOneWidget);
       await pump(tester, FakeAppleStore(), FakeServer(enabled: false), preview: false);
       expect(find.byKey(const Key('apple-buy-button')), findsNothing);
       expect(find.byKey(const Key('payment-ios-unavailable')), findsOneWidget);

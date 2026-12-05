@@ -141,7 +141,9 @@ def _nonce_ok(claims: dict, nonce: Optional[str]) -> bool:
 
 async def verify_google(id_token: str, nonce: Optional[str] = None) -> SocialIdentity:
     claims = await _verify_rs256(id_token, GOOGLE_JWKS)
-    if claims.get("iss") not in GOOGLE_ISSUERS or not _aud_ok(claims, settings.GOOGLE_WEB_CLIENT_ID):
+    if claims.get("iss") not in GOOGLE_ISSUERS or not (
+            _aud_ok(claims, settings.GOOGLE_WEB_CLIENT_ID)
+            or (settings.GOOGLE_IOS_CLIENT_ID and _aud_ok(claims, settings.GOOGLE_IOS_CLIENT_ID))):
         raise SocialTokenError()
     # Google tokens carry a nonce only when the client requested one; the
     # server nonce is then still consumed by the device proof.

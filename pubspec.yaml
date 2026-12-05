@@ -107,6 +107,7 @@ flutter:
     - assets/banks/
     - assets/images/transfers/
     - assets/images/international/
+    - assets/images/payment/
     - assets/images/connect/
     - assets/l10n/
     - assets/audio/sound_2.wav

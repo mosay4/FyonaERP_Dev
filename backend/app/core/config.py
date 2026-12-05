@@ -214,6 +214,9 @@ class Settings(BaseSettings):
     SMSTO_VERIFY_BASE_URL: str = "https://verifyapi.sms.to/api/v1"
     SMSTO_VERIFY_GUID: Optional[str] = None
     SMSTO_VERIFY_WHATSAPP_ENABLED: bool = True
+    # Direct Meta WhatsApp Cloud API (the company's own number). Paused until
+    # Meta verifies the business account (owner 05-12); set true to resume.
+    WHATSAPP_META_ENABLED: bool = False
     # Send OUR code to SMS.to (needs SMS.to to allow custom codes on the
     # account: 403 "Not Authorized to use custom code" on 04-12). False:
     # SMS.to makes the WhatsApp code and confirms it (owner 04-12).
@@ -239,6 +242,9 @@ class Settings(BaseSettings):
     # ── Google / Apple sign-in ──
     GOOGLE_WEB_CLIENT_ID: str = (
         "1008683392214-2lmo76djt9t5bf77g3cunlc3ja8pfjik.apps.googleusercontent.com")
+    # iPhone/iPad Google sign-in (Firebase iOS app, 05-12): public OAuth
+    # client of com.fyona.erp.fyonaFlutter — iOS ID tokens may carry it as aud.
+    GOOGLE_IOS_CLIENT_ID: str = "1008683392214-3gpvabn5vv0sfe2ubtbknth59n12j7fs.apps.googleusercontent.com"
     APPLE_TEAM_ID: Optional[str] = None
     APPLE_KEY_ID: Optional[str] = None
     APPLE_BUNDLE_ID: str = "com.fyona.erp.fyonaFlutter"

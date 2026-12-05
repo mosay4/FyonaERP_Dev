@@ -911,8 +911,10 @@ class AuthService:
         current_password: str,
         new_password: str,
         device_name: Optional[str] = None,
+        revoke_all: bool = True,
     ) -> None:
-        """Change password for an authenticated user and revoke all sessions."""
+        """Change the password. revoke_all: every session ends (the caller
+        then ends the other sessions itself when it is False)."""
         user = await self._user_repo.get_by_id(user_id)
         if not user:
             raise ValueError("المستخدم غير موجود")
@@ -923,9 +925,11 @@ class AuthService:
 
         user.password_hash = hash_password(new_password)
         user.updated_at = datetime.now(timezone.utc)
-        user.tokens_valid_after = datetime.now(timezone.utc)
+        if revoke_all:
+            user.tokens_valid_after = datetime.now(timezone.utc)
         await self._user_repo.update(user)
-        await self._session_repo.deactivate_all_for_user(user_id)
+        if revoke_all:
+            await self._session_repo.deactivate_all_for_user(user_id)
 
         await email_service.send_email(
             to=user.email,

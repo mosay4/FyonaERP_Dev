@@ -111,10 +111,12 @@ class AuthRepositoryImpl implements AuthRepository {
   Future<void> changePassword({
     required String currentPassword,
     required String newPassword,
+    bool signOutAll = false,
   }) {
     return _remoteDataSource.changePassword(
       currentPassword: currentPassword,
       newPassword: newPassword,
+      signOutAll: signOutAll,
     );
   }
 

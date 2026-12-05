@@ -293,6 +293,9 @@ class ResetPasswordRequest(BaseModel):
 class ChangePasswordRequest(BaseModel):
     current_password: str
     new_password: str
+    # Owner 05-12: off → this device and the main device stay signed in;
+    # on → every device of the account (main included) signs out.
+    sign_out_all: bool = False
 
     @field_validator("current_password")
     @classmethod

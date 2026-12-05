@@ -48,6 +48,7 @@ class _FakeFirebaseAuthService implements FirebaseAuthService {
   Future<void> changePassword({
     required String currentPassword,
     required String newPassword,
+    bool signOutAll = false,
   }) =>
       throw UnimplementedError();
 
@@ -121,6 +122,7 @@ class _FakeAuthRepository implements AuthRepository {
   Future<void> changePassword({
     required String currentPassword,
     required String newPassword,
+    bool signOutAll = false,
   }) =>
       throw UnimplementedError();
 

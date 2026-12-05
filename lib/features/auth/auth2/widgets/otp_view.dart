@@ -121,6 +121,12 @@ class _OtpViewState extends State<OtpView> {
     super.dispose();
   }
 
+  /// The typed number, else the server's masked hint (new-device sign-in
+  /// through Google/Apple: the number is never asked for, owner 05-12).
+  String get _destination => widget.destination.isNotEmpty
+      ? widget.destination
+      : (_challenge.phoneHint ?? widget.challenge.phoneHint ?? '');
+
   /// A primary-device challenge stays on the device channel whatever a
   /// status poll reports; WhatsApp may move to SMS (fallback).
   String get _channel => _challenge.channel == 'device'
@@ -306,9 +312,9 @@ class _OtpViewState extends State<OtpView> {
                 ? a2(context, 'optPrimary')
                 : widget.primaryDeviceName,
           })
-        : widget.destination.isEmpty
+        : _destination.isEmpty
             ? a2(context, 'optWhatsappHint')
-            : a2(context, 'otpSubtitle', {'phone': '\u2066${widget.destination}\u2069'});
+            : a2(context, 'otpSubtitle', {'phone': '\u2066$_destination\u2069'});
     final inputEnabled = !_locked && !_expired;
 
     return Column(

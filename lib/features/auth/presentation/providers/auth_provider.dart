@@ -1072,6 +1072,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
     required String currentPassword,
     required String newPassword,
     required String confirmNewPassword,
+    bool signOutAll = false,
   }) async {
     if (newPassword != confirmNewPassword) {
       return AppLocalizations.t('authErrPasswordMismatch');
@@ -1080,6 +1081,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
       await _authService.changePassword(
         currentPassword: currentPassword,
         newPassword: newPassword,
+        signOutAll: signOutAll,
       );
       _sessionPassword = newPassword;
       return null;

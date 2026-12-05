@@ -175,6 +175,7 @@ class AuthRemoteDataSourceImpl implements AuthRemoteDataSource {
   Future<void> changePassword({
     required String currentPassword,
     required String newPassword,
+    bool signOutAll = false,
   }) async {
     developer.log('[Auth] Sending POST /auth/change-password');
     try {
@@ -183,6 +184,7 @@ class AuthRemoteDataSourceImpl implements AuthRemoteDataSource {
         data: {
           'current_password': currentPassword,
           'new_password': newPassword,
+          'sign_out_all': signOutAll,
         },
       );
     } on DioException catch (e) {

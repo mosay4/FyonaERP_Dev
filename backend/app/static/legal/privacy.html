@@ -2,109 +2,267 @@
 <html lang="ar" dir="rtl">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>FYONA ERP — سياسة الخصوصية | Privacy Policy</title>
+<meta name="description" content="FYONA ERP privacy policy — سياسة الخصوصية لتطبيق فيونا">
 <style>
-  :root { color-scheme: light dark; --ink:#111; --muted:#555; --bg:#fff; --line:#e5e5e5 }
-  @media (prefers-color-scheme: dark) { :root { --ink:#f2f2f2; --muted:#aaa; --bg:#0b0b0b; --line:#262626 } }
-  body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.75 system-ui,-apple-system,"Segoe UI",Tahoma,sans-serif }
-  main { max-width:760px; margin:0 auto; padding:32px 20px 64px }
-  h1 { font-size:26px; margin:0 0 4px } h2 { font-size:19px; margin:28px 0 6px }
-  p, li { color:var(--ink) } small, .muted { color:var(--muted) }
-  section[lang=en] { direction:ltr; text-align:left; border-top:1px solid var(--line); margin-top:40px; padding-top:24px }
-  ul { padding-inline-start:22px }
+  :root {
+    color-scheme: light dark;
+    --brand:#A01530; --brand-soft:rgba(160,21,48,.09);
+    --ink:#16171a; --muted:#5d6068; --bg:#f6f5f3; --card:#ffffff; --line:#e7e4e0;
+    --radius:18px;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --ink:#f1f1f3; --muted:#a3a6ae; --bg:#131418; --card:#1b1d22; --line:#2a2d34; --brand-soft:rgba(208,55,84,.14) }
+  }
+  * { box-sizing:border-box }
+  html { scroll-behavior:smooth; -webkit-text-size-adjust:100% }
+  body { margin:0; background:var(--bg); color:var(--ink);
+         font:16px/1.85 "Cairo","Segoe UI",system-ui,-apple-system,Tahoma,sans-serif }
+  .hero { background:linear-gradient(160deg,#7d0f25 0%,#A01530 55%,#c2284a 100%); color:#fff;
+          padding:44px 20px 72px; text-align:center }
+  .brand { display:inline-flex; align-items:center; justify-content:center; width:58px; height:58px;
+           border-radius:17px; background:rgba(255,255,255,.14); border:1px solid rgba(255,255,255,.28);
+           font-weight:900; font-size:24px; letter-spacing:.5px; margin-bottom:14px }
+  .hero h1 { margin:0; font-size:27px; font-weight:800; line-height:1.4 }
+  .hero p { margin:6px 0 0; opacity:.85; font-size:14px }
+  .switch { display:inline-flex; gap:4px; margin-top:18px; padding:4px; border-radius:999px;
+            background:rgba(255,255,255,.14) }
+  .switch button { all:unset; cursor:pointer; padding:6px 16px; border-radius:999px; font-size:13.5px; font-weight:700 }
+  .switch button[aria-pressed="true"] { background:#fff; color:var(--brand) }
+  main { max-width:780px; margin:-44px auto 0; padding:0 16px 56px }
+  .promises { display:grid; grid-template-columns:repeat(3,1fr); gap:10px; margin-bottom:14px }
+  .promise { background:var(--card); border:1px solid var(--line); border-radius:var(--radius);
+             padding:16px 12px; text-align:center; box-shadow:0 6px 22px rgba(0,0,0,.06) }
+  .promise b { display:block; font-size:14.5px; margin-top:6px }
+  .promise span { display:block; color:var(--muted); font-size:12.5px; line-height:1.6 }
+  .ico { width:38px; height:38px; border-radius:12px; display:inline-flex; align-items:center; justify-content:center;
+         background:var(--brand-soft); color:var(--brand) }
+  .ico svg { width:20px; height:20px }
+  nav.toc { display:flex; gap:8px; overflow-x:auto; padding:4px 2px 12px; scrollbar-width:none }
+  nav.toc::-webkit-scrollbar { display:none }
+  nav.toc a { flex:none; text-decoration:none; color:var(--ink); background:var(--card); border:1px solid var(--line);
+              padding:6px 14px; border-radius:999px; font-size:13px; font-weight:600 }
+  nav.toc a:hover { border-color:var(--brand); color:var(--brand) }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:var(--radius);
+          padding:20px 22px; margin-bottom:12px; scroll-margin-top:16px }
+  .card h2 { display:flex; align-items:center; gap:10px; margin:0 0 8px; font-size:18px; font-weight:800 }
+  .card p { margin:6px 0 }
+  .card ul { margin:6px 0 0; padding:0; list-style:none }
+  .card li { position:relative; padding-inline-start:18px; margin:8px 0 }
+  .card li::before { content:""; position:absolute; inset-inline-start:2px; top:.8em; width:7px; height:7px;
+                     border-radius:50%; background:var(--brand) }
+  strong { font-weight:800 }
+  .note { background:var(--brand-soft); border-radius:14px; padding:12px 14px; margin-top:10px; font-size:14.5px }
+  .muted { color:var(--muted) }
+  footer { text-align:center; color:var(--muted); font-size:13px; margin-top:22px }
+  [lang="en"] { direction:ltr; text-align:left }
+  .hero [lang="en"], .promise [lang="en"] { text-align:center }
+  @media (max-width:560px) { .promise [lang="en"] { text-align:start } }
+  body.en [lang="ar"], body:not(.en) [lang="en"] { display:none }
+  @media (max-width:560px) {
+    .promises { grid-template-columns:1fr; }
+    .promise { display:flex; align-items:center; gap:12px; text-align:start; padding:12px 14px }
+    .promise b { margin-top:0 }
+    .card { padding:18px 16px }
+    .hero h1 { font-size:23px }
+  }
 </style>
 </head>
-<body><main>
-<section lang="ar">
-<h1>سياسة الخصوصية — FYONA ERP</h1>
-<p class="muted">آخر تحديث: 5 ديسمبر 2026</p>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-device" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M8 2h8a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zM11 18h2"/></symbol>
+  <symbol id="i-noads" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM5.6 5.6l12.8 12.8"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/></symbol>
+  <symbol id="i-share" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M17 8a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM7 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM17 22a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM9.6 13.5l4.8 3M14.4 6.5l-4.8 3"/></symbol>
+  <symbol id="i-user" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M6 11h12v10H6zM8 11V7a4 4 0 0 1 8 0v4"/></symbol>
+  <symbol id="i-child" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M12 3l8 4v5c0 5-3.5 8-8 9-4.5-1-8-4-8-9V7z"/></symbol>
+  <symbol id="i-chat" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M4 5h16v11H9l-5 4z"/></symbol>
+</svg>
 
-<h2>الفكرة الأساسية</h2>
-<p>بياناتك المحاسبية (المبيعات، المخزون، الديون، الحسابات الشخصية) تُحفظ <strong>على جهازك</strong> مشفّرة. خوادم فيونا تنقل ما يلزم بين أجهزتك وأجهزة من تتعامل معهم، ثم تحذفه بعد التسليم، ولا تبيع بياناتك ولا تستخدمها للإعلانات.</p>
+<header class="hero">
+  <div class="brand">F</div>
+  <h1 lang="ar">سياسة الخصوصية</h1>
+  <h1 lang="en">Privacy Policy</h1>
+  <p lang="ar">FYONA ERP · آخر تحديث: 5 ديسمبر 2026</p>
+  <p lang="en">FYONA ERP · Last updated: December 5, 2026</p>
+  <div class="switch" role="group" aria-label="Language">
+    <button type="button" data-lang="ar" aria-pressed="true">العربية</button>
+    <button type="button" data-lang="en" aria-pressed="false">English</button>
+  </div>
+</header>
 
-<h2>ما نجمعه</h2>
-<ul>
-  <li><strong>بيانات الحساب:</strong> الاسم، رقم الجوال، البريد (إن أضفته)، كلمة السر (مشفّرة باتجاه واحد)، ومعرّف الجهاز ومفتاحه للتعرّف على أجهزتك.</li>
-  <li><strong>الاشتراك والفواتير:</strong> الباقة، تواريخها، وفواتير الاشتراك. بيانات البطاقة تعالجها Stripe أو Apple مباشرة ولا تصلنا. إيصال التحويل البنكي يصلنا إذا رفعته.</li>
-  <li><strong>المحادثات بين التاجر والعميل:</strong> تمر عبر خوادمنا لتصل للطرف الآخر وتُحذف بعد التسليم. المرفقات تُشفّر على جهازك قبل رفعها.</li>
-  <li><strong>البلاغات:</strong> إذا أبلغت عن رسالة، نحتفظ بنص الرسالة المبلَّغ عنها (حتى 1000 حرف) ليراجعها فريق فيونا.</li>
-  <li><strong>النسخ الاحتياطي:</strong> فقط إذا فعّلته، ويُشفّر على جهازك قبل رفعه.</li>
-  <li><strong>بيانات تقنية:</strong> نوع الجهاز ونظامه وسجلات الأخطاء اللازمة لتشغيل الخدمة وحمايتها.</li>
-</ul>
+<main>
+  <div class="promises">
+    <div class="promise"><i class="ico"><svg><use href="#i-device"/></svg></i>
+      <div><b lang="ar">بياناتك على جهازك</b><b lang="en">Your data stays on your device</b>
+      <span lang="ar">مشفّرة، ولا تُخزَّن حساباتك على خوادمنا</span><span lang="en">Encrypted; your books are not stored on our servers</span></div></div>
+    <div class="promise"><i class="ico"><svg><use href="#i-trash"/></svg></i>
+      <div><b lang="ar">حذف بعد التسليم</b><b lang="en">Deleted after delivery</b>
+      <span lang="ar">ما يمر عبر خوادمنا يُحذف بعد وصوله</span><span lang="en">What we relay is deleted once delivered</span></div></div>
+    <div class="promise"><i class="ico"><svg><use href="#i-noads"/></svg></i>
+      <div><b lang="ar">لا إعلانات ولا بيع</b><b lang="en">No ads, never sold</b>
+      <span lang="ar">لا نتتبعك ولا نبيع بياناتك</span><span lang="en">No tracking, no data sales</span></div></div>
+  </div>
 
-<h2>مع من نشارك البيانات (لتشغيل الخدمة فقط)</h2>
-<ul>
-  <li><strong>رسائل رمز التحقق:</strong> رقم جوالك ورمز التحقق يُرسلان عبر مزوّد الرسائل حسب دولتك (SMS.to، توكيد، QuickConnect، MsgPlus).</li>
-  <li><strong>الدفع:</strong> Stripe للدفع بالبطاقة، وApple لاشتراكات App Store.</li>
-  <li><strong>الإشعارات:</strong> Google Firebase Cloud Messaging وApple Push Notification service.</li>
-  <li><strong>تسجيل الدخول:</strong> Apple وGoogle إذا اخترت الدخول بهما.</li>
-  <li><strong>سارة (المساعد الذكي):</strong> بعد موافقتك الصريحة فقط، يُرسل سؤالك ومرفقاته والبيانات اللازمة للإجابة إلى مزوّد ذكاء اصطناعي خارجي (DeepSeek) لمعالجة طلبك. تقدر تلغي الموافقة من الملف الشخصي.</li>
-  <li><strong>التخزين المشفّر:</strong> Cloudflare R2 للمرفقات والنسخ الاحتياطية المشفّرة.</li>
-</ul>
-<p>لا نبيع بياناتك، ولا نتتبعك عبر تطبيقات أو مواقع أخرى، ولا نعرض إعلانات.</p>
+  <nav class="toc" lang="ar" aria-label="المحتويات">
+    <a href="#collect">ما نجمعه</a><a href="#share">مع من نشارك</a><a href="#sara">سارة</a>
+    <a href="#rights">حقوقك</a><a href="#security">الأمان</a><a href="#contact">التواصل</a>
+  </nav>
+  <nav class="toc" lang="en" aria-label="Contents">
+    <a href="#collect">What we collect</a><a href="#share">Sharing</a><a href="#sara">Sara</a>
+    <a href="#rights">Your rights</a><a href="#security">Security</a><a href="#contact">Contact</a>
+  </nav>
 
-<h2>حقوقك</h2>
-<ul>
-  <li>تعديل بياناتك من الملف الشخصي.</li>
-  <li><strong>حذف الحساب</strong> من داخل التطبيق: الملف الشخصي ← حذف الحساب. يُحذف حسابك من خوادمنا، وتُلغى صلاحية تسجيل الدخول بـ Apple إن استخدمتها. البيانات المحفوظة على أجهزتك تبقى عندك حتى تحذف التطبيق.</li>
-  <li>إيقاف مشاركة البيانات مع سارة في أي وقت.</li>
-  <li>اشتراكات App Store تُلغى من إعدادات حساب Apple.</li>
-</ul>
+  <!-- ───────────── العربية ───────────── -->
+  <div lang="ar">
+    <section class="card">
+      <h2><i class="ico"><svg><use href="#i-device"/></svg></i>الفكرة الأساسية</h2>
+      <p>بياناتك المحاسبية (المبيعات، المخزون، الديون، الحسابات الشخصية) تُحفظ <strong>على جهازك</strong> مشفّرة. خوادم فيونا تنقل ما يلزم بين أجهزتك وأجهزة من تتعامل معهم، ثم تحذفه بعد التسليم.</p>
+    </section>
 
-<h2>الأمان والاحتفاظ</h2>
-<p>الاتصال مشفّر (HTTPS)، وبيانات الجهاز مشفّرة، والوصول للخوادم محدود. نحتفظ ببيانات الحساب والفواتير طالما الحساب قائم أو حسب ما يفرضه القانون، ونحذف رسائل المحادثة بعد تسليمها.</p>
+    <section class="card" id="collect">
+      <h2><i class="ico"><svg><use href="#i-list"/></svg></i>ما نجمعه</h2>
+      <ul>
+        <li><strong>بيانات الحساب:</strong> الاسم، رقم الجوال، البريد (إن وُجد)، كلمة المرور (مشفّرة باتجاه واحد)، ومعرّف الجهاز ومفتاحه للتعرّف على أجهزتك.</li>
+        <li><strong>الاشتراك والفواتير:</strong> الباقة وتواريخها وفواتير الاشتراك. بيانات البطاقة تعالجها Stripe أو Apple مباشرة ولا تصلنا. إيصال التحويل البنكي يصلنا إذا رفعته.</li>
+        <li><strong>المحادثات بين التاجر والعميل:</strong> تمر عبر خوادمنا لتصل للطرف الآخر وتُحذف بعد التسليم. المرفقات تُشفّر على جهازك قبل رفعها.</li>
+        <li><strong>البلاغات:</strong> إذا أبلغت عن رسالة، نحتفظ بنصها (حتى 1000 حرف) ليراجعها فريق فيونا.</li>
+        <li><strong>النسخ الاحتياطي:</strong> فقط إذا فعّلته، ويُشفّر على جهازك قبل رفعه.</li>
+        <li><strong>بيانات تقنية:</strong> نوع الجهاز ونظامه وسجلات الأخطاء اللازمة لتشغيل الخدمة وحمايتها.</li>
+      </ul>
+    </section>
 
-<h2>الأطفال</h2>
-<p>التطبيق موجّه للأعمال والإدارة المالية وليس موجّهاً للأطفال دون 13 عاماً.</p>
+    <section class="card" id="share">
+      <h2><i class="ico"><svg><use href="#i-share"/></svg></i>مع من نشارك البيانات</h2>
+      <p class="muted">لتشغيل الخدمة فقط:</p>
+      <ul>
+        <li><strong>رموز التحقق:</strong> رقم جوالك والرمز عبر مزوّد الرسائل حسب دولتك (SMS.to، توكيد، QuickConnect، MsgPlus).</li>
+        <li><strong>الدفع:</strong> Stripe للبطاقات، وApple لاشتراكات App Store.</li>
+        <li><strong>الإشعارات:</strong> Google Firebase Cloud Messaging وApple Push Notification service.</li>
+        <li><strong>تسجيل الدخول:</strong> Apple وGoogle إذا اخترت الدخول بهما.</li>
+        <li><strong>التخزين المشفّر:</strong> Cloudflare R2 للمرفقات والنسخ الاحتياطية المشفّرة.</li>
+      </ul>
+    </section>
 
-<h2>التواصل</h2>
-<p>من داخل التطبيق: الملف الشخصي ← الاقتراحات والدعم.</p>
-</section>
+    <section class="card" id="sara">
+      <h2><i class="ico"><svg><use href="#i-chat"/></svg></i>سارة (المساعد الذكي)</h2>
+      <p>عند أول دخول لسارة يظهر طلب إذن. <strong>بعد سماحك فقط</strong> يُرسل سؤالك ومرفقاته والبيانات اللازمة للإجابة إلى مزوّد ذكاء اصطناعي خارجي (DeepSeek) لمعالجة طلبك، ولا يُستخدم للإعلانات.</p>
+      <div class="note">إذا اخترت «عدم السماح» تبقى سارة متوقفة ولا يُرسل أي شيء، ويُطلب الإذن مرة ثانية عند دخولك التالي.</div>
+    </section>
 
-<section lang="en">
-<h1>Privacy Policy — FYONA ERP</h1>
-<p class="muted">Last updated: December 5, 2026</p>
+    <section class="card" id="rights">
+      <h2><i class="ico"><svg><use href="#i-user"/></svg></i>حقوقك</h2>
+      <ul>
+        <li>تعديل بياناتك من الملف الشخصي.</li>
+        <li><strong>حذف الحساب</strong> من داخل التطبيق: الملف الشخصي ← حذف الحساب. يُحذف حسابك واشتراكاتك وبريدك ورقم هاتفك من خوادمنا نهائياً، وتُلغى صلاحية تسجيل الدخول بـ Apple إن استخدمتها. البيانات المحفوظة على أجهزتك تبقى عندك حتى تحذف التطبيق.</li>
+        <li>اشتراكات App Store تُلغى من إعدادات حساب Apple.</li>
+      </ul>
+    </section>
 
-<h2>The basics</h2>
-<p>Your accounting data (sales, inventory, debts, personal finances) is stored <strong>on your device</strong>, encrypted. FYONA's servers relay what's needed between your devices and the people you deal with, then delete it after delivery. We never sell your data or use it for ads.</p>
+    <section class="card" id="security">
+      <h2><i class="ico"><svg><use href="#i-lock"/></svg></i>الأمان والاحتفاظ</h2>
+      <p>الاتصال مشفّر (HTTPS)، وبيانات الجهاز مشفّرة، والوصول للخوادم محدود. نحتفظ ببيانات الحساب والفواتير طالما الحساب قائم أو حسب ما يفرضه القانون، ونحذف رسائل المحادثة بعد تسليمها.</p>
+    </section>
 
-<h2>What we collect</h2>
-<ul>
-  <li><strong>Account:</strong> name, phone number, email (if you add one), password (one-way hashed), and a device identifier and key to recognise your devices.</li>
-  <li><strong>Subscription and invoices:</strong> plan, dates and subscription invoices. Card details are processed by Stripe or Apple and never reach us. A bank-transfer receipt reaches us if you upload it.</li>
-  <li><strong>Merchant–customer chat:</strong> relayed through our servers to the other side and deleted after delivery. Attachments are encrypted on your device before upload.</li>
-  <li><strong>Reports:</strong> if you report a message, we keep the reported text (up to 1,000 characters) for the FYONA team to review.</li>
-  <li><strong>Backups:</strong> only if you turn them on, encrypted on your device before upload.</li>
-  <li><strong>Technical data:</strong> device model, OS and error logs needed to run and protect the service.</li>
-</ul>
+    <section class="card">
+      <h2><i class="ico"><svg><use href="#i-child"/></svg></i>الأطفال</h2>
+      <p>التطبيق موجّه للأعمال والإدارة المالية وليس موجّهاً للأطفال دون 13 عاماً.</p>
+    </section>
 
-<h2>Who we share data with (only to run the service)</h2>
-<ul>
-  <li><strong>Verification messages:</strong> your phone number and code go through the SMS/WhatsApp provider for your country (SMS.to, Tawked, QuickConnect, MsgPlus).</li>
-  <li><strong>Payments:</strong> Stripe for card payments; Apple for App Store subscriptions.</li>
-  <li><strong>Notifications:</strong> Google Firebase Cloud Messaging and the Apple Push Notification service.</li>
-  <li><strong>Sign-in:</strong> Apple and Google, if you choose them.</li>
-  <li><strong>Sara (AI assistant):</strong> only after your explicit consent, your question, its attachments and the data needed to answer are sent to an external AI provider (DeepSeek) to process your request. You can withdraw consent in your Profile.</li>
-  <li><strong>Encrypted storage:</strong> Cloudflare R2 for encrypted attachments and backups.</li>
-</ul>
-<p>We don't sell your data, track you across other apps or websites, or show ads.</p>
+    <section class="card" id="contact">
+      <h2><i class="ico"><svg><use href="#i-chat"/></svg></i>التواصل</h2>
+      <p>من داخل التطبيق: الملف الشخصي ← الاقتراحات والدعم.</p>
+    </section>
+  </div>
 
-<h2>Your rights</h2>
-<ul>
-  <li>Edit your details in your Profile.</li>
-  <li><strong>Delete your account</strong> inside the app: Profile → Delete account. Your account is removed from our servers and Sign in with Apple access is revoked if you used it. Data stored on your devices stays with you until you delete the app.</li>
-  <li>Stop sharing data with Sara at any time.</li>
-  <li>App Store subscriptions are cancelled in your Apple Account settings.</li>
-</ul>
+  <!-- ───────────── English ───────────── -->
+  <div lang="en">
+    <section class="card">
+      <h2><i class="ico"><svg><use href="#i-device"/></svg></i>The basics</h2>
+      <p>Your accounting data (sales, inventory, debts, personal finances) is stored <strong>on your device</strong>, encrypted. FYONA's servers relay what's needed between your devices and the people you deal with, then delete it after delivery.</p>
+    </section>
 
-<h2>Security and retention</h2>
-<p>Connections are encrypted (HTTPS), device data is encrypted, and server access is restricted. We keep account and invoice data while the account exists or as the law requires, and delete chat messages after delivery.</p>
+    <section class="card" id="collect-en">
+      <h2><i class="ico"><svg><use href="#i-list"/></svg></i>What we collect</h2>
+      <ul>
+        <li><strong>Account:</strong> name, phone number, email (if any), password (one-way hashed), and a device identifier and key to recognise your devices.</li>
+        <li><strong>Subscription and invoices:</strong> plan, dates and subscription invoices. Card details are processed by Stripe or Apple and never reach us. A bank-transfer receipt reaches us if you upload it.</li>
+        <li><strong>Merchant–customer chat:</strong> relayed through our servers and deleted after delivery. Attachments are encrypted on your device before upload.</li>
+        <li><strong>Reports:</strong> if you report a message, we keep its text (up to 1,000 characters) for the FYONA team to review.</li>
+        <li><strong>Backups:</strong> only if you turn them on, encrypted on your device before upload.</li>
+        <li><strong>Technical data:</strong> device model, OS and error logs needed to run and protect the service.</li>
+      </ul>
+    </section>
 
-<h2>Children</h2>
-<p>The app is for business and financial management and is not directed at children under 13.</p>
+    <section class="card" id="share-en">
+      <h2><i class="ico"><svg><use href="#i-share"/></svg></i>Who we share data with</h2>
+      <p class="muted">Only to run the service:</p>
+      <ul>
+        <li><strong>Verification codes:</strong> your phone number and code go through the SMS/WhatsApp provider for your country (SMS.to, Tawked, QuickConnect, MsgPlus).</li>
+        <li><strong>Payments:</strong> Stripe for cards; Apple for App Store subscriptions.</li>
+        <li><strong>Notifications:</strong> Google Firebase Cloud Messaging and the Apple Push Notification service.</li>
+        <li><strong>Sign-in:</strong> Apple and Google, if you choose them.</li>
+        <li><strong>Encrypted storage:</strong> Cloudflare R2 for encrypted attachments and backups.</li>
+      </ul>
+    </section>
 
-<h2>Contact</h2>
-<p>Inside the app: Profile → Suggestions &amp; support.</p>
-</section>
-</main></body></html>
+    <section class="card" id="sara-en">
+      <h2><i class="ico"><svg><use href="#i-chat"/></svg></i>Sara (AI assistant)</h2>
+      <p>The first time you open Sara you are asked for permission. <strong>Only after you allow it</strong> are your question, its attachments and the data needed to answer sent to an external AI provider (DeepSeek) to process your request — never for ads.</p>
+      <div class="note">If you choose «Don't Allow», Sara stays paused, nothing is sent, and you are asked again next time.</div>
+    </section>
+
+    <section class="card" id="rights-en">
+      <h2><i class="ico"><svg><use href="#i-user"/></svg></i>Your rights</h2>
+      <ul>
+        <li>Edit your details in your Profile.</li>
+        <li><strong>Delete your account</strong> inside the app: Profile → Delete account. Your account, subscriptions, email and phone number are permanently removed from our servers, and Sign in with Apple access is revoked if you used it. Data stored on your devices stays with you until you delete the app.</li>
+        <li>App Store subscriptions are cancelled in your Apple Account settings.</li>
+      </ul>
+    </section>
+
+    <section class="card" id="security-en">
+      <h2><i class="ico"><svg><use href="#i-lock"/></svg></i>Security and retention</h2>
+      <p>Connections are encrypted (HTTPS), device data is encrypted, and server access is restricted. We keep account and invoice data while the account exists or as the law requires, and delete chat messages after delivery.</p>
+    </section>
+
+    <section class="card">
+      <h2><i class="ico"><svg><use href="#i-child"/></svg></i>Children</h2>
+      <p>The app is for business and financial management and is not directed at children under 13.</p>
+    </section>
+
+    <section class="card" id="contact-en">
+      <h2><i class="ico"><svg><use href="#i-chat"/></svg></i>Contact</h2>
+      <p>Inside the app: Profile → Suggestions &amp; support.</p>
+    </section>
+  </div>
+
+  <footer>© 2026 FYONA LLC</footer>
+</main>
+<script>
+(function () {
+  var b = document.body, h = document.documentElement;
+  function set(l) {
+    var en = l === 'en';
+    b.classList.toggle('en', en);
+    h.lang = en ? 'en' : 'ar'; h.dir = en ? 'ltr' : 'rtl';
+    document.querySelectorAll('.switch button').forEach(function (x) {
+      x.setAttribute('aria-pressed', String(x.dataset.lang === l));
+    });
+    document.querySelectorAll('nav.toc[lang="en"] a').forEach(function (a) {
+      var id = a.getAttribute('href').slice(1).replace(/-en$/, '');
+      a.setAttribute('href', '#' + id + '-en');
+    });
+  }
+  document.querySelectorAll('.switch button').forEach(function (x) {
+    x.addEventListener('click', function () { set(x.dataset.lang); });
+  });
+  var q = new URLSearchParams(location.search).get('lang');
+  set(q === 'en' || (!q && !/^ar/i.test(navigator.language || '')) ? 'en' : 'ar');
+})();
+</script>
+</body>
+</html>

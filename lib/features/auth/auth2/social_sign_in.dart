@@ -11,6 +11,11 @@ import 'package:google_sign_in/google_sign_in.dart';
 const String kGoogleWebClientId =
     '1008683392214-2lmo76djt9t5bf77g3cunlc3ja8pfjik.apps.googleusercontent.com';
 
+/// Public OAuth iOS client (Firebase iOS app com.fyona.erp.fyonaFlutter).
+/// Its reversed form is the URL scheme in ios/Runner/Info.plist.
+const String kGoogleIosClientId =
+    '1008683392214-3gpvabn5vv0sfe2ubtbknth59n12j7fs.apps.googleusercontent.com';
+
 class SocialCredential {
   final String provider; // google | apple
   final String idToken;
@@ -38,8 +43,10 @@ class SocialSignInFailed implements Exception {
   String toString() => 'SocialSignInFailed($code)';
 }
 
-/// Google only on Android, Apple only on iOS (owner's spec).
-bool get googleSignInAvailable => defaultTargetPlatform == TargetPlatform.android;
+/// Google on Android and iPhone/iPad (owner 05-12); Apple only on iOS.
+bool get googleSignInAvailable =>
+    defaultTargetPlatform == TargetPlatform.android ||
+    defaultTargetPlatform == TargetPlatform.iOS;
 bool get appleSignInAvailable => defaultTargetPlatform == TargetPlatform.iOS;
 
 abstract class SocialSignIn {
@@ -51,6 +58,9 @@ class NativeSocialSignIn implements SocialSignIn {
   NativeSocialSignIn({GoogleSignIn? googleSignIn, MethodChannel? appleChannel})
       : _google = googleSignIn ??
             GoogleSignIn(
+              clientId: defaultTargetPlatform == TargetPlatform.iOS
+                  ? kGoogleIosClientId
+                  : null,
               serverClientId: kGoogleWebClientId,
               scopes: const ['email', 'profile'],
             ),

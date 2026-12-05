@@ -72,6 +72,7 @@ jobs:
         run: >-
           flutter build ios --release --no-codesign
           --build-number=${{ inputs.build_number }}
+          --split-debug-info=build/ios-symbols
           --dart-define=FYONA_DIRECTORY_PILOT=true
           --dart-define=FYONA_DIRECTORY_PILOT_SIGNUP=true
           --dart-define=FYONA_DIRECTORY_SETUP_URL=https://qa.fyonacompany.com:18443/api/v1
@@ -111,6 +112,9 @@ jobs:
           CODE_SIGN_IDENTITY=Apple Distribution
           CODE_SIGN_IDENTITY[sdk=iphoneos*]=Apple Distribution
           PROVISIONING_PROFILE_SPECIFIER=FYONA AppStore CI
+          DEAD_CODE_STRIPPING=YES
+          STRIP_INSTALLED_PRODUCT=YES
+          COPY_PHASE_STRIP=YES
           XC
       - name: Archive (manual signing, Runner target only)
         run: |

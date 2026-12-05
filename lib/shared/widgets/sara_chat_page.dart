@@ -70,6 +70,7 @@ import 'package:fyona_flutter/shared/widgets/fyona_text_field.dart';
 import '../../features/branches/data/branch_pictures.dart';
 import '../../features/ai/presentation/widgets/sara_offline_notice.dart';
 import '../../core/utils/time_format.dart';
+import '../../core/privacy/ai_consent.dart';
 
 /// ── Sara adaptive palette ──────────────────────────────────────────
 /// "Graphite & crimson": a deep graphite studio in dark, a warm paper
@@ -350,7 +351,7 @@ class _SaraChatPageState extends ConsumerState<SaraChatPage> with TickerProvider
     _composerFocus.addListener(_ambientFocusChanged);
     _sounds = SaraPremiumSounds(_getUserId());
     _sounds.ready.then((_) { if (mounted) setState(() {}); });
-    WidgetsBinding.instance.addPostFrameCallback((_) => _startEncounter());
+    WidgetsBinding.instance.addPostFrameCallback((_) => _gateConsent());
     _inputTransitionCtrl = AnimationController(vsync: this, duration: const Duration(milliseconds: 300));
     _loadMessages();
     _scrollCtrl.addListener(() {
@@ -785,6 +786,19 @@ class _SaraChatPageState extends ConsumerState<SaraChatPage> with TickerProvider
       case AssistantStatus.recording: return l10n.translate('saraRecordingStatus');
       case AssistantStatus.executing: return _isEn() ? 'Executing…' : 'جاري التنفيذ…';
     }
+  }
+
+  /// Owner 05-12: Sara asks for her data permission on entry (a system-like
+  /// prompt). Declined → Sara stays blocked and asks again next time;
+  /// granted → never asked again.
+  bool? _consent;
+
+  Future<void> _gateConsent() async {
+    if (mounted && _consent == false) setState(() => _consent = null);
+    final ok = await AiConsent.ensure();
+    if (!mounted) return;
+    setState(() => _consent = ok);
+    if (ok) await _startEncounter();
   }
 
   Future<void> _startEncounter() async {
@@ -3056,7 +3070,7 @@ class _SaraChatPageState extends ConsumerState<SaraChatPage> with TickerProvider
     // strip in the page colour). Standalone (no ancestor Scaffold) the inset
     // is kept, so Sara still clears the status bar when pushed full screen.
     final nested = Scaffold.maybeOf(context) != null;
-    return _SaraIdentityScope(business: business, child: MediaQuery.removePadding(
+    final page = _SaraIdentityScope(business: business, child: MediaQuery.removePadding(
       context: context, removeTop: nested,
       child: Directionality(
       textDirection: isRtl ? ui.TextDirection.rtl : ui.TextDirection.ltr,
@@ -3144,6 +3158,11 @@ class _SaraChatPageState extends ConsumerState<SaraChatPage> with TickerProvider
         })),
       ]),
     )));
+    if (_consent != false) return page;
+    return Stack(children: [
+      page,
+      Positioned.fill(child: AiConsentBlocked(onAsk: _gateConsent)),
+    ]);
   }
 
   PreferredSizeWidget _buildAppBar() {

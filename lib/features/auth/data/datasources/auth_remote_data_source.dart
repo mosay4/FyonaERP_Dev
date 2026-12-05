@@ -35,6 +35,7 @@ abstract class AuthRemoteDataSource {
   Future<void> changePassword({
     required String currentPassword,
     required String newPassword,
+    bool signOutAll = false,
   });
   Future<OtpSentResponse> requestEmailChange();
   Future<AuthResponse> verifyEmailChange({

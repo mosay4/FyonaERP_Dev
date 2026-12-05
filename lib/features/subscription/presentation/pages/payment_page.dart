@@ -106,15 +106,33 @@ class _PaymentPageState extends ConsumerState<PaymentPage> {
   /// Methods this device may offer. On iPhone/iPad: Apple In-App Purchase,
   /// plus Stripe (in the external browser) and bank transfer ONLY in App
   /// Store storefronts where Apple allows other purchase methods.
+  /// Owner 05-12: same as Android — bank transfer first (default), then
+  /// international methods, then App Store.
   List<_PaymentMethod> _methods(AppleIapState apple) => [
-        if (apple.showApple && widget.period == 'yearly' && applePlanProducts.containsKey(_packageKey))
-          _PaymentMethod.apple,
-        // Same order and default as before on Android/Windows: bank, then card.
         if (apple.externalAllowed) _PaymentMethod.bank,
         if (apple.externalAllowed && _stripeEnabled) _PaymentMethod.electronic,
+        if (apple.showApple && widget.period == 'yearly' && applePlanProducts.containsKey(_packageKey))
+          _PaymentMethod.apple,
       ];
 
-  /// The user's pick, else the first offered method (App Store first on iOS).
+  /// The plan's display name; a raw package id («premium») is never shown.
+  String get _planLabel {
+    final raw = widget.planName.trim();
+    final key = raw.toLowerCase();
+    if (raw.isEmpty || key == 'personal' || key == 'business' || key == 'premium' || key == 'super') {
+      final k = subscriptionIdentityKey(raw.isEmpty ? widget.planId : raw);
+      final l10n = AppLocalizations.of(context);
+      return switch (k) {
+        'business' => l10n.translate('planBusiness'),
+        'premium' => l10n.translate('planPremium'),
+        'personal' => l10n.translate('planPersonal'),
+        _ => raw,
+      };
+    }
+    return raw;
+  }
+
+  /// The user's pick, else the first offered method (bank transfer first).
   _PaymentMethod? _effective(List<_PaymentMethod> methods) => methods.isEmpty
       ? null
       : (_methodPicked && methods.contains(_method) ? _method : methods.first);
@@ -187,7 +205,7 @@ class _PaymentPageState extends ConsumerState<PaymentPage> {
                 key: const Key('apple-store-section'),
                 apple: apple,
                 plan: _packageKey,
-                planName: widget.planName,
+                planName: _planLabel,
                 renew: widget.renew,
               ),
             ] else if (method == _PaymentMethod.bank && hasPending) ...[
@@ -309,7 +327,7 @@ class _PaymentPageState extends ConsumerState<PaymentPage> {
                 ),
                 SizedBox(height: R.spacing(context, 2)),
                 Text(
-                  AppLocalizations.of(context).translate('subPayPlanName', params: {'plan': widget.planName}),
+                  AppLocalizations.of(context).translate('subPayPlanName', params: {'plan': _planLabel}),
                   style: TextStyle(
                     fontFamily: 'Cairo',
                     fontSize: R.font(context, 'body'),
@@ -521,39 +539,45 @@ class _PaymentPageState extends ConsumerState<PaymentPage> {
 
   Widget _buildMethodSelector(BuildContext context, List<_PaymentMethod> methods, _PaymentMethod? current) {
     final l10n = AppLocalizations.of(context);
+    // Three identical buttons (owner 05-12): same width, same height.
     Widget option(_PaymentMethod m) => switch (m) {
-          _PaymentMethod.apple => AppleMethodChip(
+          _PaymentMethod.apple => _methodOption(
               key: const Key('pay-method-apple'),
-              selected: current == m,
-              onTap: () => setState(() {
-                _method = m;
-                _methodPicked = true;
-              }),
+              icon: Icons.storefront_rounded,
+              label: l10n.translate('appleMethod'),
+              method: m,
+              selectedNow: current == m,
             ),
           _PaymentMethod.bank => _methodOption(
+              key: const Key('pay-method-bank'),
               icon: Icons.account_balance_wallet,
               label: l10n.translate('subPayBankTransfer'),
               method: m,
               selectedNow: current == m,
             ),
           _PaymentMethod.electronic => _methodOption(
+              key: const Key('pay-method-intl'),
               icon: Icons.credit_card,
               label: l10n.translate('intlPayTitle'),
               method: m,
               selectedNow: current == m,
             ),
         };
-    return Row(
-      children: [
-        for (var i = 0; i < methods.length; i++) ...[
-          if (i > 0) SizedBox(width: R.spacing(context, AppSpacing.md)),
-          Expanded(child: option(methods[i])),
+    return IntrinsicHeight(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (var i = 0; i < methods.length; i++) ...[
+            if (i > 0) SizedBox(width: R.spacing(context, AppSpacing.sm)),
+            Expanded(child: option(methods[i])),
+          ],
         ],
-      ],
+      ),
     );
   }
 
   Widget _methodOption({
+    Key? key,
     required IconData icon,
     required String label,
     required _PaymentMethod method,
@@ -562,6 +586,7 @@ class _PaymentPageState extends ConsumerState<PaymentPage> {
     final selected = selectedNow ?? _method == method;
     final planColor = subscriptionIdentityColor(widget.planId);
     return InkWell(
+      key: key,
       onTap: () => setState(() {
         _method = method;
         _methodPicked = true;
@@ -588,6 +613,7 @@ class _PaymentPageState extends ConsumerState<PaymentPage> {
               : null,
         ),
         child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
           children: [
             Container(
               width: 40,
@@ -602,10 +628,13 @@ class _PaymentPageState extends ConsumerState<PaymentPage> {
             Text(
               label,
               textAlign: TextAlign.center,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
               style: TextStyle(
                 fontFamily: 'Cairo',
                 fontSize: R.font(context, 'body_small'),
                 fontWeight: FontWeight.w700,
+                height: 1.3,
                 color: selected ? Colors.white : AppColors.textPrimary,
               ),
             ),
@@ -727,28 +756,8 @@ class _PaymentPageState extends ConsumerState<PaymentPage> {
                 ],
               ],
               SizedBox(height: R.spacing(context, AppSpacing.md)),
-              // Payment-brand logos: one slim, fixed, elegant row that always
-              // fits the screen (no wrap, no scrolling, no overflow) — like the
-              // international payment pages.
-              Row(
-                children: [
-                  Expanded(child: Padding(padding: const EdgeInsets.symmetric(horizontal: 2), child: PaymentMethodIcons.visa())),
-                  Expanded(child: Padding(padding: const EdgeInsets.symmetric(horizontal: 2), child: PaymentMethodIcons.mastercard())),
-                  Expanded(child: Padding(padding: const EdgeInsets.symmetric(horizontal: 2), child: PaymentMethodIcons.amazonPay())),
-                  Expanded(child: Padding(padding: const EdgeInsets.symmetric(horizontal: 2), child: PaymentMethodIcons.applePay())),
-                  Expanded(child: Padding(padding: const EdgeInsets.symmetric(horizontal: 2), child: PaymentMethodIcons.googlePay())),
-                ],
-              ),
-              const SizedBox(height: 5),
-              Row(
-                children: [
-                  Expanded(child: Padding(padding: const EdgeInsets.symmetric(horizontal: 2), child: PaymentMethodIcons.payPal())),
-                  Expanded(child: Padding(padding: const EdgeInsets.symmetric(horizontal: 2), child: PaymentMethodIcons.mada())),
-                  Expanded(child: Padding(padding: const EdgeInsets.symmetric(horizontal: 2), child: PaymentMethodIcons.stripe())),
-                  const Expanded(child: SizedBox.shrink()),
-                  const Expanded(child: SizedBox.shrink()),
-                ],
-              ),
+              // Official Visa / Mastercard / Stripe logos, one row (owner 05-12).
+              PaymentMethodIcons.officialCardRow(),
               SizedBox(height: R.spacing(context, AppSpacing.sm)),
               Text(
                 AppLocalizations.of(context).translate('subPayNoBrowser'),

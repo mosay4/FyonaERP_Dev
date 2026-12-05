@@ -180,10 +180,17 @@ class AppleStoreSection extends ConsumerWidget {
         const SizedBox(height: 16),
         AppleBuyButton(
           enabled: ready,
-          busy: apple.busy,
+          busy: apple.busy || apple.loading,
           label: t.translate(ready ? (renew ? 'appleRenewButton' : 'appleBuyButton') : 'appleNotReady'),
           onPressed: () => ref.read(appleIapProvider.notifier).buy(plan),
         ),
+        if (!ready && !apple.loading)
+          TextButton.icon(
+            key: const Key('apple-retry'),
+            onPressed: () => ref.read(appleIapProvider.notifier).load(),
+            icon: const Icon(Icons.refresh_rounded, size: 18),
+            label: Text(t.translate('appleRetry'), style: const TextStyle(fontFamily: 'Cairo')),
+          ),
         const SizedBox(height: 6),
         TextButton(
           key: const Key('apple-restore'),

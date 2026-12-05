@@ -125,54 +125,6 @@ class _LoginPageState extends ConsumerState<LoginPage> {
         phoneE164: phone, password: password);
   }
 
-  bool _ar(BuildContext context) =>
-      Localizations.localeOf(context).languageCode != 'en';
-
-  /// Email + password for accounts created before phone sign-in.
-  Future<void> _legacyEmailLogin() async {
-    if (!await _ensureOnline() || !mounted) return;
-    final ar = _ar(context);
-    final email = TextEditingController();
-    final pass = TextEditingController();
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (c) => AlertDialog(
-        title: Text(ar ? 'الدخول بالبريد' : 'Sign in with email',
-            style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.w800)),
-        content: Column(mainAxisSize: MainAxisSize.min, children: [
-          TextField(
-            key: const Key('legacy_email_field'),
-            controller: email,
-            keyboardType: TextInputType.emailAddress,
-            textDirection: TextDirection.ltr,
-            decoration: InputDecoration(labelText: ar ? 'البريد الإلكتروني' : 'Email'),
-          ),
-          const SizedBox(height: 8),
-          TextField(
-            key: const Key('legacy_password_field'),
-            controller: pass,
-            obscureText: true,
-            decoration: InputDecoration(labelText: ar ? 'كلمة المرور' : 'Password'),
-          ),
-        ]),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(c, false),
-              child: Text(ar ? 'إلغاء' : 'Cancel')),
-          FilledButton(
-              onPressed: () => Navigator.pop(c, true),
-              child: Text(ar ? 'دخول' : 'Sign in')),
-        ],
-      ),
-    );
-    final e = email.text.trim();
-    final pw = pass.text;
-    email.dispose();
-    pass.dispose();
-    if (ok != true || e.isEmpty || pw.isEmpty || !mounted) return;
-    await ref.read(authProvider.notifier).loginLegacyEmail(email: e, password: pw);
-  }
-
   Future<void> _social({required bool apple}) async {
     if (!await _ensureOnline() || !mounted) return;
     setState(() => _socialBusy = true);
@@ -313,6 +265,10 @@ class _LoginPageState extends ConsumerState<LoginPage> {
 
     final showGoogle = googleSignInAvailable;
     final showApple = appleSignInAvailable;
+    // iPhone shows Apple + Google: a tighter layout keeps every button on
+    // one screen without scrolling (owner 05-12).
+    final compact = showGoogle && showApple;
+    final double btnH = compact ? 46 : 50;
 
     // The login page is ALWAYS dark (see AuthForcedDark): the app root swaps
     // the effective theme + palette for this route, and the page also pins a
@@ -341,7 +297,7 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                             mainAxisSize: MainAxisSize.min,
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
-                              const SizedBox(height: 24),
+                              SizedBox(height: compact ? 8 : 24),
                               // Hidden fallback: long-press the logo opens the
                               // server address editor.
                               Center(
@@ -351,8 +307,8 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                                     borderRadius: BorderRadius.circular(28),
                                     child: Image.asset(
                                       logoAsset,
-                                      width: 110,
-                                      height: 110,
+                                      width: compact ? 76 : 110,
+                                      height: compact ? 76 : 110,
                                       fit: BoxFit.cover,
                                       errorBuilder: (_, _, _) => Text(
                                         'FYONA',
@@ -367,7 +323,7 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                                   ),
                                 ),
                               ),
-                              const SizedBox(height: 22),
+                              SizedBox(height: compact ? 10 : 22),
                               Auth2Title(
                                 a2(context, 'welcome'),
                                 subtitle: a2(context, 'loginSubtitle'),
@@ -411,26 +367,6 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                                 loading: authState.isLoading,
                                 onPressed: isLoading ? null : _login,
                               ),
-                              // Accounts made with an email (before phone
-                              // sign-in) keep signing in that way.
-                              Align(
-                                alignment: AlignmentDirectional.center,
-                                child: TextButton(
-                                  key: const Key('legacy_email_login'),
-                                  onPressed: isLoading ? null : _legacyEmailLogin,
-                                  child: Text(
-                                    _ar(context)
-                                        ? 'الدخول بالبريد (الحسابات القديمة)'
-                                        : 'Sign in with email (older accounts)',
-                                    style: TextStyle(
-                                      fontFamily: 'Cairo',
-                                      fontSize: R.fontSize(context, 12.5),
-                                      fontWeight: FontWeight.w700,
-                                      color: AppColors.primary,
-                                    ),
-                                  ),
-                                ),
-                              ),
                               if (showGoogle || showApple) ...[
                                 const SizedBox(height: 14),
                                 Row(
@@ -453,9 +389,33 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                                 ),
                                 const SizedBox(height: 14),
                               ],
+                              if (showApple)
+                                SizedBox(
+                                  height: btnH,
+                                  child: ElevatedButton.icon(
+                                    key: const Key('apple_button'),
+                                    onPressed: isLoading ? null : () => _social(apple: true),
+                                    style: ElevatedButton.styleFrom(
+                                      backgroundColor: Colors.white,
+                                      foregroundColor: Colors.black,
+                                      shape: RoundedRectangleBorder(
+                                          borderRadius: BorderRadius.circular(12)),
+                                    ),
+                                    icon: const Icon(Icons.apple, size: 22),
+                                    label: Text(
+                                      a2(context, 'apple'),
+                                      style: TextStyle(
+                                        fontFamily: 'Cairo',
+                                        fontSize: R.fontSize(context, 14),
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              if (compact) const SizedBox(height: 10),
                               if (showGoogle)
                                 SizedBox(
-                                  height: 50,
+                                  height: btnH,
                                   child: OutlinedButton.icon(
                                     key: const Key('google_button'),
                                     onPressed: isLoading ? null : () => _social(apple: false),
@@ -477,32 +437,9 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                                     ),
                                   ),
                                 ),
-                              if (showApple)
-                                SizedBox(
-                                  height: 50,
-                                  child: ElevatedButton.icon(
-                                    key: const Key('apple_button'),
-                                    onPressed: isLoading ? null : () => _social(apple: true),
-                                    style: ElevatedButton.styleFrom(
-                                      backgroundColor: Colors.white,
-                                      foregroundColor: Colors.black,
-                                      shape: RoundedRectangleBorder(
-                                          borderRadius: BorderRadius.circular(12)),
-                                    ),
-                                    icon: const Icon(Icons.apple, size: 22),
-                                    label: Text(
-                                      a2(context, 'apple'),
-                                      style: TextStyle(
-                                        fontFamily: 'Cairo',
-                                        fontSize: R.fontSize(context, 14),
-                                        fontWeight: FontWeight.w700,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              const SizedBox(height: 14),
+                              SizedBox(height: compact ? 10 : 14),
                               SizedBox(
-                                height: 50,
+                                height: btnH,
                                 child: OutlinedButton(
                                   key: const Key('register_button'),
                                   onPressed: isLoading ? null : _createAccount,

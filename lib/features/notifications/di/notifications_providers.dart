@@ -9,6 +9,7 @@ final notificationServiceProvider = Provider<NotificationServiceImpl>((ref) {
   final repo = ref.watch(settingsRepositoryProvider);
   final userId = ref.watch(authProvider).user?.id;
   final service = NotificationServiceImpl(apiClient: apiClient, localRepo: repo);
+  service.accountKey = userId;
   if (userId != null) {
     final parsed = int.tryParse(userId);
     service.userId = parsed ?? _intFromUserId(userId);
@@ -24,4 +25,4 @@ int _intFromUserId(String s) {
     h = (h * 0x01000193) & 0x7FFFFFFF;
   }
   return h;
-}
+}

@@ -310,24 +310,78 @@ async def change_password(
     request: ChangePasswordRequest,
     http_request: Request,
     user_id: UUID = Depends(get_current_user_uuid),
+    caller_sid: Optional[UUID] = Depends(get_current_session_id),
     db: AsyncSession = Depends(get_db),
 ):
+    """Owner 05-12: the main device always stays signed in (with a notice:
+    «if it was not you, change it again from here»), and so does the device
+    that made the change; the other devices of THIS account sign out.
+    sign_out_all → every device of the account, main included, signs out.
+    Employees are other users: never touched here (unlinked only from the
+    Employees page)."""
     service = _get_auth_service(db)
     info = _client_info(http_request)
+    sign_out_all = bool(request.sign_out_all)
     try:
         await service.change_password(
             user_id=user_id,
             current_password=request.current_password,
             new_password=request.new_password,
             device_name=info["device_name"],
+            revoke_all=sign_out_all,
         )
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+    if not sign_out_all:
+        await _end_other_sessions_keep_main(db, user_id, caller_sid)
+    await _password_changed_notice(db, user_id, sign_out_all, info.get("device_name"))
+    if sign_out_all:
+        return {
+            "success": True,
+            "message": "تم تغيير كلمة المرور وتسجيل الخروج من جميع الأجهزة",
+            "logout_all": True,
+        }
     return {
         "success": True,
-        "message": "تم تغيير كلمة المرور، يرجى تسجيل الدخول من جديد",
-        "logout_all": True,
+        "message": "تم تغيير كلمة المرور",
+        "logout_all": False,
     }
+
+
+async def _end_other_sessions_keep_main(db: AsyncSession, user_id: UUID,
+                                        caller_sid: Optional[UUID]) -> None:
+    from sqlalchemy import and_, not_, or_, select, update
+
+    from app.domain.entities.auth2_entities import AuthDevice
+    from app.domain.entities.auth_entities import UserSession
+
+    primary_ids = select(AuthDevice.device_id).where(
+        AuthDevice.user_id == user_id, AuthDevice.is_primary.is_(True),
+        AuthDevice.revoked_at.is_(None))
+    keep = or_(UserSession.is_primary.is_(True), UserSession.fingerprint.in_(primary_ids))
+    if caller_sid is not None:
+        keep = or_(keep, UserSession.id == caller_sid)
+    await db.execute(update(UserSession).where(and_(
+        UserSession.user_id == user_id, UserSession.is_active.is_(True), not_(keep)))
+        .values(is_active=False).execution_options(synchronize_session=False))
+
+
+async def _password_changed_notice(db: AsyncSession, user_id: UUID, sign_out_all: bool,
+                                   device_name: Optional[str]) -> None:
+    try:
+        from app.domain.services.push_service import notify_user
+
+        where = f" من جهاز ({device_name})" if device_name else ""
+        if sign_out_all:
+            body = (f"تم تغيير كلمة مرور حسابك{where} وتسجيل الخروج من جميع الأجهزة. "
+                    "سجّل الدخول بكلمة المرور الجديدة.")
+        else:
+            body = (f"تم تغيير كلمة مرور حسابك{where}. إذا لم تكن أنت، "
+                    "غيّرها فورًا من جهازك الرئيسي واختر تسجيل الخروج من جميع الأجهزة.")
+        await notify_user(db, user_id=user_id, title="تم تغيير كلمة المرور", body=body,
+                          action="open_screen", action_payload="security_devices")
+    except Exception:  # noqa: BLE001 - a notice never fails the change
+        pass
 
 
 @router.post("/email-change-otp", dependencies=[_legacy_route("email_change")])

@@ -517,6 +517,7 @@ class TestProviders:
 
         monkeypatch.setattr(settings, "WHATSAPP_ACCESS_TOKEN", "tok-test")
         monkeypatch.setattr(settings, "WHATSAPP_PHONE_NUMBER_ID", "12345")
+        monkeypatch.setattr(settings, "WHATSAPP_META_ENABLED", True)
         seen = {}
 
         def handler(request: httpx.Request):
@@ -627,3 +628,17 @@ class TestWebhooks:
         forged = token.split(".")[0] + "." + sign_token("other", "x")
         r = await env.client.post(f"/webhooks/smsto/{forged}", json={"status": "DELIVERED"})
         assert r.status_code == 404
+
+
+async def test_meta_whatsapp_is_paused_by_default(monkeypatch):
+    """Owner 05-12: no message goes through Meta until it is switched back on,
+    even with the Meta token and number configured."""
+    from app.core.config import settings
+    monkeypatch.setattr(settings, "WHATSAPP_ACCESS_TOKEN", "tok-test")
+    monkeypatch.setattr(settings, "WHATSAPP_PHONE_NUMBER_ID", "12345")
+    assert settings.WHATSAPP_META_ENABLED is False
+    p = WhatsAppCloudProvider()
+    assert not p.configured()
+    assert await p.can_send() is None
+    r = await p.send_code(to_e164="+966501234567", code="123456", locale="ar")
+    assert not r.ok and r.error_code == "not_configured"

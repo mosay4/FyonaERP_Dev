@@ -36,7 +36,16 @@ BUSINESS_PATH_PREFIXES = (
 )
 
 
+# Account subscription billing (Stripe / App Store) lives under /payments but
+# belongs to the ACCOUNT, never to a store workspace: it must work while the
+# account's own subscription is expired (that is when people pay) and must
+# never bill a merchant's organization through a store token (05-12).
+ACCOUNT_BILLING_PREFIXES = ("/api/v1/payments/stripe", "/api/v1/payments/apple")
+
+
 def is_business_path(path: str) -> bool:
+    if any((path or '').startswith(p) for p in ACCOUNT_BILLING_PREFIXES):
+        return False
     if (path or '').startswith('/api/v1/employees'):
         return not any((path or '').startswith(prefix) for prefix in (
             '/api/v1/employees/me', '/api/v1/employees/invitations')) and not (path or '').endswith('/unlink')

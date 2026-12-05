@@ -661,26 +661,7 @@ StripePaymentIntent? createdIntent;
             ),
           ),
           const SizedBox(height: 10),
-          Row(
-            children: [
-              Expanded(
-                  child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 2),
-                      child: PaymentMethodIcons.visa())),
-              Expanded(
-                  child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 2),
-                      child: PaymentMethodIcons.mastercard())),
-              Expanded(
-                  child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 2),
-                      child: PaymentMethodIcons.mada())),
-              Expanded(
-                  child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 2),
-                      child: PaymentMethodIcons.stripe())),
-            ],
-          ),
+          PaymentMethodIcons.officialCardRow(height: 28),
         ],
       ),
     );

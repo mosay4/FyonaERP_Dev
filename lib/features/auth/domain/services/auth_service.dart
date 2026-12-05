@@ -107,10 +107,12 @@ class AuthService {
   Future<void> changePassword({
     required String currentPassword,
     required String newPassword,
+    bool signOutAll = false,
   }) async {
     await _repository.changePassword(
       currentPassword: currentPassword,
       newPassword: newPassword,
+      signOutAll: signOutAll,
     );
   }
 

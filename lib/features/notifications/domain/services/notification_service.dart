@@ -1,4 +1,7 @@
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../../../../core/database/database_helper.dart';
 import '../../../../core/database/repositories/settings_repository.dart';
 import '../../../../core/network/api_endpoints.dart';
@@ -15,97 +18,60 @@ class NotificationServiceImpl implements NotificationService {
 
   NotificationServiceImpl({this.apiClient, this.localRepo, this.userId});
 
-  /// Saves a fetched list into the local SQLite cache (mirror for offline).
-  /// NOTE: rows are written with NULL organization/user ids ON PURPOSE — the
-  /// local `notifications` table enforces foreign keys, and the mirror
-  /// namespace ids (org 0 / hashed user) do not exist in the local tables,
-  /// which used to fail EVERY insert silently and left offline permanently
-  /// empty. NULL skips FK checks, and the mirror is appointment-bounded below.
-  Future<void> _cacheLocally(List<NotificationItem> items) async {
-    final repo = localRepo;
-    if (repo == null) return;
-    var inserted = 0;
+  /// Account whose server list the device mirror belongs to (the signed-in
+  /// user's id). Without it nothing is mirrored or read: one account's
+  /// notifications never appear in another account on the same device.
+  String? accountKey;
+
+  static const _legacyPurgedKey = 'notif_mirror_legacy_purged_v1';
+  static String mirrorKey(String account) => 'notif_mirror_v2_$account';
+
+  /// Offline mirror = an exact COPY of the server's last answer for this
+  /// account (same ids, same fields), replaced on every answer. It used to
+  /// INSERT every fetched row again on each refresh (no server id, no
+  /// account), so one welcome became 43 identical rows (owner 05-12).
+  Future<void> _cacheLocally(List<Map<String, dynamic>> raw) async {
+    final account = accountKey;
+    if (account == null || account.isEmpty) return;
     try {
-      for (final it in items) {
-        final created = _encodeDate(it.createdAt);
-        try {
-          await repo.insertNotification({
-            'organization_id': null,
-            'user_id': null,
-            'type': it.type.isNotEmpty ? it.type : 'info',
-            'title': it.title.isNotEmpty ? it.title : '—',
-            'message': it.message,
-            'is_read': it.isRead ? 1 : 0,
-            'created_at': created,
-          });
-          inserted++;
-        } catch (e) {
-          debugPrint('[NOTIF_CACHE] insert failed: ${e.toString()}');
-          // One bad row must never abort the rest of the mirror.
-          continue;
-        }
-      }
-      // Deduplicate (keep the newest row per title+type+message) and bound
-      // the mirror to the newest 100 rows.
-      await DatabaseHelper.rawDelete(
-        'DELETE FROM notifications WHERE id NOT IN ('
-        'SELECT id FROM notifications ORDER BY id DESC LIMIT 100)',
-      );
-      debugPrint('[NOTIF_CACHE] fetched=${items.length} inserted=$inserted');
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(mirrorKey(account), jsonEncode(raw.take(100).toList()));
+      await _purgeLegacyMirror(prefs);
     } catch (e) {
-      debugPrint('[NOTIF_CACHE] cacheLocally error: ${e.toString()}');
+      debugPrint('[NOTIF_CACHE] mirror write failed: ${e.toString()}');
     }
   }
 
-  String _encodeDate(DateTime? d) {
-    final t = d ?? DateTime.now();
-    return '${t.year.toString().padLeft(4, '0')}-${t.month.toString().padLeft(2, '0')}-${t.day.toString().padLeft(2, '0')} ${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}:${t.second.toString().padLeft(2, '0')}';
-  }
-
-  Future<String?> _userIdStr() {
-    final uid = userId;
-    if (uid != null) return Future.value(uid.toString());
-    return Future.value(null);
+  /// Once per device: drop the old SQLite mirror rows (they carried no
+  /// account and duplicated on every refresh).
+  Future<void> _purgeLegacyMirror(SharedPreferences prefs) async {
+    if (prefs.getBool(_legacyPurgedKey) == true) return;
+    try {
+      await DatabaseHelper.rawDelete(
+        'DELETE FROM notifications WHERE organization_id IS NULL AND user_id IS NULL',
+      );
+    } catch (_) {}
+    await prefs.setBool(_legacyPurgedKey, true);
   }
 
   Future<List<Map<String, dynamic>>> _readCached() async {
-    final repo = localRepo;
-    if (repo == null) return [];
+    final account = accountKey;
+    if (account == null || account.isEmpty) return [];
     try {
-      final byOrg = await repo.getNotifications(0);
-      if (byOrg.isNotEmpty) {
-        debugPrint('[NOTIF_CACHE] read byOrg(0)=${byOrg.length}');
-        return byOrg;
-      }
-      final uid = userId;
-      if (uid != null) {
-        final byUser = await repo.getUserNotifications(uid);
-        if (byUser.isNotEmpty) {
-          debugPrint('[NOTIF_CACHE] read byUser=$uid=${byUser.length}');
-          return byUser;
-        }
-      }
+      final prefs = await SharedPreferences.getInstance();
+      final text = prefs.getString(mirrorKey(account));
+      if (text == null || text.isEmpty) return [];
+      final decoded = jsonDecode(text);
+      if (decoded is! List) return [];
+      final seen = <String>{};
+      return [
+        for (final r in decoded)
+          if (r is Map && seen.add('${r['id']}')) Map<String, dynamic>.from(r),
+      ];
     } catch (e) {
-      debugPrint('[NOTIF_CACHE] scoped read failed: ${e.toString()}');
-      // fall through to the widest possible read below
+      debugPrint('[NOTIF_CACHE] mirror read failed: ${e.toString()}');
+      return [];
     }
-    // Last resort: read every cached notification row regardless of scope so
-    // offline the user ALWAYS sees whatever was synced during the last online
-    // session. The dedupe cleanup in _cacheLocally keeps this bounded.
-    try {
-      final rows = await DatabaseHelper.query(
-        'notifications',
-        orderBy: 'created_at DESC',
-        limit: 50,
-      );
-      debugPrint('[NOTIF_CACHE] lastResort rows=${(rows?.length ?? 0)}');
-      if (rows != null && rows.isNotEmpty) {
-        return rows.cast<Map<String, dynamic>>().toList();
-      }
-    } catch (e) {
-      debugPrint('[NOTIF_CACHE] lastResort failed: ${e.toString()}');
-    }
-    return [];
   }
 
   @override
@@ -117,15 +83,12 @@ class NotificationServiceImpl implements NotificationService {
         final response = await apiClient!.get(ApiEndpoints.notifications, queryParameters: params);
         final data = response.data;
         final list = data is List ? data : (data is Map ? data['data'] : []);
-        final List items;
-        if (list is Map) {
-          items = ((list['items'] ?? const []) as List)
-              .map((j) => NotificationItem.fromJson(j as Map<String, dynamic>))
-              .toList();
-        } else {
-          items = (list as List).map((j) => NotificationItem.fromJson(j as Map<String, dynamic>)).toList();
-        }
-        await _cacheLocally(items.cast<NotificationItem>().toList());
+        final rawList = (list is Map ? (list['items'] ?? const []) : list) as List;
+        final raw = [for (final j in rawList) Map<String, dynamic>.from(j as Map)];
+        final items = raw.map(NotificationItem.fromJson).toList();
+        // Only the full first page is the account's list (an unread-only
+        // answer is a subset and must not replace the mirror).
+        if (unreadOnly != true) await _cacheLocally(raw);
         return items;
       } catch (e) {
         // Offline-first: on connectivity problems return the local mirror
@@ -136,14 +99,7 @@ class NotificationServiceImpl implements NotificationService {
             'connectivity=${isConnectivityError(e)}');
         if (isConnectivityError(e)) {
           final cached = await _readCached();
-          return cached.map((r) => NotificationItem.fromJson(<String, dynamic>{
-            'id': r['id'].toString(),
-            'title': r['title'],
-            'message': r['message'],
-            'type': r['type'],
-            'is_read': (r['is_read'] ?? 0) == 1,
-            'created_at': r['created_at']?.toString() ?? '',
-          })).toList();
+          return cached.map(NotificationItem.fromJson).toList();
         }
         throw Exception(AppLocalizations.t('notificationsFailedToLoadNotifications', {'e': e.toString()}));
       }
@@ -158,14 +114,7 @@ class NotificationServiceImpl implements NotificationService {
   Future<List> getCached({int limit = 50}) async {
     try {
       final cached = await _readCached();
-      return cached.take(limit).map((r) => NotificationItem.fromJson(<String, dynamic>{
-        'id': r['id'].toString(),
-        'title': r['title'],
-        'message': r['message'],
-        'type': r['type'],
-        'is_read': (r['is_read'] ?? 0) == 1,
-        'created_at': r['created_at']?.toString() ?? '',
-      })).toList();
+      return cached.take(limit).map(NotificationItem.fromJson).toList();
     } catch (_) {
       return [];
     }

@@ -108,6 +108,35 @@ class PaymentMethodIcons {
         child: Text('stripe', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontStyle: FontStyle.italic, fontSize: (height * 0.36).clamp(10, 14), height: 1)),
       );
 
+  /// Official Visa, Mastercard and Stripe marks (owner 05-12) on white
+  /// chips, always ONE row that fits any width (cards are all Stripe takes).
+  static Widget officialCardRow({double height = 30, Key? key}) => Row(
+        key: key ?? const Key('official-card-logos'),
+        children: [
+          for (final n in const ['visa', 'mastercard', 'stripe'])
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 3),
+                child: _official(n, height),
+              ),
+            ),
+        ],
+      );
+
+  static Widget _official(String name, double height) => Container(
+        key: Key('official-logo-$name'),
+        height: height,
+        padding: EdgeInsets.symmetric(horizontal: 8, vertical: height * 0.2),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(7),
+          border: Border.all(color: const Color(0xFFE2E2E2)),
+        ),
+        alignment: Alignment.center,
+        child: Image.asset('assets/images/payment/$name.png',
+            fit: BoxFit.contain, filterQuality: FilterQuality.high),
+      );
+
   static Widget _dot(double size, Color color) => Container(width: size, height: size, decoration: BoxDecoration(color: color, shape: BoxShape.circle));
 
   static Widget _chip({

@@ -184,7 +184,10 @@ class WhatsAppCloudProvider:
         return True if state else None
 
     def configured(self) -> bool:
-        return bool(settings.WHATSAPP_ACCESS_TOKEN and settings.WHATSAPP_PHONE_NUMBER_ID)
+        # Paused (owner 05-12) until Meta verifies the company account:
+        # nothing is sent through Meta while WHATSAPP_META_ENABLED is off.
+        return bool(settings.WHATSAPP_META_ENABLED and settings.WHATSAPP_ACCESS_TOKEN
+                    and settings.WHATSAPP_PHONE_NUMBER_ID)
 
     @staticmethod
     def build_payload(to_e164: str, code: str, locale: str) -> dict:

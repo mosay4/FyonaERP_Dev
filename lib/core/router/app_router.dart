@@ -517,7 +517,10 @@ final goRouterProvider = Provider<GoRouter>((ref) {
               return '/account-entry';
             }
             final live = ref.read(subscriptionStatusProvider);
-            final verified = live.asData?.value;
+            // valueOrNull keeps the last answer while the 60 s background
+            // refresh reloads it (asData was null then, and a home tap fell
+            // through to /account-entry and stuck on the logo — owner 05-12).
+            final verified = live.valueOrNull;
             // Seed the branch from a response already obtained by account
             // entry. Navigation in a local route never awaits a new request.
             if (verified != null) {
@@ -538,7 +541,9 @@ final goRouterProvider = Provider<GoRouter>((ref) {
                   hasSectionAccess(saved, 'business')) {
                 await store.remember(directoryAccess, saved);
               }
-              snapshot = path == RouteNames.dashboard ? saved : saved ?? snapshot;
+              // Never discard this branch's own copy when the account has
+              // no saved status: null here bounced Home to /account-entry.
+              snapshot = saved ?? snapshot;
             }
             if (!sameDirectoryScope(directoryAccess, ref.read(directoryPilotAccessProvider))) {
               return '/account-entry';
@@ -845,12 +850,12 @@ final goRouterProvider = Provider<GoRouter>((ref) {
           GoRoute(
             path: RouteNames.dashboard,
             name: 'dashboard',
-            builder: (_, _) => const BusinessDashboardPage(),
+            pageBuilder: (_, state) => tabRootPage(state, const BusinessDashboardPage()),
           ),
           GoRoute(
             path: '/banks',
             name: 'businessBanks',
-            builder: (_, _) => const BusinessBanksPage(),
+            pageBuilder: (_, state) => tabRootPage(state, const BusinessBanksPage()),
           ),
           GoRoute(
             path: '/banks/detail',
@@ -887,7 +892,7 @@ final goRouterProvider = Provider<GoRouter>((ref) {
           GoRoute(
             path: RouteNames.reports,
             name: 'reports',
-            builder: (_, _) => const ReportsHubPage(),
+            pageBuilder: (_, state) => tabRootPage(state, const ReportsHubPage()),
           ),
           GoRoute(
             path: RouteNames.reportsView,
@@ -1234,7 +1239,7 @@ final goRouterProvider = Provider<GoRouter>((ref) {
           GoRoute(
             path: RouteNames.debts,
             name: 'debts',
-            builder: (_, _) => const BusinessDebtsPage(),
+            pageBuilder: (_, state) => tabRootPage(state, const BusinessDebtsPage()),
           ),
           GoRoute(
             path: '/debts/customers',
@@ -1421,12 +1426,12 @@ final goRouterProvider = Provider<GoRouter>((ref) {
           GoRoute(
             path: RouteNames.personalDashboard,
             name: 'personal',
-            builder: (_, _) => const PersonalDashboardPage(),
+            pageBuilder: (_, state) => tabRootPage(state, const PersonalDashboardPage()),
           ),
           GoRoute(
             path: RouteNames.personalSavings,
             name: 'personalSavings',
-            builder: (_, _) => const SavingsGoalsPage(),
+            pageBuilder: (_, state) => tabRootPage(state, const SavingsGoalsPage()),
           ),
           GoRoute(
             path: RouteNames.personalMerchantAccounts,
@@ -1526,19 +1531,19 @@ final goRouterProvider = Provider<GoRouter>((ref) {
           GoRoute(
             path: RouteNames.personalBanks,
             name: 'personalBanks',
-            builder: (_, state) {
+            pageBuilder: (_, state) {
               final extra = state.extra as Map<String, dynamic>?;
-              return PersonalBanksPage(
+              return tabRootPage(state, PersonalBanksPage(
                 openTransfer: extra?['openTransfer'] == true,
-              );
+              ));
             },
           ),
           GoRoute(
             path: RouteNames.personalDebts,
             name: 'personalDebts',
-            builder: (_, state) {
+            pageBuilder: (_, state) {
               final debtId = state.uri.queryParameters['debtId'];
-              return PersonalDebtsPage(debtId: debtId);
+              return tabRootPage(state, PersonalDebtsPage(debtId: debtId));
             },
           ),
           GoRoute(
@@ -2755,3 +2760,18 @@ class _ExtraDecoder extends Converter<Object?, Object?> {
     return input;
   }
 }
+
+/// Root page of a bottom-bar tab. Switching tabs REPLACES the screen at once,
+/// like the native iPhone/Android tab bar: the platform slide kept the old
+/// tab visible under the new one on iPhone (owner 05-12). Pages opened from
+/// a tab keep the normal platform transition.
+Page<void> tabRootPage(GoRouterState state, Widget child) => NoTransitionPage<void>(
+      key: state.pageKey,
+      name: state.name ?? state.path,
+      arguments: <String, String>{
+        ...state.pathParameters,
+        ...state.uri.queryParameters,
+      },
+      restorationId: state.pageKey.value,
+      child: child,
+    );

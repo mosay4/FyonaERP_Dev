@@ -1,6 +1,5 @@
 import 'package:fyona_flutter/features/subscription/presentation/widgets/apple_store_section.dart' show fyonaPrivacyUrl;
 import 'package:url_launcher/url_launcher.dart';
-import 'package:fyona_flutter/core/privacy/ai_consent.dart';
 import '../../../workspace/presentation/workspace_profile_tile.dart';
 import '../../../workspace/presentation/workspace_providers.dart';
 import 'dart:async';
@@ -15,6 +14,7 @@ import 'package:go_router/go_router.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:hugeicons/hugeicons.dart';
 import 'package:uuid/uuid.dart';
+import '../../../../shared/widgets/secure_image.dart';
 import '../../../../shared/widgets/reset_motion_dialog.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/utils/phone_format.dart';
@@ -520,8 +520,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
             // the connection dot in the header already shows its state.
             _buildBackupSection(isOnline),
           ],
-          const SizedBox(height: 18),
-          const _AiConsentTile(),
+          const SizedBox(height: 8),
           Center(
             child: TextButton(
               key: const Key('profile-privacy-policy'),
@@ -640,8 +639,16 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
   }
 
   Widget _buildProfileHeader(String name, String email, int verificationLevel) {
-    final avatarBytes =
-        ref.watch(sectionProfileProvider).avatar ?? ref.watch(avatarProvider);
+    // Same order as the side menu (owner 05-12): this device's copy first,
+    // else the picture saved on the server (changed on another device) —
+    // Business: the store picture; Personal: the account picture.
+    final avatarBytes = ref.watch(sectionProfileProvider).avatar ??
+        (widget.business ? null : ref.watch(avatarProvider));
+    final headerUser = ref.watch(authProvider).user;
+    final avatarUrl = avatarBytes != null
+        ? null
+        : _absoluteAvatarUrl(
+            widget.business ? headerUser?.organizationAvatar : headerUser?.avatar);
     final fs = R.fontSize(context, 17);
 
     return Container(
@@ -712,13 +719,27 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
                         backgroundImage: avatarBytes != null
                             ? MemoryImage(avatarBytes)
                             : null,
-                        child: avatarBytes == null
-                            ? HugeIcon(
-                                icon: HugeIcons.strokeRoundedUser,
-                                size: 42,
-                                color: Colors.white,
-                              )
-                            : null,
+                        child: avatarBytes != null
+                            ? null
+                            : avatarUrl != null
+                                ? ClipOval(
+                                    child: SecureImage(
+                                      url: avatarUrl,
+                                      fit: BoxFit.cover,
+                                      width: 88,
+                                      height: 88,
+                                      errorBuilder: (_, __, ___) => HugeIcon(
+                                        icon: HugeIcons.strokeRoundedUser,
+                                        size: 42,
+                                        color: Colors.white,
+                                      ),
+                                    ),
+                                  )
+                                : HugeIcon(
+                                    icon: HugeIcons.strokeRoundedUser,
+                                    size: 42,
+                                    color: Colors.white,
+                                  ),
                       ),
                     ),
                     // camera edit button
@@ -3350,106 +3371,211 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
     );
   }
 
+  /// Owner 05-12: no password box. Face ID (passcode as the alternative)
+  /// when the app lock is on → confirm → final irreversible warning → delete.
   Future<void> _confirmDeleteAccount() async {
     final l10n = AppLocalizations.of(context);
-    final password = TextEditingController();
-    String? error;
+    final ar = l10n.locale.languageCode != 'en';
+    var secured = false;
+    try {
+      await ref.read(biometricProvider.notifier).ready;
+    } catch (_) {}
+    if (!mounted) return;
+    secured = ref.read(biometricProvider).isEnabled;
+    if (!secured) {
+      try {
+        final pin = await ref.read(authLocalDataSourceProvider).getAppPin();
+        secured = pin != null && pin.isNotEmpty;
+      } catch (_) {}
+    }
+    if (!mounted) return;
+    if (secured) {
+      final ok = await verifySensitiveAction(context, ref,
+          reason: l10n.translate('accountDeleteTitle'), existingCredentialsOnly: true);
+      if (!ok || !mounted) return;
+    }
+    final go = await _deleteStep(
+      key: const Key('account-delete-step1'),
+      icon: Icons.person_remove_rounded,
+      title: l10n.translate('accountDeleteTitle'),
+      body: l10n.translate('accountDeleteBody'),
+      confirm: ar ? 'متابعة' : 'Continue',
+      confirmKey: const Key('account-delete-continue'),
+    );
+    if (go != true || !mounted) return;
     var busy = false;
+    String? error;
     final deleted = await showDialog<bool>(
       context: context,
       barrierDismissible: false,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setLocal) => AlertDialog(
-          backgroundColor: AppColors.surface,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-          title: Text(
-            l10n.translate('accountDeleteTitle'),
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              fontFamily: 'Cairo',
-              fontSize: R.fontSize(context, 17),
-              fontWeight: FontWeight.w800,
-              color: AppColors.danger,
-            ),
-          ),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  l10n.translate('accountDeleteBody'),
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontFamily: 'Cairo',
-                    fontSize: R.fontSize(context, 13),
-                    color: AppColors.textSecondary,
-                    height: 1.6,
-                  ),
-                ),
-                const SizedBox(height: 14),
-                TextField(
-                  key: const Key('account-delete-password'),
-                  controller: password,
-                  obscureText: true,
-                  decoration: InputDecoration(
-                    labelText: l10n.translate('accountDeletePassword'),
-                    errorText: error,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: busy ? null : () => Navigator.pop(ctx, false),
-              child: Text(l10n.translate('cancel'),
-                  style: const TextStyle(fontFamily: 'Cairo')),
-            ),
-            FilledButton(
-              key: const Key('account-delete-confirm'),
-              style: FilledButton.styleFrom(backgroundColor: AppColors.danger),
-              onPressed: busy
-                  ? null
-                  : () async {
-                      setLocal(() {
-                        busy = true;
-                        error = null;
-                      });
-                      try {
-                        await ref
-                            .read(auth2ServiceProvider)
-                            .accountDelete(password: password.text);
-                        if (ctx.mounted) Navigator.pop(ctx, true);
-                      } on Auth2Exception catch (e) {
-                        setLocal(() {
-                          busy = false;
-                          error = e.code == 'invalid_credentials'
-                              ? l10n.translate('accountDeleteWrongPassword')
-                              : (l10n.locale.languageCode == 'ar'
-                                      ? e.messageAr
-                                      : e.messageEn) ??
-                                  l10n.translate('accountDeleteFailed');
-                        });
-                      } catch (_) {
-                        setLocal(() {
-                          busy = false;
-                          error = l10n.translate('accountDeleteFailed');
-                        });
-                      }
-                    },
-              child: Text(l10n.translate('accountDeleteConfirm'),
-                  style: const TextStyle(
-                      fontFamily: 'Cairo', fontWeight: FontWeight.w800)),
-            ),
-          ],
+        builder: (ctx, setLocal) => _deleteDialogShell(
+          key: const Key('account-delete-final'),
+          icon: Icons.warning_amber_rounded,
+          title: ar ? 'تحذير أخير' : 'Final warning',
+          body: ar
+              ? 'سيُحذف حسابك وجميع اشتراكاتك وبريدك الإلكتروني ورقم هاتفك من جميع خوادم فيونا نهائيًا، ولا يمكن التراجع أو الاسترجاع بعد ذلك.\n\nاشتراكات App Store تُلغى من إعدادات Apple.'
+              : 'Your account, all subscriptions, email and phone number will be permanently deleted from all FYONA servers. This cannot be undone or recovered.\n\nApp Store subscriptions are cancelled in Apple settings.',
+          error: error,
+          busy: busy,
+          onCancel: () => Navigator.pop(ctx, false),
+          confirm: l10n.translate('accountDeleteConfirm'),
+          confirmKey: const Key('account-delete-confirm'),
+          onConfirm: () async {
+            setLocal(() {
+              busy = true;
+              error = null;
+            });
+            try {
+              await ref.read(auth2ServiceProvider).accountDelete();
+              if (ctx.mounted) Navigator.pop(ctx, true);
+            } on Auth2Exception catch (e) {
+              setLocal(() {
+                busy = false;
+                error = (ar ? e.messageAr : e.messageEn) ??
+                    l10n.translate('accountDeleteFailed');
+              });
+            } catch (_) {
+              setLocal(() {
+                busy = false;
+                error = l10n.translate('accountDeleteFailed');
+              });
+            }
+          },
         ),
       ),
     );
-    password.dispose();
     if (deleted == true && mounted) {
       await ref.read(authProvider.notifier).logout();
       if (mounted) context.go(RouteNames.login);
     }
+  }
+
+  Future<bool?> _deleteStep({
+    required Key key,
+    required IconData icon,
+    required String title,
+    required String body,
+    required String confirm,
+    required Key confirmKey,
+  }) =>
+      showDialog<bool>(
+        context: context,
+        builder: (ctx) => _deleteDialogShell(
+          key: key,
+          icon: icon,
+          title: title,
+          body: body,
+          onCancel: () => Navigator.pop(ctx, false),
+          confirm: confirm,
+          confirmKey: confirmKey,
+          onConfirm: () => Navigator.pop(ctx, true),
+        ),
+      );
+
+  /// Full-width, scrollable dialog: the text is never clipped sideways or at
+  /// the bottom, whatever the font scale.
+  Widget _deleteDialogShell({
+    required Key key,
+    required IconData icon,
+    required String title,
+    required String body,
+    required VoidCallback onCancel,
+    required String confirm,
+    required Key confirmKey,
+    required VoidCallback onConfirm,
+    String? error,
+    bool busy = false,
+  }) {
+    final l10n = AppLocalizations.of(context);
+    final maxH = MediaQuery.sizeOf(context).height * 0.8;
+    return Dialog(
+      key: key,
+      backgroundColor: AppColors.surface,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: 420, maxHeight: maxH),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(22, 24, 22, 18),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Center(
+                child: Container(
+                  width: 56,
+                  height: 56,
+                  decoration: BoxDecoration(
+                    color: AppColors.danger.withAlpha(22),
+                    shape: BoxShape.circle,
+                  ),
+                  child: Icon(icon, color: AppColors.danger, size: 28),
+                ),
+              ),
+              const SizedBox(height: 14),
+              Text(
+                title,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontFamily: 'Cairo',
+                  fontSize: R.fontSize(context, 17),
+                  fontWeight: FontWeight.w800,
+                  color: AppColors.danger,
+                ),
+              ),
+              const SizedBox(height: 10),
+              Text(
+                body,
+                textAlign: TextAlign.center,
+                softWrap: true,
+                style: TextStyle(
+                  fontFamily: 'Cairo',
+                  fontSize: R.fontSize(context, 13.5),
+                  color: AppColors.textSecondary,
+                  height: 1.7,
+                ),
+              ),
+              if (error != null) ...[
+                const SizedBox(height: 10),
+                Text(error,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                        fontFamily: 'Cairo',
+                        fontSize: R.fontSize(context, 12.5),
+                        color: AppColors.danger)),
+              ],
+              const SizedBox(height: 20),
+              SizedBox(
+                height: 48,
+                child: FilledButton(
+                  key: confirmKey,
+                  style: FilledButton.styleFrom(
+                    backgroundColor: AppColors.danger,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                  ),
+                  onPressed: busy ? null : onConfirm,
+                  child: busy
+                      ? const SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                      : Text(confirm,
+                          style: const TextStyle(
+                              fontFamily: 'Cairo', fontWeight: FontWeight.w800)),
+                ),
+              ),
+              const SizedBox(height: 6),
+              TextButton(
+                onPressed: busy ? null : onCancel,
+                child: Text(l10n.translate('cancel'),
+                    style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.w700)),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   Future<void> _confirmLogout() async {
@@ -5528,40 +5654,3 @@ class _CircleMaskPainter extends CustomPainter {
       oldDelegate.circleRadius != circleRadius;
 }
 
-/// Withdraw / give Sara's external-AI consent (App Store 5.1.2(i)).
-class _AiConsentTile extends StatefulWidget {
-  const _AiConsentTile();
-  @override
-  State<_AiConsentTile> createState() => _AiConsentTileState();
-}
-
-class _AiConsentTileState extends State<_AiConsentTile> {
-  bool? _on;
-
-  @override
-  void initState() {
-    super.initState();
-    AiConsent.granted().then((v) {
-      if (mounted) setState(() => _on = v);
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return SwitchListTile.adaptive(
-      key: const Key('profile-ai-consent'),
-      contentPadding: const EdgeInsets.symmetric(horizontal: 4),
-      value: _on ?? false,
-      onChanged: _on == null
-          ? null
-          : (v) async {
-              await AiConsent.setGranted(v);
-              if (mounted) setState(() => _on = v);
-            },
-      title: Text(
-        AppLocalizations.of(context).translate('aiConsentSetting'),
-        style: TextStyle(fontFamily: 'Cairo', fontSize: R.fontSize(context, 13), color: AppColors.textSecondary),
-      ),
-    );
-  }
-}

@@ -780,3 +780,132 @@ class TestSessionNeverEndsByItself:
         r4 = await env.client.post("/auth2/refresh", json={
             "refresh_token": old, "device_id": dev.id, **(await proof(env, dev, "refresh"))})
         assert r4.status_code == 401
+
+
+class TestGoogleOnIphone:
+    """Owner 05-12: Google sign-in on iPhone — the ID token may carry the
+    iOS OAuth client as its audience; any other audience is refused."""
+
+    async def test_ios_client_audience_accepted_other_refused(self, env, issuer):
+        ios = social_auth.settings.GOOGLE_IOS_CLIENT_ID
+        assert ios and ios != social_auth.settings.GOOGLE_WEB_CLIENT_ID
+        ok = await social_auth.verify_google(issuer.token(_google_claims(sub="g-ios", aud=ios)))
+        assert ok.subject == "g-ios"
+        with pytest.raises(social_auth.SocialTokenError):
+            await social_auth.verify_google(issuer.token(_google_claims(
+                sub="g-x", aud="999-other.apps.googleusercontent.com")))
+
+
+class TestSocialSameEmail:
+    """Owner 05-12: account made with Apple (fyona.dev@…); Google with the SAME
+    verified email on a second phone must reach that account through the new
+    device verification — never «enter a phone number» / «number taken»."""
+
+    async def _account_with_email(self, env, email):
+        primary = DeviceKey()
+        await register(env, primary)
+        async with env.factory() as db:
+            user = (await db.execute(select(User).where(User.phone_e164 == PHONE))).scalar_one()
+            user.email, user.email_verified = email, True
+            await db.commit()
+            return user.id
+
+    async def test_google_same_verified_email_goes_to_device_verification(self, env, issuer):
+        uid = await self._account_with_email(env, "Owner.Dev@gmail.com")
+        new = DeviceKey()
+        claims = _google_claims(sub="g-same", email="owner.dev@gmail.com")
+        r = await env.client.post("/auth2/social", json={
+            "provider": "google", "id_token": issuer.token(claims), "device": new.payload()})
+        assert r.status_code == 202, r.text
+        body = r.json()
+        assert body["needs_verification"] and "needs_phone" not in body
+        assert "device" in body["options"] and body["primary_device"]
+        # Not linked before the verification succeeds.
+        async with env.factory() as db:
+            assert (await db.execute(select(AuthIdentity).where(
+                AuthIdentity.provider == "google"))).scalar_one_or_none() is None
+
+        async def from_wa(start):
+            return env.wa.last_code
+
+        _s, r = await _verify_new_device(env, new, body["verification_id"], "whatsapp", from_wa)
+        assert r.status_code == 200, r.text
+        assert _s["phone_hint"].startswith("+9") and _s["phone_hint"].endswith(PHONE[-2:])
+        async with env.factory() as db:
+            ident = (await db.execute(select(AuthIdentity).where(
+                AuthIdentity.provider == "google"))).scalar_one()
+            assert ident.user_id == uid and ident.subject == "g-same"
+        # Next time on that (now trusted) phone: straight in.
+        n = await nonce(env, new)
+        r = await env.client.post("/auth2/social", json={
+            "provider": "google", "id_token": issuer.token(claims), "device": new.payload(),
+            "nonce": n, "signature": new.sign(n, "social")})
+        assert r.status_code == 200 and r.json()["access_token"]
+
+    async def test_unverified_or_other_email_never_links(self, env, issuer):
+        await self._account_with_email(env, "owner.dev@gmail.com")
+        for claims in (_google_claims(sub="g-a", email="owner.dev@gmail.com", email_verified=False),
+                       _google_claims(sub="g-b", email="someone.else@gmail.com")):
+            r = await env.client.post("/auth2/social", json={
+                "provider": "google", "id_token": issuer.token(claims),
+                "device": DeviceKey().payload()})
+            assert r.status_code == 200 and r.json()["needs_phone"] is True
+
+
+class TestPasswordChangeSessions:
+    """Owner 05-12: main device stays signed in (notice only); opt-in
+    «sign out of all devices» ends every session, main included."""
+
+    async def _second(self, env, dev):
+        r = await _login(env, dev, signed=False)
+
+        async def from_wa(start):
+            return env.wa.last_code
+
+        _s, r = await _verify_new_device(env, dev, r.json()["verification_id"], "whatsapp", from_wa)
+        assert r.status_code == 200, r.text
+        return r.json()
+
+    async def test_keep_main_then_sign_out_all(self, env):
+        main = DeviceKey()
+        t_main = await register(env, main)
+        b, c = DeviceKey(), DeviceKey()
+        t_b = await self._second(env, b)
+        t_c = await self._second(env, c)
+        me = lambda t, d: env.client.get("/auth/me", headers=auth_headers(t, d))  # noqa: E731
+        r = await env.client.post("/auth/change-password", headers=auth_headers(t_c, c), json={
+            "current_password": PASSWORD, "new_password": "N3w-Str0ng-Pass!"})
+        assert r.status_code == 200 and r.json()["logout_all"] is False, r.text
+        assert (await me(t_main, main)).status_code == 200   # main stays
+        assert (await me(t_c, c)).status_code == 200         # the changer stays
+        assert (await me(t_b, b)).status_code == 401         # other device out
+        r = await env.client.post("/auth/change-password", headers=auth_headers(t_main, main), json={
+            "current_password": "N3w-Str0ng-Pass!", "new_password": "Th1rd-Str0ng-Pass!",
+            "sign_out_all": True})
+        assert r.status_code == 200 and r.json()["logout_all"] is True, r.text
+        assert (await me(t_main, main)).status_code == 401
+        assert (await me(t_c, c)).status_code == 401
+
+
+def test_phone_hint_first_digit_and_last_two():
+    from app.api.v1.auth2 import phone_hint
+
+    assert phone_hint("+967736486492") == "+9" + "•" * 9 + "92"
+    assert phone_hint(None) is None and phone_hint("+12") is None
+
+
+class TestAccountDeleteNoPassword:
+    async def test_trusted_device_deletes_without_password_wrong_one_refused(self, env):
+        dev = DeviceKey()
+        auth = await register(env, dev)
+        r = await env.client.post("/auth2/account/delete", json={
+            "password": "wrong-Passw0rd!", **(await proof(env, dev, "account_delete"))},
+            headers=auth_headers(auth, dev))
+        assert r.status_code == 401
+        r = await env.client.post("/auth2/account/delete", json={
+            **(await proof(env, DeviceKey(), "account_delete"))},
+            headers=auth_headers(auth, dev))
+        assert r.status_code in (401, 403)  # another device's key: refused
+        r = await env.client.post("/auth2/account/delete", json={
+            **(await proof(env, dev, "account_delete"))}, headers=auth_headers(auth, dev))
+        assert r.status_code == 200, r.text

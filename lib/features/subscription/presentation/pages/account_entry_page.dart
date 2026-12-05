@@ -1,3 +1,4 @@
+import 'dart:async';
 import '../../../branches/data/branch_api.dart' show branchApiProvider;
 import '../../../branches/data/branch_epoch.dart';
 import 'package:flutter/material.dart';
@@ -33,9 +34,35 @@ class _AccountEntryPageState extends ConsumerState<AccountEntryPage> {
     Future.microtask(_enter);
   }
 
+  Timer? _watchdog;
+
+  @override
+  void dispose() {
+    _watchdog?.cancel();
+    super.dispose();
+  }
+
+  /// Never a logo forever (owner 05-12): when the next screen redirects
+  /// back here, go_router keeps this already-open page (no new initState),
+  /// so nothing would run again. If this page is still here shortly after
+  /// leaving it, resolve once more, then offer «retry».
+  int _bounces = 0;
+  void _armWatchdog() {
+    _watchdog?.cancel();
+    _watchdog = Timer(const Duration(seconds: 4), () {
+      if (!mounted) return;
+      if (_bounces++ == 0) {
+        _enter();
+      } else {
+        setState(() => _failed = true);
+      }
+    });
+  }
+
   /// The next screen crossfades in over the branded entry (no jump).
   void _go(String location) {
     BrandEntryHandoff.arm();
+    _armWatchdog();
     context.go(location);
     // A notification tap waited while account entry decided the home
     // screen: deliver it now, over that home screen.
@@ -47,6 +74,7 @@ class _AccountEntryPageState extends ConsumerState<AccountEntryPage> {
   }
 
   Future<void> _enter() async {
+    _watchdog?.cancel();
     if (mounted) setState(() => _failed = false);
     try {
       final user = ref.read(authProvider).user;
@@ -83,8 +111,10 @@ class _AccountEntryPageState extends ConsumerState<AccountEntryPage> {
       if (pilot != null && user != null && user.preferredUsageMode == 'business') {
         final store = ref.read(directoryPilotStoreProvider);
         final saved = await store.entry(pilot);
-        if (!mounted ||
-            !sameDirectoryScope(pilot, ref.read(directoryPilotAccessProvider))) {
+        if (!mounted) return;
+        if (!sameDirectoryScope(pilot, ref.read(directoryPilotAccessProvider))) {
+          // The store changed meanwhile: resolve again for the new one.
+          _armWatchdog();
           return;
         }
         final preferBusiness = await SectionHistory.restore(
@@ -105,7 +135,11 @@ class _AccountEntryPageState extends ConsumerState<AccountEntryPage> {
             : ref.read(personalOfflineAccessProvider).read(user),
       );
       if (!mounted) return;
-      if (ref.read(authProvider).user?.id != user?.id) return;
+      if (ref.read(authProvider).user?.id != user?.id) {
+        // Another account signed in meanwhile: resolve for that one.
+        _armWatchdog();
+        return;
+      }
       if (status == null) {
         setState(() => _failed = true);
         return;
@@ -167,7 +201,10 @@ class _AccountEntryPageState extends ConsumerState<AccountEntryPage> {
     body: BrandEntryView(
       footer: _failed
           ? FilledButton(
-              onPressed: _enter,
+              onPressed: () {
+                _bounces = 0;
+                _enter();
+              },
               child: Text(AppLocalizations.of(context).translate('retry')),
             )
           : null,

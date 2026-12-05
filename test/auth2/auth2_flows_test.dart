@@ -270,12 +270,13 @@ void main() {
     await pumpFor(tester, const Duration(seconds: 1));
   });
 
-  testWidgetsOn(TargetPlatform.iOS, 'iOS shows Apple only; Apple sends the raw nonce', (tester) async {
+  testWidgetsOn(TargetPlatform.iOS, 'iOS shows Apple and Google (owner 05-12); Apple sends the raw nonce', (tester) async {
     final h = Auth2Harness();
     h.api.socialResult = fakeAuthenticated();
     await h.pump(tester);
     expect(find.byKey(const Key('apple_button')), findsOneWidget);
-    expect(find.byKey(const Key('google_button')), findsNothing);
+    expect(find.byKey(const Key('google_button')), findsOneWidget);
+    expect(find.byKey(const Key('legacy_email_login')), findsNothing);
     await tester.tap(find.byKey(const Key('apple_button')));
     await pumpFor(tester);
     expect(h.social.appleCalls, 1);
@@ -376,5 +377,22 @@ void main() {
       'options': ['sms', 'whatsapp', 'device'],
     });
     expect(v.options, ['whatsapp', 'device']);
+  });
+
+  testWidgetsOn(TargetPlatform.iOS, 'iPhone login: Apple, Google, sign in and create account fit without scrolling', (tester) async {
+    final h = Auth2Harness();
+    await h.pump(tester);
+    // iPhone 13 mini usable area (375×812 minus safe areas ≈ 375×734).
+    tester.view.physicalSize = const Size(375 * 3, 734 * 3);
+    tester.view.devicePixelRatio = 3;
+    await tester.pumpAndSettle();
+    final screen = tester.getRect(find.byType(Scaffold).first);
+    for (final k in ['login_button', 'apple_button', 'google_button', 'register_button']) {
+      final r = tester.getRect(find.byKey(Key(k)));
+      expect(r.bottom <= screen.bottom && r.top >= screen.top, isTrue, reason: '$k at $r');
+    }
+    final apple = tester.getRect(find.byKey(const Key('apple_button')));
+    final google = tester.getRect(find.byKey(const Key('google_button')));
+    expect(apple.top < google.top, isTrue);
   });
 }

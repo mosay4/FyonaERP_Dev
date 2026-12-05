@@ -64,12 +64,17 @@ class OtpChallenge {
   final int expiresIn;
   final DateTime receivedAt;
 
+  /// Masked number (first digit + last two) for WhatsApp/SMS codes of a
+  /// new-device sign-in, when the number was never typed on this device.
+  final String? phoneHint;
+
   OtpChallenge({
     required this.challengeId,
     required this.channel,
     required this.status,
     required this.resendAfter,
     required this.expiresIn,
+    this.phoneHint,
     DateTime? receivedAt,
   }) : receivedAt = receivedAt ?? DateTime.now();
 
@@ -79,6 +84,9 @@ class OtpChallenge {
         status: (j['status'] ?? 'queued').toString(),
         resendAfter: _int(j['resend_after']) ?? 30,
         expiresIn: _int(j['expires_in']) ?? 300,
+        phoneHint: (j['phone_hint'] as String?)?.trim().isNotEmpty == true
+            ? (j['phone_hint'] as String).trim()
+            : null,
       );
 
   DateTime get expiresAt => receivedAt.add(Duration(seconds: expiresIn));

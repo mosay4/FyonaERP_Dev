@@ -476,12 +476,18 @@ class _PlansPageState extends ConsumerState<PlansPage> {
       final name = plan.name.isNotEmpty ? plan.name : _planName(key, l10n);
       final priceYearly = plan.priceYearly;
       final priceCurrency = plan.currency.isNotEmpty ? plan.currency : 'USD';
-      final description = (plan.description == null || plan.description!.isEmpty)
+      // Owner 05-12: the three paid plans always show the app's own clear,
+      // localized bullets (what is in the plan and what sets it apart);
+      // the server text is kept only for a plan the app does not know.
+      final curated = l10n.translateList('planFeatures_$key');
+      final known = const {'personal', 'business', 'premium'}.contains(key) &&
+          curated.isNotEmpty;
+      final description = known ||
+              plan.description == null ||
+              plan.description!.isEmpty
           ? l10n.translate('planDesc_$key')
           : plan.description!;
-      final features = plan.features.isNotEmpty
-          ? plan.features
-          : l10n.translateList('planFeatures_$key');
+      final features = known || plan.features.isEmpty ? curated : plan.features;
       final iconName = plan.icon;
 
       // ── Marketing discount (admin, validated window) ──

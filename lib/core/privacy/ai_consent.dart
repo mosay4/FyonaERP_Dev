@@ -10,7 +10,8 @@ import '../router/shell_keys.dart';
 /// Explicit consent before any data reaches Sara's external AI provider
 /// (App Store 5.1.2(i), owner 04-12). One gate in the network layer: no
 /// screen can send a question, file, voice note or report data to the AI
-/// before the user agreed, and the user can withdraw at any time (Profile).
+/// before the user agreed. Asked on entering Sara (owner 05-12): once
+/// granted it is never asked again; a refusal is asked again next time.
 abstract final class AiConsent {
   static const prefsKey = 'fyona_ai_consent_v1';
   static Completer<bool>? _asking;
@@ -81,6 +82,8 @@ abstract final class AiConsent {
       );
 }
 
+/// System-permission style prompt (owner 05-12): Sara's photo, one clear
+/// question, the facts in short lines, two full-width choices.
 class AiConsentDialog extends StatelessWidget {
   const AiConsentDialog({super.key});
 
@@ -88,37 +91,115 @@ class AiConsentDialog extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = AppLocalizations.of(context);
     final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final muted = theme.textTheme.bodySmall?.color ?? cs.onSurface.withAlpha(170);
     Widget point(IconData icon, String key) => Padding(
-          padding: const EdgeInsets.only(bottom: 10),
+          padding: const EdgeInsets.only(bottom: 8),
           child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Icon(icon, size: 20, color: theme.colorScheme.primary),
-            const SizedBox(width: 10),
-            Expanded(child: Text(t.translate(key), style: theme.textTheme.bodyMedium?.copyWith(height: 1.45))),
+            Icon(icon, size: 17, color: cs.primary),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(t.translate(key),
+                  style: TextStyle(fontFamily: 'Cairo', fontSize: 12.5, height: 1.5, color: muted)),
+            ),
           ]),
         );
-    return AlertDialog(
+    final divider = Divider(height: 1, thickness: 0.6, color: cs.outlineVariant.withAlpha(140));
+    return Dialog(
       key: const Key('ai-consent-dialog'),
-      title: Text(t.translate('aiConsentTitle'), style: const TextStyle(fontWeight: FontWeight.w700)),
-      content: SingleChildScrollView(
-        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-          point(Icons.outbox_outlined, 'aiConsentWhat'),
-          point(Icons.dns_outlined, 'aiConsentWho'),
-          point(Icons.block_outlined, 'aiConsentNoAds'),
-          point(Icons.toggle_on_outlined, 'aiConsentWithdraw'),
+      insetPadding: const EdgeInsets.symmetric(horizontal: 36, vertical: 24),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+      clipBehavior: Clip.antiAlias,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+            maxWidth: 330, maxHeight: MediaQuery.sizeOf(context).height * 0.85),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Flexible(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(20, 22, 20, 14),
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                ClipOval(
+                  child: Image.asset('assets/images/sara_avatar.jpg',
+                      width: 64, height: 64, fit: BoxFit.cover,
+                      errorBuilder: (_, _, _) => const SizedBox(width: 64, height: 64)),
+                ),
+                const SizedBox(height: 12),
+                Text(t.translate('aiConsentTitle'),
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                        fontFamily: 'Cairo', fontSize: 16.5, fontWeight: FontWeight.w800)),
+                const SizedBox(height: 12),
+                point(Icons.outbox_outlined, 'aiConsentWhat'),
+                point(Icons.dns_outlined, 'aiConsentWho'),
+                point(Icons.block_outlined, 'aiConsentNoAds'),
+                point(Icons.verified_user_outlined, 'aiConsentWithdraw'),
+              ]),
+            ),
+          ),
+          divider,
+          SizedBox(
+            width: double.infinity,
+            height: 50,
+            child: TextButton(
+              key: const Key('ai-consent-accept'),
+              onPressed: () => Navigator.of(context).pop(true),
+              child: Text(t.translate('aiConsentAccept'),
+                  style: TextStyle(
+                      fontFamily: 'Cairo', fontSize: 15, fontWeight: FontWeight.w800,
+                      color: cs.primary)),
+            ),
+          ),
+          divider,
+          SizedBox(
+            width: double.infinity,
+            height: 50,
+            child: TextButton(
+              key: const Key('ai-consent-decline'),
+              onPressed: () => Navigator.of(context).pop(false),
+              child: Text(t.translate('aiConsentDecline'),
+                  style: TextStyle(
+                      fontFamily: 'Cairo', fontSize: 15, fontWeight: FontWeight.w600,
+                      color: muted)),
+            ),
+          ),
         ]),
       ),
-      actions: [
-        TextButton(
-          key: const Key('ai-consent-decline'),
-          onPressed: () => Navigator.of(context).pop(false),
-          child: Text(t.translate('aiConsentDecline')),
+    );
+  }
+}
+
+/// Shown over Sara while the permission is declined: nothing reaches the AI;
+/// the next entry (or this button) asks again.
+class AiConsentBlocked extends StatelessWidget {
+  const AiConsentBlocked({super.key, required this.onAsk});
+  final VoidCallback onAsk;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = AppLocalizations.of(context);
+    final theme = Theme.of(context);
+    return Material(
+      key: const Key('ai-consent-blocked'),
+      color: theme.scaffoldBackgroundColor.withAlpha(245),
+      child: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(32),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Icon(Icons.lock_outline_rounded, size: 44, color: theme.colorScheme.primary),
+            const SizedBox(height: 14),
+            Text(t.translate('aiConsentDeclined'),
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontFamily: 'Cairo', fontSize: 15, fontWeight: FontWeight.w700)),
+            const SizedBox(height: 18),
+            FilledButton(
+              key: const Key('ai-consent-ask-again'),
+              onPressed: onAsk,
+              child: Text(t.translate('aiConsentReview'),
+                  style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.w700)),
+            ),
+          ]),
         ),
-        FilledButton(
-          key: const Key('ai-consent-accept'),
-          onPressed: () => Navigator.of(context).pop(true),
-          child: Text(t.translate('aiConsentAccept')),
-        ),
-      ],
+      ),
     );
   }
 }

@@ -742,10 +742,10 @@ const List<HelpEntry> kHelpSettings = [
   ),
   HelpEntry(
     id: 's.profile.ai_consent',
-    keys: ['aiConsentSetting'],
+    keys: ['aiConsentTitle'],
     icon: Icons.privacy_tip_rounded,
-    ar: 'تشغّل أو توقف إرسال بياناتك لسارة (ذكاء اصطناعي خارجي). إذا أوقفتها، سارة تسألك قبل أي طلب.',
-    en: 'Turns sharing your data with Sara (external AI) on or off. When off, Sara asks before any request.',
+    ar: 'إذن سارة: يظهر عند دخول سارة. «السماح» مرة واحدة فقط؛ «عدم السماح» يوقف سارة ويُسأل مرة ثانية في الدخول التالي.',
+    en: "Sara's permission: shown when you open Sara. «Allow» is asked once; «Don't Allow» pauses Sara and asks again next time.",
   ),
   HelpEntry(
     id: 's.profile.exit',

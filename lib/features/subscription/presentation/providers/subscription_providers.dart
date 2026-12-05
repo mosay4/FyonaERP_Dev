@@ -98,7 +98,8 @@ final savedBusinessStatusProvider =
 final businessNavigationStatusProvider =
     FutureProvider<Map<String, dynamic>?>((ref) {
       final live = ref.watch(subscriptionStatusProvider);
-      final status = live.asData?.value;
+      // The last answer stays valid while a background refresh reloads it.
+      final status = live.valueOrNull;
       if (status != null) return status;
       if (live.hasError && !isConnectivityError(live.error!)) return null;
       return ref.watch(savedBusinessStatusProvider.future);
