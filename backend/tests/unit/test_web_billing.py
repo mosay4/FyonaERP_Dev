@@ -215,3 +215,17 @@ class TestCheckoutFastPath:
         svc, pay, calls = self._service(monkeypatch, sess)
         pay.status = "paid"
         assert await svc.confirm_checkout_session(pay) == "paid" and calls == []
+
+
+def test_visible_push_has_apns_sound_and_wake():
+    """iPhone: default sound + content-available (tray-key claim); the
+    Android part of the message is untouched."""
+    from app.domain.services.push_service import _build_message
+
+    m = _build_message("tok", title="t", body="b", data={"notif_tag": "x"})
+    assert m.apns.payload.aps.sound == "default"
+    assert m.apns.payload.aps.content_available is True
+    assert m.apns.headers == {"apns-collapse-id": "x"}
+    assert m.android.notification.channel_id
+    m2 = _build_message("tok", title="t", body="b", data={})
+    assert m2.apns.headers is None and m2.apns.payload.aps.sound == "default"

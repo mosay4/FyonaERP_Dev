@@ -1,5 +1,6 @@
 import 'package:fyona_flutter/features/subscription/presentation/providers/apple_iap_provider.dart';
 import 'dart:async';
+import 'dart:io' show Platform;
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:dio/dio.dart';
@@ -237,7 +238,7 @@ Future<void> main() async {
   // Register the background handler SYNCHRONOUSLY before any async work so
   // terminated-state FCM always has a entry-point (registration race used
   // to drop the first background push after a cold kill).
-  if (!DirectoryPilotBuild.enabled) {
+  if (_pushEnabled) {
     try {
       FirebaseMessaging.onBackgroundMessage(firebaseMessagingBackgroundHandler);
     } catch (_) {}
@@ -247,7 +248,7 @@ Future<void> main() async {
   // by the SplashScreen AFTER the first frame so the video platform is ready.
   // Calling VideoPlayerController.initialize() before runApp fails silently
   // (the platform is not registered yet) leaving _ready=false → no intro.
-  if (!DirectoryPilotBuild.enabled) unawaited(_initFirebaseBackground());
+  if (_pushEnabled) unawaited(_initFirebaseBackground());
 
   // Non-critical: warm the real device identity for session recognition
   // (model/OS headers). Cached on first read; requests never wait for it.
@@ -303,6 +304,18 @@ Future<void> main() async {
   unawaited(removeRetiredBusinessStorage().catchError((Object error, StackTrace stack) {
     StartupLogger.error('RETIRED_STORAGE_CLEANUP_FAILED', error, stack);
   }));
+}
+
+/// Firebase (push) runs in every build except the Android Directory Pilot
+/// build, which stays as it was. iPhone builds always use Firebase
+/// (project fyonaerp, GoogleService-Info.plist) for FCM/APNs (owner 05-12).
+bool get _pushEnabled {
+  if (!DirectoryPilotBuild.enabled) return true;
+  try {
+    return Platform.isIOS;
+  } catch (_) {
+    return false;
+  }
 }
 
 /// Best-effort Firebase init in background — never stalls startup.

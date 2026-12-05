@@ -232,8 +232,15 @@ def _build_message(token: str, *, title: str, body: str, data: dict,
                 **({"tag": tag} if tag else {}),
             ),
         ),
-        **({"apns": messaging.APNSConfig(headers={"apns-collapse-id": tag})}
-           if tag else {}),
+        # iPhone (APNs): the alert plays the default sound, and
+        # content-available wakes the app briefly so the background handler
+        # claims the tray key (the in-app poll then never paints a second
+        # copy). The collapse id keeps the stable tray tag. Android unchanged.
+        apns=messaging.APNSConfig(
+            headers={"apns-collapse-id": tag} if tag else None,
+            payload=messaging.APNSPayload(
+                aps=messaging.Aps(sound="default", content_available=True)),
+        ),
     )
 
 

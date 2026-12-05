@@ -113,7 +113,9 @@ def test_build_message_sets_android_tag_only_when_given():
     assert tagged.apns is not None
     plain = ps._build_message("tok", title="t", body="b", data={"action_payload": "n"})
     assert plain.android.notification.tag is None
-    assert plain.apns is None
+    # iPhone always gets sound + wake (05-12); the collapse id only with a tag.
+    assert plain.apns.headers is None
+    assert tagged.apns.headers == {"apns-collapse-id": "x1"}
 
 
 @pytest.mark.asyncio

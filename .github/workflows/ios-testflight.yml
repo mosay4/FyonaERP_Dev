@@ -119,11 +119,18 @@ jobs:
       - name: Archive (manual signing, Runner target only)
         run: |
           set -o pipefail
+          # TestFlight / App Store builds talk to the PRODUCTION APNs: the
+          # distribution profile carries aps-environment=production, and the
+          # signed app must say the same (the repo file stays "development"
+          # for local debug builds).
+          plutil -replace aps-environment -string production ios/Runner/Runner.entitlements
           xcodebuild -workspace ios/Runner.xcworkspace -scheme Runner \
             -configuration Release -destination 'generic/platform=iOS' \
             -archivePath "$RUNNER_TEMP/Runner.xcarchive" \
             archive | tail -40
-          codesign -d --entitlements :- "$RUNNER_TEMP/Runner.xcarchive/Products/Applications/Runner.app" | grep -q aps-environment
+          ents=$(codesign -d --entitlements :- "$RUNNER_TEMP/Runner.xcarchive/Products/Applications/Runner.app" 2>/dev/null)
+          echo "$ents" | plutil -extract aps-environment raw -o - - | tee /dev/stderr | grep -qx production
+          test -f "$RUNNER_TEMP/Runner.xcarchive/Products/Applications/Runner.app/GoogleService-Info.plist"
       - name: Store compliance — privacy manifest and usage strings inside the archive
         run: |
           app="$RUNNER_TEMP/Runner.xcarchive/Products/Applications/Runner.app"

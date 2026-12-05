@@ -581,6 +581,17 @@ def main():
             if name in ("CLOUDFLARE_ACCOUNT_ID", "R2_ACCESS_KEY_ID",
                         "R2_SECRET_ACCESS_KEY", "R2_BUCKET") and value.strip():
                 env[name] = value.strip()
+    # Push (FCM -> Android/APNs) for the existing Firebase project fyonaerp:
+    # the Admin service-account JSON is a private state file next to the
+    # other keys (never in the release or git); outbound via the egress
+    # gateway (oauth2.googleapis.com + fcm.googleapis.com allow-listed).
+    firebase_key = root / "firebase-admin.json"
+    if managed and firebase_key.is_file():
+        env["FIREBASE_CREDENTIALS_PATH"] = str(firebase_key)
+        env["FIREBASE_PROJECT_ID"] = "fyonaerp"
+        env.setdefault("HTTPS_PROXY", "http://127.0.0.1:18990")
+        if env["HTTPS_PROXY"] == "http://127.0.0.1:1":
+            env["HTTPS_PROXY"] = "http://127.0.0.1:18990"
     apple_key = root / "apple-authkey.p8"
     if managed and apple_key.is_file():
         env["APPLE_PRIVATE_KEY_PATH"] = str(apple_key)
