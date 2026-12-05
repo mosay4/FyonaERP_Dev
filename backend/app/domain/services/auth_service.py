@@ -315,6 +315,23 @@ class AuthService:
         except Exception:  # noqa: BLE001 — never block a refresh on the cache
             pass
 
+    async def session_by_previous_token(self, token_hash: str):
+        """The active session whose LAST presented token this is (its newer
+        token never reached the phone)."""
+        try:
+            db = getattr(self._session_repo, "db", None)
+            if db is None:
+                return None
+            from sqlalchemy import select as _select
+
+            from app.domain.entities.auth_entities import UserSession as _US
+
+            return (await db.execute(_select(_US).where(
+                _US.prev_refresh_token == token_hash, _US.is_active.is_(True)))
+            ).scalars().first()
+        except Exception:  # noqa: BLE001 — older schema: no previous token
+            return None
+
     async def _grace_session(self, token_hash: str):
         try:
             from app.core.redis import cache_get
@@ -335,6 +352,8 @@ class AuthService:
     ) -> TokenResponse:
         token_hash = hash_refresh_token(refresh_token)
         session = await self._session_repo.get_by_refresh_token(token_hash)
+        if not session:
+            session = await self.session_by_previous_token(token_hash)
         if not session:
             # The app may have been closed while a refresh was in flight: the
             # server rotated the token but the reply never reached the phone,
@@ -362,6 +381,9 @@ class AuthService:
         # with "unknown device" rows and tripping the 5-device cap.
         new_raw = create_refresh_token(str(user.id))
         await self._remember_rotated(session.refresh_token, session.id)
+        # The token just presented stays usable until the new one is used
+        # (the reply may never reach the phone); any older token dies here.
+        session.prev_refresh_token = token_hash
         session.refresh_token = hash_refresh_token(new_raw)
         session.expires_at = datetime.now(timezone.utc) + timedelta(
             days=settings.JWT_REFRESH_TOKEN_EXPIRE_DAYS

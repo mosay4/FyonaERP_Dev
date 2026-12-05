@@ -113,6 +113,11 @@ class UserSession(Base):
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
     )
     refresh_token = Column(String(500), nullable=False, index=True)
+    # Hash of the token the phone presented at the last renewal. It stays
+    # valid until the phone uses the new one: iPhone suspends the app right
+    # after a renewal goes out, the reply is lost and the phone still holds
+    # this token (owner 05-12: repeated sign-ins on iPhone only).
+    prev_refresh_token = Column(String(500), index=True)
     device_name = Column(String(200))
     custom_name = Column(String(200))
     ip_address = Column(String(50))

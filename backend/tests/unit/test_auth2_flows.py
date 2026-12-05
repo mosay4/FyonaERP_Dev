@@ -820,6 +820,40 @@ class TestSessionNeverEndsByItself:
             "refresh_token": old, "device_id": dev.id, **(await proof(env, dev, "refresh"))})
         assert r4.status_code == 401
 
+    async def test_iphone_suspended_mid_refresh_hours_later(self, env, monkeypatch):
+        """Owner 05-12: iPhone suspends the app right after a renewal goes
+        out; the phone comes back hours later (no 2-minute cache left) with
+        the token it presented. It is renewed, not logged out — and once the
+        newer token has been used, the older one is refused."""
+        import app.core.redis as redis_mod
+
+        async def nothing(*_a, **_k):
+            return None
+
+        monkeypatch.setattr(redis_mod, "cache_set", nothing)
+        monkeypatch.setattr(redis_mod, "cache_get", nothing)
+        dev = DeviceKey()
+        auth = await register(env, dev)
+        held = auth["refresh_token"]
+
+        async def renew(token):
+            return await env.client.post("/auth2/refresh", json={
+                "refresh_token": token, "device_id": dev.id,
+                **(await proof(env, dev, "refresh"))})
+
+        lost = await renew(held)  # the reply never reaches the phone
+        assert lost.status_code == 200
+        again = await renew(held)  # hours later, same token
+        assert again.status_code == 200, again.text
+        assert (await renew(lost.json()["refresh_token"])).status_code == 401
+        fresh = again.json()["refresh_token"]
+        used = await renew(fresh)  # the phone uses the new token
+        assert used.status_code == 200
+        assert (await renew(held)).status_code == 401
+        assert (await renew(used.json()["refresh_token"])).status_code == 200
+        async with env.factory() as db:
+            assert len((await db.execute(select(UserSession))).scalars().all()) == 1
+
 
 class TestGoogleOnIphone:
     """Owner 05-12: Google sign-in on iPhone — the ID token may carry the

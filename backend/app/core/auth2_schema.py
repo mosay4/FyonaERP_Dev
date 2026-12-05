@@ -52,5 +52,11 @@ async def install(engine) -> None:
                 "ALTER TABLE IF EXISTS subscription_requests ADD COLUMN IF NOT EXISTS discount_percent INTEGER",
                 # Per-provider OTP budgets "p:<provider>" (migration 126).
                 "ALTER TABLE otp_budgets ALTER COLUMN channel TYPE VARCHAR(40)",
+                # Previous refresh token of a session (migration 127).
+                "ALTER TABLE IF EXISTS user_sessions ADD COLUMN IF NOT EXISTS prev_refresh_token VARCHAR(500)",
             ):
                 await conn.execute(sa.text(stmt))
+            if await conn.scalar(sa.text("SELECT to_regclass('public.user_sessions') IS NOT NULL")):
+                await conn.execute(sa.text(
+                    "CREATE INDEX IF NOT EXISTS ix_user_sessions_prev_refresh_token "
+                    "ON user_sessions (prev_refresh_token)"))

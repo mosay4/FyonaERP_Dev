@@ -926,6 +926,9 @@ async def refresh(body: RefreshIn, request: Request, db: AsyncSession = Depends(
         session = (await db.execute(select(UserSession).where(
             UserSession.refresh_token == hash_refresh_token(body.refresh_token)))).scalar_one_or_none()
         if session is None:
+            session = await _svc(db).session_by_previous_token(
+                hash_refresh_token(body.refresh_token))
+        if session is None:
             session = await _svc(db)._grace_session(hash_refresh_token(body.refresh_token))
         if session is None or not session.is_active:
             raise AuthError("verification_expired", 401)
