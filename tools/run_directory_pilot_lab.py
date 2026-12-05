@@ -172,6 +172,14 @@ if qa_directory.INVITES:
         from app.domain.entities.banner_stat_entities import BannerDailyStat
         async with engine.begin() as connection:
             await connection.run_sync(lambda c: BannerDailyStat.__table__.create(c, checkfirst=True))
+        # New tables only (05-12): Apple IAP ledger + notification dedup, and
+        # chat report/block. checkfirst: never touches an existing table.
+        from app.domain.entities.apple_iap_entities import AppleIapNotification, AppleIapTransaction
+        from app.domain.entities.chat_entities import ChatBlock, ChatReport
+        async with engine.begin() as connection:
+            for table in (AppleIapTransaction.__table__, AppleIapNotification.__table__,
+                          ChatBlock.__table__, ChatReport.__table__):
+                await connection.run_sync(lambda c, t=table: t.create(c, checkfirst=True))
         if os.environ.get('FYONA_QA_CASH_RELAY') == '1':
             from app.domain.services.qa_cash_admission import orders
             async with engine.begin() as connection:

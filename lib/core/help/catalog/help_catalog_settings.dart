@@ -1170,8 +1170,8 @@ const List<HelpEntry> kHelpSettings = [
   HelpEntry(
     id: 's.sub.payApple',
     keys: ['appleMethod', 'appleBuyButton', 'appleRenewButton', 'appleNotReady'],
-    icons: [Icons.apple],
-    icon: Icons.apple,
+    icons: [Icons.storefront_rounded],
+    icon: Icons.storefront_rounded,
     arTitle: 'الاشتراك عبر متجر أبل',
     enTitle: 'App Store',
     ar: 'تشترك من حساب Apple حقك. السعر من App Store، ويتجدد كل سنة لين تلغيه من إعدادات Apple.',

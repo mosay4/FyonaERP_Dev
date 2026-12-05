@@ -63,8 +63,6 @@ class AppleBuyButton extends StatelessWidget {
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              const Icon(Icons.apple, color: Colors.white, size: 24),
-                              const SizedBox(width: 8),
                               Flexible(
                                 child: FittedBox(
                                   fit: BoxFit.scaleDown,
@@ -122,7 +120,7 @@ class AppleMethodChip extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(Icons.apple, size: 26, color: selected || !dark ? (selected ? Colors.white : _black) : Colors.white),
+              Icon(Icons.storefront_rounded, size: 26, color: selected || !dark ? (selected ? Colors.white : _black) : Colors.white),
               const SizedBox(height: 6),
               Text(
                 AppLocalizations.of(context).translate('appleMethod'),
