@@ -398,6 +398,7 @@ def _sub_request_dict(r: SubscriptionRequest, amount: float = 0.0, currency: str
         "proof_images": proof_images,
         "period": r.period,
         "amount": amount,
+        "discount_percent": getattr(r, "discount_percent", None),
         "currency": r.currency or currency,
         "user_name": _user_display_name(user),
         "user_email": user.email if user is not None else None,
@@ -764,9 +765,21 @@ def _plan_package_type(plan) -> Optional[str]:
 
 
 async def _plan_amount_for(db: AsyncSession, req: SubscriptionRequest) -> tuple:
-    """Return (amount, currency) for a subscription request based on its plan."""
+    """Return (amount, currency) for a subscription request.
+
+    The amount stored on the request at submit time (plan price with the
+    discount active then) wins; older requests fall back to the plan price.
+    """
     amount = 0.0
     currency = "SAR"
+    stored = getattr(req, "amount", None)
+    if stored is not None and float(stored) > 0:
+        plan_cur = None
+        try:
+            plan_cur = (await _get_plan_by_id(db, req.plan_id)).currency if req.plan_id else None
+        except Exception:
+            plan_cur = None
+        return float(stored), (req.currency or plan_cur or currency)
     plan = await _get_plan_by_id(db, req.plan_id) if req.plan_id else None
     if plan is None and str(req.plan_id or "") in {"1", "2", "3"}:
         # Legacy numeric ids (1=personal, 2=business, 3=premium) map to the
@@ -855,11 +868,16 @@ async def approve_subscription_request(
     if bank.is_active is False:
         raise HTTPException(status_code=400, detail="الحساب البنكي غير فعال")
 
-    # ── 3. Amount (required, must be positive) ──
-    if body.amount is None:
+    # ── 3. Amount (must be positive) ──
+    # Default: the amount the customer was asked for at submit time (plan
+    # price with the discount active then), owner 05-12.
+    body_amount = body.amount
+    if body_amount is None and getattr(req, "amount", None) is not None:
+        body_amount = float(req.amount)
+    if body_amount is None:
         raise HTTPException(status_code=400, detail="يجب إدخال المبلغ المدفوع قبل الاعتماد")
     try:
-        amount = float(body.amount)
+        amount = float(body_amount)
     except (TypeError, ValueError):
         raise HTTPException(status_code=400, detail="المبلغ غير صالح")
     if amount <= 0:

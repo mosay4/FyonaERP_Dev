@@ -184,6 +184,37 @@ class TestRegisterAndLogin:
         # Now trusted: signs in without verification.
         assert (await _login(env, new)).status_code == 200
 
+    async def test_trusted_device_still_approves_after_phone_cycle_started(self, env):
+        """Owner 05-12 (flow C): 60 s without approval starts WhatsApp → SMS;
+        the trusted device can still approve, and that stops the cycle."""
+        primary = DeviceKey(name="Primary phone")
+        p_auth = await register(env, primary)
+        new = DeviceKey(name="New tablet")
+        r = await _login(env, new, signed=False)
+        vid = r.json()["verification_id"]
+        r = await env.client.post("/auth2/login/verify/start",
+                                  json={"verification_id": vid, "channel": "device"})
+        assert r.status_code == 200, r.text
+        cid = r.json()["challenge_id"]
+        await drain(env)
+        env.clock.advance(61)
+        await drain(env)
+        wa_after_switch = len(env.wa.sent)
+        assert wa_after_switch >= 1  # the phone cycle started
+        h = auth_headers(p_auth, primary)
+        pending = (await env.client.get("/auth2/approvals/pending", headers=h)).json()
+        assert [p["approval_id"] for p in pending] == [cid]
+        r = await env.client.post(f"/auth2/approvals/{cid}/code",
+                                  json=await proof(env, primary, "approval_code"), headers=h)
+        assert r.status_code == 200, r.text
+        code = r.json()["code"]
+        env.clock.advance(120)
+        await drain(env)
+        assert len(env.wa.sent) == wa_after_switch and env.sms.sent == []  # stopped
+        r = await env.client.post("/auth2/login/verify", json={
+            "challenge_id": cid, "code": code, **(await proof(env, new, "login_verify"))})
+        assert r.status_code == 200, r.text
+
     async def test_new_device_whatsapp_option_and_no_sms(self, env):
         await register(env, DeviceKey())
         new = DeviceKey()
@@ -393,9 +424,9 @@ class TestPhoneChangeAndReset:
         assert r.status_code == 200, r.text
         start = r.json()
         await drain(env)
-        engine.note_receipt(env.clock())  # receipts are flowing (cost guard)
-        env.clock.advance(env.settings.AUTH_OTP_DELIVERY_DEADLINE_SECONDS + 1)
-        await drain(env)
+        for _ in range(2):  # WhatsApp, then the WhatsApp retry, without receipt
+            env.clock.advance(env.settings.AUTH_OTP_DELIVERY_DEADLINE_SECONDS + 1)
+            await drain(env)
         status = (await env.client.post("/auth2/otp/status",
                                         json={"challenge_id": start["challenge_id"]})).json()
         assert status["status"] == "fallback_sms" and status["channel"] == "sms"

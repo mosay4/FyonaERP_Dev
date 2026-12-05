@@ -74,6 +74,10 @@ class SubscriptionRequest(Base):
     # Currency the user paid in (selected on the plans page). The admin sees and
     # records revenue in the SAME currency the customer actually paid.
     currency = Column(String(10), nullable=True)
+    # Expected amount at submit time (plan price with the active discount)
+    # and that discount; the default approval / invoice amount (owner 05-12).
+    amount = Column(Numeric(12, 2), nullable=True)
+    discount_percent = Column(Integer, nullable=True)
     rejection_reason = Column(Text, nullable=True)
     created_at = Column(DateTime(timezone=True), default=utcnow, index=True)
     reviewed_at = Column(DateTime(timezone=True))

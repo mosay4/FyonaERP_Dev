@@ -51,6 +51,13 @@ async def _sms_rows(env, cid) -> int:
             OtpDelivery.challenge_id == cid, OtpDelivery.channel == "sms"))).scalar()
 
 
+async def _delivery_rows(env, cid) -> list:
+    async with env.factory() as db:
+        return list((await db.execute(select(OtpDelivery).where(
+            OtpDelivery.challenge_id == cid, OtpDelivery.channel != "device")
+            .order_by(OtpDelivery.step))).scalars().all())
+
+
 async def _wa_status(env, message_id, status, code=None):
     async with env.factory() as db:
         cid = await engine.apply_whatsapp_status(db, message_id=message_id, status=status,
@@ -124,12 +131,21 @@ class TestFallback:
             del env.wa.can_send
             prov.reset_whatsapp_health()
 
-    async def test_deadline_without_receipt_falls_back_to_sms_once(self, env):
+    async def _two_wa_failures_then_sms(self, env, cid):
+        """Owner 05-12: WhatsApp → WhatsApp (same code) → the country SMS."""
+        ch = await _get(env, cid)
+        assert ch.status == "sent" and len(env.wa.sent) == 2
+        assert env.wa.sent[0]["code"] == env.wa.sent[1]["code"]
+
+    async def test_deadline_without_receipt_retries_whatsapp_then_sms_once(self, env):
         cid = await _start(env)
         await drain(env)
-        # Meta confirmed it sent the message (receipts flow) but not delivery.
         await _wa_status(env, (await _get(env, cid)).wa_message_id, "sent")
-        assert (await _view(env, cid))["can_request_sms"] is False  # WhatsApp still likely
+        assert (await _view(env, cid))["can_request_sms"] is False  # cycle still running
+        env.clock.advance(env.settings.AUTH_OTP_DELIVERY_DEADLINE_SECONDS + 1)
+        await drain(env)
+        await self._two_wa_failures_then_sms(env, cid)
+        assert env.sms.sent == []
         env.clock.advance(env.settings.AUTH_OTP_DELIVERY_DEADLINE_SECONDS + 1)
         await drain(env)
         ch = await _get(env, cid)
@@ -138,112 +154,80 @@ class TestFallback:
         assert env.sms.sent[0]["code"] == env.wa.sent[0]["code"]  # same code
         assert env.sms.sent[0]["callback_url"].startswith(
             "https://qa.example.test/api/v1/webhooks/smsto/")
-        env.clock.advance(120)
-        await drain(env)
         async with env.factory() as db:
-            ch = await engine.get(db, cid)
             with pytest.raises(OtpError) as e:
-                await engine.resend(db, ch, "sms")
-        assert e.value.code == "sms_not_allowed"
-        assert len(env.sms.sent) == 1 and await _sms_rows(env, cid) == 1
+                await engine.resend(db, await engine.get(db, cid), "sms")
+        assert e.value.code == "sms_not_allowed"  # the cycle is running
+        assert await _sms_rows(env, cid) == 1
 
-    async def test_no_auto_fallback_without_webhook_receipts(self, env, monkeypatch):
+    async def test_no_receipt_proof_needed_for_the_cycle(self, env, monkeypatch):
+        """Owner 05-12: the status is read at the deadline; a silent deadline
+        is a failed step even without Meta webhook receipts."""
         monkeypatch.setattr(env.settings, "META_WEBHOOK_APP_SECRET", None)
-        monkeypatch.setattr(env.settings, "META_APP_SECRET", None)
         cid = await _start(env)
         await drain(env)
-        env.clock.advance(60)
-        await drain(env)
-        assert env.sms.sent == []
-        # ...but the user may still ask for SMS after the deadline.
-        assert (await _view(env, cid))["can_request_sms"] is True
-
-    async def test_no_auto_sms_when_receipts_never_arrive(self, env):
-        # Webhooks pointed at another app / broken: silence is not "undelivered".
-        cid = await _start(env)
-        await drain(env)
-        env.clock.advance(env.settings.AUTH_OTP_DELIVERY_DEADLINE_SECONDS + 1)
-        await drain(env)
-        ch = await _get(env, cid)
-        assert ch.status == "sent" and env.sms.sent == [] and await _sms_rows(env, cid) == 0
-        assert (await _view(env, cid))["can_request_sms"] is True
-
-    async def test_recent_receipt_elsewhere_proves_pipeline(self, env):
-        engine.note_receipt(env.clock())
-        cid = await _start(env)
-        await drain(env)
-        env.clock.advance(env.settings.AUTH_OTP_DELIVERY_DEADLINE_SECONDS + 1)
-        await drain(env)
-        assert (await _get(env, cid)).status == "fallback_sms" and len(env.sms.sent) == 1
-
-    async def test_stale_receipt_health_does_not_count(self, env):
-        engine.note_receipt(env.clock())
-        env.clock.advance(7 * 3600)
-        cid = await _start(env)
-        await drain(env)
-        env.clock.advance(env.settings.AUTH_OTP_DELIVERY_DEADLINE_SECONDS + 1)
-        await drain(env)
-        assert env.sms.sent == []
-
-    async def test_general_app_secret_alone_enables_nothing(self, env, monkeypatch):
-        monkeypatch.setattr(env.settings, "META_WEBHOOK_APP_SECRET", None)
-        monkeypatch.setattr(env.settings, "META_APP_SECRET", "other-app-secret")
-        assert engine.webhook_receipts_enabled() is False
-        assert engine.auto_fallback_active() is False
+        for _ in range(2):
+            env.clock.advance(env.settings.AUTH_OTP_DELIVERY_DEADLINE_SECONDS + 1)
+            await drain(env)
+        assert len(env.wa.sent) == 2 and len(env.sms.sent) == 1
+        assert (await _get(env, cid)).status == "fallback_sms"
 
     @pytest.mark.parametrize("code", ["131026", "131049", "131050"])
-    async def test_permanent_whatsapp_failure_webhook_triggers_sms(self, env, code):
+    async def test_recipient_failure_webhook_retries_then_sms(self, env, code):
         cid = await _start(env, purpose="phone_change")
         await drain(env)
-        ch = await _get(env, cid)
-        await _wa_status(env, ch.wa_message_id, "failed", code)
+        await _wa_status(env, (await _get(env, cid)).wa_message_id, "failed", code)
+        await drain(env)
+        await self._two_wa_failures_then_sms(env, cid)
+        rows = await _delivery_rows(env, cid)
+        assert rows[0].error_code == code and rows[0].result == "failed"
+        await _wa_status(env, (await _get(env, cid)).wa_message_id, "failed", code)
+        await drain(env)
         ch = await _get(env, cid)
         assert ch.wa_status == "failed" and ch.wa_error_code == code
         assert ch.status == "fallback_sms" and len(env.sms.sent) == 1
 
-    async def test_permanent_send_error_triggers_sms(self, env):
-        env.wa.results = [SendResult(ok=False, error_code="131026", permanent=True)]
+    async def test_permanent_send_error_retries_then_sms(self, env):
+        env.wa.results = [SendResult(ok=False, error_code="131026", permanent=True)] * 2
         cid = await _start(env, purpose="password_reset")
         await drain(env)
         assert (await _get(env, cid)).status == "fallback_sms"
-        assert len(env.sms.sent) == 1
+        assert len(env.wa.sent) == 2 and len(env.sms.sent) == 1
 
     @pytest.mark.parametrize("code", ["132001", "132015", "190", "10", "131031", "131042",
                                       "133010", "100", "not_configured", "budget_exceeded",
-                                      "http_400", "http_401"])
-    async def test_setup_errors_never_cost_an_sms(self, env, code):
-        # Template not approved / token / account problems: our fault, no SMS.
+                                      "http_401"])
+    async def test_setup_errors_go_straight_to_sms(self, env, code):
+        # Owner 05-12: our WhatsApp setup never blocks the customer: no
+        # WhatsApp retry, the country's SMS at once.
         env.wa.results = [SendResult(ok=False, error_code=code, permanent=True)]
         cid = await _start(env)
         await drain(env)
         ch = await _get(env, cid)
-        assert ch.status == "failed" and ch.status_reason == "whatsapp_setup"
+        assert ch.status == "fallback_sms" and ch.wa_skip
+        assert len(env.wa.sent) == 1 and len(env.sms.sent) == 1
         env.clock.advance(120)
         await drain(env)
-        assert (await _view(env, cid))["can_request_sms"] is False
-        async with env.factory() as db:
-            with pytest.raises(OtpError) as e:
-                await engine.resend(db, await engine.get(db, cid), "sms")
-        assert e.value.code == "sms_not_allowed"
-        assert env.sms.sent == [] and await _sms_rows(env, cid) == 0
+        assert len(env.wa.sent) == 1, "no WhatsApp step after a setup error"
+        assert (await _get(env, cid)).status_reason == "all_steps_failed"
 
-    async def test_async_template_failure_webhook_no_sms(self, env):
+    async def test_async_template_failure_webhook_goes_to_sms(self, env):
         cid = await _start(env)
         await drain(env)
         await _wa_status(env, (await _get(env, cid)).wa_message_id, "failed", "132001")
-        env.clock.advance(120)
         await drain(env)
-        assert (await _get(env, cid)).status_reason == "whatsapp_setup"
-        assert env.sms.sent == []
+        ch = await _get(env, cid)
+        assert ch.wa_skip and len(env.wa.sent) == 1 and len(env.sms.sent) == 1
 
-    async def test_meta_outage_after_retries_allows_one_sms(self, env):
+    async def test_meta_outage_goes_on_to_sms(self, env):
         env.wa.results = [SendResult(ok=False, error_code="transport_timeout")] * 10
         cid = await _start(env)
         for _ in range(10):
             await drain(env)
             env.clock.advance(5)
         await drain(env)
-        assert len(env.sms.sent) == 1
+        assert len(env.sms.sent) == 1 and len(env.wa.sent) == 2
+        assert (await _get(env, cid)).sms_sent
 
     async def test_empty_signed_post_does_not_prove_receipts(self, env):
         import hashlib as _h, hmac as _m
@@ -255,47 +239,45 @@ class TestFallback:
         assert engine.receipts_recently_seen(env.clock()) is False
 
     def test_fallback_policy_table(self):
-        from app.domain.services.otp.providers import sms_fallback_allowed
+        from app.domain.services.otp.providers import sms_fallback_allowed, whatsapp_setup_error
         assert sms_fallback_allowed(None) and sms_fallback_allowed("131026")
         assert sms_fallback_allowed("http_503") and sms_fallback_allowed("131000")
         assert not sms_fallback_allowed("132001") and not sms_fallback_allowed("http_403")
+        for code in ("132001", "190", "not_configured", "smsto_wa_not_configured",
+                     "budget_exceeded", "wa_blocked", "smsto_wa_http_401"):
+            assert whatsapp_setup_error(code), code
+        for code in (None, "131026", "131000", "transport_timeout", "smsto_wa_http_422",
+                     "smsto_wa_no_whatsapp", "http_503"):
+            assert not whatsapp_setup_error(code), code
 
-    async def test_temporary_error_is_retried_on_whatsapp(self, env):
+    async def test_temporary_error_is_the_next_whatsapp_step(self, env):
         env.wa.results = [SendResult(ok=False, error_code="130429", permanent=False)]
         cid = await _start(env)
         await drain(env)
         ch = await _get(env, cid)
-        assert ch.status == "queued" and ch.wa_attempts == 1
-        env.clock.advance(3)
-        await drain(env)
-        ch = await _get(env, cid)
         assert ch.status == "sent" and len(env.wa.sent) == 2 and env.sms.sent == []
+        assert [r.result for r in await _delivery_rows(env, cid)] == ["failed", None]
 
-    async def test_new_device_never_sms(self, env):
-        env.wa.results = [SendResult(ok=False, error_code="131026", permanent=True)]
+    async def test_new_device_gets_sms_in_its_cycle(self, env):
+        env.wa.results = [SendResult(ok=False, error_code="131026", permanent=True)] * 2
         cid = await _start(env, purpose="new_device")
         await drain(env)
         ch = await _get(env, cid)
-        assert ch.status == "failed" and env.sms.sent == []
-        env.clock.advance(120)
-        assert (await _view(env, cid))["can_request_sms"] is False
-        async with env.factory() as db:
-            with pytest.raises(OtpError):
-                await engine.resend(db, await engine.get(db, cid), "sms")
-        assert env.sms.sent == []
+        assert ch.status == "fallback_sms" and len(env.sms.sent) == 1
+        assert (await _view(env, cid))["can_request_sms"] is False  # automatic already
 
     async def test_late_whatsapp_failure_after_sms_keeps_sms_state(self, env):
         cid = await _start(env)
         await drain(env)
-        wamid = (await _get(env, cid)).wa_message_id
-        await _wa_status(env, wamid, "sent")
-        env.clock.advance(env.settings.AUTH_OTP_DELIVERY_DEADLINE_SECONDS + 1)
-        await drain(env)
+        first = (await _get(env, cid)).wa_message_id
+        for _ in range(2):
+            env.clock.advance(env.settings.AUTH_OTP_DELIVERY_DEADLINE_SECONDS + 1)
+            await drain(env)
         assert (await _get(env, cid)).status == "fallback_sms"
-        await _wa_status(env, wamid, "failed", "131026")
+        await _wa_status(env, first, "failed", "131026")
         ch = await _get(env, cid)
-        assert ch.status == "fallback_sms" and ch.wa_status == "failed"
-        assert len(env.sms.sent) == 1
+        assert ch.status == "fallback_sms" and len(env.sms.sent) == 1
+        assert (await _delivery_rows(env, cid))[0].result == "failed"
 
     async def test_late_delivered_receipt_cancels_pending_fallback(self, env):
         cid = await _start(env)
@@ -309,34 +291,26 @@ class TestFallback:
 
 
 class TestConcurrency:
-    async def test_parallel_sms_attempts_send_exactly_one(self, env):
-        env.wa.results = [SendResult(ok=False, error_code="131026", permanent=True)]
+    async def test_parallel_processing_sends_each_step_once(self, env):
+        env.wa.results = [SendResult(ok=False, error_code="131026", permanent=True)] * 2
         cid = await _start(env)
-        async with env.factory() as db:
-            ch = await engine.get(db, cid)
-            ch.status = "fallback_sms"
-            ch.channel = "sms"
-            ch.wa_status = "failed"
-            await db.commit()
-
-        async def attempt():
-            async with env.factory() as db:
-                await engine._send_sms(db, cid)
-
-        await asyncio.gather(*(attempt() for _ in range(6)))
+        await asyncio.gather(*(engine.process(cid) for _ in range(6)))
         await asyncio.gather(*(engine.process(cid) for _ in range(4)))
-        assert len(env.sms.sent) == 1
-        assert await _sms_rows(env, cid) == 1
+        assert len(env.wa.sent) == 2 and len(env.sms.sent) == 1
+        rows = await _delivery_rows(env, cid)
+        assert [r.step for r in rows] == [1, 2, 3] and await _sms_rows(env, cid) == 1
 
-    async def test_db_unique_index_blocks_second_sms_row(self, env):
+    async def test_db_unique_index_blocks_a_duplicate_step(self, env):
         from sqlalchemy.exc import IntegrityError
 
         cid = await _start(env)
         async with env.factory() as db:
-            db.add(OtpDelivery(challenge_id=cid, channel="sms", provider="smsto", cost_usd=0))
+            db.add(OtpDelivery(challenge_id=cid, channel="sms", provider="smsto", cost_usd=0,
+                               step=2))
             await db.commit()
         async with env.factory() as db:
-            db.add(OtpDelivery(challenge_id=cid, channel="sms", provider="smsto", cost_usd=0))
+            db.add(OtpDelivery(challenge_id=cid, channel="sms", provider="smsto", cost_usd=0,
+                               step=2))
             with pytest.raises(IntegrityError):
                 await db.commit()
 
@@ -440,27 +414,36 @@ class TestLimits:
 
 
 class TestBudgets:
-    async def test_sms_budget_blocks_fallback(self, env, monkeypatch):
+    async def test_sms_budget_skips_the_sms_step(self, env, monkeypatch):
         monkeypatch.setattr(env.settings, "AUTH_OTP_BUDGET_SMS_DAILY_USD", 0.10)
         monkeypatch.setattr(env.settings, "AUTH_OTP_COST_SMS_DEFAULT_USD", 0.08)
-        env.wa.results = [SendResult(ok=False, error_code="131026", permanent=True)] * 2
+        env.wa.results = [SendResult(ok=False, error_code="131026", permanent=True)] * 6
         first = await _start(env, phone="+966501111111")
         await drain(env)
         assert len(env.sms.sent) == 1 and (await _get(env, first)).status == "fallback_sms"
         second = await _start(env, phone="+966502222222")
         await drain(env)
         ch = await _get(env, second)
-        assert ch.status == "failed" and len(env.sms.sent) == 1
+        # Over budget: no SMS; the cycle goes on on WhatsApp (step 4), then stops.
+        assert len(env.sms.sent) == 1
+        assert [r.channel for r in await _delivery_rows(env, second)] == [
+            "whatsapp", "whatsapp", "whatsapp"]
+        assert (ch.status, ch.status_reason) == ("failed", "all_steps_failed")
         async with env.factory() as db:
             s = await costs.spend_summary(db, engine.utcnow())
         assert s["sms"]["spent_today_usd"] == pytest.approx(0.08)
 
-    async def test_admin_override_and_whatsapp_budget(self, env):
+    async def test_whatsapp_budget_goes_straight_to_sms(self, env):
         async with env.factory() as db:
             await costs.set_budget(db, "whatsapp", daily_usd=0, monthly_usd=None)
             await db.commit()
+        cid = await _start(env, purpose="new_device")
+        await drain(env)
+        assert env.wa.sent == [] and len(env.sms.sent) == 1
+        assert (await _get(env, cid)).wa_error_code == "budget_exceeded"
+        env.sms.enabled = False
         with pytest.raises(OtpError) as e:
-            await _start(env, purpose="new_device")
+            await _start(env, purpose="new_device", phone="+966509999990")
         assert e.value.code == "otp_unavailable"
 
     async def test_country_estimates(self, monkeypatch, env):
@@ -611,6 +594,14 @@ class TestWebhooks:
     async def test_failed_webhook_then_sms_callback(self, env):
         cid = await _start(env)
         await drain(env)
+        wamid = (await _get(env, cid)).wa_message_id
+        body = json.dumps({"entry": [{"changes": [{"value": {"statuses": [
+            {"id": wamid, "status": "failed", "errors": [{"code": 131026}]}]}}]}]}).encode()
+        r = await env.client.post("/webhooks/whatsapp", content=body,
+                                  headers={"X-Hub-Signature-256": _sig(body)})
+        assert r.status_code == 200
+        await drain(env)
+        assert len(env.wa.sent) == 2 and env.sms.sent == []  # WhatsApp retry first
         wamid = (await _get(env, cid)).wa_message_id
         body = json.dumps({"entry": [{"changes": [{"value": {"statuses": [
             {"id": wamid, "status": "failed", "errors": [{"code": 131026}]}]}}]}]}).encode()

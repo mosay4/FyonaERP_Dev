@@ -9,8 +9,9 @@ Flow: phone -> verification code (main device first, then WhatsApp; SMS last,
 exactly like a new-device login) -> a short-lived *billing* token (type
 ``web_billing``: it is not an access token, so no other API accepts it, no
 session and no device slot are created) -> Stripe Checkout through the same
-``PaymentService.create_checkout_session`` the app uses. Activation stays with
-the existing Stripe webhook. Nothing about the user is stored by the site.
+``PaymentService.create_checkout_session`` the app uses (hosted redirect, or
+Stripe Embedded Checkout inside the site page -- same session, same webhook).
+Activation stays with the existing Stripe webhook. Nothing about the user is stored by the site.
 """
 from __future__ import annotations
 
@@ -81,6 +82,18 @@ class VerifyIn(BaseModel):
 class CheckoutIn(BaseModel):
     plan_id: UUID
     currency: str = "usd"
+    # "embedded": Stripe's card form inside the site page (client_secret);
+    # "hosted": the classic redirect to checkout.stripe.com (default, and the
+    # site's automatic fallback when the embedded form cannot load).
+    ui: Optional[str] = "hosted"
+
+
+def _publishable_key() -> Optional[str]:
+    """The browser-safe Stripe key, only when it really is a publishable key
+    of the same mode as the server (never the secret key)."""
+    key = (settings.STRIPE_PUBLISHABLE_KEY or "").strip()
+    mode = (settings.STRIPE_MODE or "test").lower()
+    return key if key.startswith(f"pk_{mode}_") else None
 
 
 def _fail(err: Exception):
@@ -287,18 +300,31 @@ async def checkout(body: CheckoutIn, authorization: Optional[str] = Header(None)
     if cur not in CURRENCIES:
         cur = "usd"
     base = settings.WEB_BILLING_URL.rstrip("/")
+    publishable = _publishable_key()
+    embedded = (body.ui or "").lower() == "embedded" and publishable is not None
     service = PaymentService(db)
     try:
         result = await service.create_checkout_session(
             user, org, body.plan_id, "yearly", cur, f"web_{user.id}_{body.plan_id}_{uuid4().hex[:12]}",
             success_url=f"{base}/done?session_id={{CHECKOUT_SESSION_ID}}",
-            cancel_url=f"{base}?cancelled=1")
+            cancel_url=f"{base}?cancelled=1",
+            ui_mode="embedded" if embedded else "hosted",
+            return_url=f"{base}/done?session_id={{CHECKOUT_SESSION_ID}}" if embedded else None)
     except StripeNotConfiguredError:
         raise HTTPException(status_code=503, detail={"code": "payments_unavailable"})
     except ValueError as exc:
         raise HTTPException(status_code=400, detail={"code": "checkout_refused", "message": str(exc)})
-    return {"checkout_url": result["checkout_url"], "amount": result.get("display_amount"),
-            "currency": result.get("display_currency"), "plan_name": result.get("plan_name")}
+    out = {"ui_mode": "embedded" if embedded else "hosted",
+           "checkout_url": None if embedded else result["checkout_url"],
+           "session_id": result.get("session_id"),
+           "amount": result.get("display_amount"),
+           "currency": result.get("display_currency"), "plan_name": result.get("plan_name")}
+    if embedded:
+        if not result.get("client_secret"):
+            raise HTTPException(status_code=502, detail={"code": "payments_unavailable"})
+        out["client_secret"] = result["client_secret"]
+        out["publishable_key"] = publishable
+    return out
 
 
 @router.get("/payment")

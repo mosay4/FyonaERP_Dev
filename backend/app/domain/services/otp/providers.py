@@ -134,6 +134,30 @@ def sms_fallback_allowed(error_code: Optional[str]) -> bool:
     return num in META_RECIPIENT or num in META_TEMPORARY
 
 
+WA_SETUP_CODES = frozenset({"not_configured", "budget_exceeded", WA_BLOCKED})
+
+
+def whatsapp_setup_error(error_code: Optional[str]) -> bool:
+    """Is this WhatsApp failure OUR setup (template / token / account / not
+    configured / budget)? Owner 05-12: such errors skip the remaining
+    WhatsApp steps of the code and go straight to the country's SMS. Any
+    other failure (recipient, outage, timeout) is retried once on WhatsApp."""
+    if not error_code:
+        return False
+    raw = str(error_code)
+    if raw in WA_SETUP_CODES or raw.endswith("_not_configured"):
+        return True
+    if raw in ("smsto_wa_http_401", "smsto_wa_http_403"):
+        return True  # SMS.to refused our key / account
+    if raw.startswith("http_"):
+        return raw in ("http_401", "http_403")
+    try:
+        num = int(raw)
+    except ValueError:
+        return False
+    return num in META_PERMANENT and num not in META_RECIPIENT
+
+
 def classify_meta_error(code: Optional[int], http_status: Optional[int] = None) -> bool:
     """True when the Meta error is permanent for this message."""
     if code is not None:
@@ -501,6 +525,18 @@ def routing_table() -> dict:
                "sms": sms.by_route[name].name if hasattr(sms.by_route[name], "name") else name,
                "sms_ready": sms.by_route[name].configured()}
         for name in (SAUDI, YEMEN, SYRIA, WORLD)
+    }
+
+
+def route_for(to_e164: str) -> dict:
+    """Which providers would carry a code to this number, and whether each is
+    set up. Reads settings only: never contacts a provider."""
+    wa = resolve(get("whatsapp"), to_e164)
+    sms = resolve(get("sms"), to_e164)
+    return {
+        "sms_route": sms_route(to_e164),
+        "whatsapp": getattr(wa, "name", None), "whatsapp_ready": bool(wa and wa.configured()),
+        "sms": getattr(sms, "name", None), "sms_ready": bool(sms and sms.configured()),
     }
 
 

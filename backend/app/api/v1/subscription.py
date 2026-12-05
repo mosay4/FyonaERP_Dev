@@ -703,6 +703,18 @@ async def subscribe(
     else:
         server_amount = 0.0
         server_currency = currency
+    # The admin's active discount applies to a bank transfer exactly as it
+    # does to Stripe; the expected amount is kept on the request (owner 05-12).
+    discount_percent = None
+    if _db_plan is not None and server_amount > 0:
+        try:
+            from app.domain.services.payment_service import PaymentService
+            discounted = round(float(await PaymentService(db)._apply_plan_discount(_db_plan, server_amount)), 2)
+            if 0 < discounted < server_amount:
+                discount_percent = int(round((1 - discounted / server_amount) * 100))
+                server_amount = discounted
+        except Exception:
+            logger.warning("subscription_discount_lookup_failed", plan_id=plan_id)
 
     # Set status to pending until admin reviews.
     # IMPORTANT: clear any running free trial NOW. Otherwise `_calc_status`
@@ -730,8 +742,8 @@ async def subscribe(
     proof_images_json = json.dumps(proof_paths, ensure_ascii=False)
     try:
         await db.execute(text("""
-            INSERT INTO subscription_requests (id, user_id, organization_id, plan_id, plan_name, status, message, proof_image, proof_images, period, currency, created_at)
-            VALUES (gen_random_uuid(), :user_id, :org_id, :plan_id, :plan_name, 'pending', :message, :proof_image, :proof_images, :period, :currency, NOW())
+            INSERT INTO subscription_requests (id, user_id, organization_id, plan_id, plan_name, status, message, proof_image, proof_images, period, currency, amount, discount_percent, created_at)
+            VALUES (gen_random_uuid(), :user_id, :org_id, :plan_id, :plan_name, 'pending', :message, :proof_image, :proof_images, :period, :currency, :amount, :discount_percent, NOW())
         """), {
             "user_id": str(user_id),
             "org_id": org_id,
@@ -742,6 +754,8 @@ async def subscribe(
             "proof_images": proof_images_json,
             "period": period,
             "currency": currency,
+            "amount": server_amount if server_amount > 0 else None,
+            "discount_percent": discount_percent,
         })
         await db.commit()
     except IntegrityError:

@@ -209,8 +209,7 @@ class TestCountryFlow:
     async def test_whatsapp_failed_goes_to_the_country_sms(self, env, net, phone, sms_host):
         cid = await _start(env, phone=phone)
         await drain(env)
-        env.clock.advance(settings.AUTH_OTP_DELIVERY_DEADLINE_SECONDS + 1)
-        await drain(env)
+        await _two_wa_deadlines(env)
         ch = await _ch(env, cid)
         assert ch.wa_status == "failed" and ch.sms_sent
         sms_calls = [r for r in net.http.seen if r.url.host != "verifyapi.sms.to"]
@@ -225,8 +224,7 @@ class TestCountryFlow:
     async def test_yemen_whatsapp_failed_goes_to_quickconnect(self, env, net):
         cid = await _start(env, phone=YE)
         await drain(env)
-        env.clock.advance(settings.AUTH_OTP_DELIVERY_DEADLINE_SECONDS + 1)
-        await drain(env)
+        await _two_wa_deadlines(env)
         ch = await _ch(env, cid)
         assert ch.sms_sent
         hosts = [r.url.host for r in net.http.seen if r.url.host != "verifyapi.sms.to"]
@@ -237,8 +235,7 @@ class TestCountryFlow:
         net.state["wa"] = "DELIVERED"
         cid = await _start(env, phone=UK)
         await drain(env)
-        env.clock.advance(settings.AUTH_OTP_DELIVERY_DEADLINE_SECONDS + 1)
-        await drain(env)
+        await _two_wa_deadlines(env)
         ch = await _ch(env, cid)
         assert ch.status == "delivered" and not ch.sms_sent
         assert {r.url.host for r in net.http.seen} == {"verifyapi.sms.to"}
@@ -248,10 +245,11 @@ class TestCountryFlow:
         monkeypatch.setattr(settings, "TAWKED_SMS_ENABLED", False)
         cid = await _start(env, phone=SA)
         await drain(env)
-        env.clock.advance(settings.AUTH_OTP_DELIVERY_DEADLINE_SECONDS + 1)
-        await drain(env)
+        await _two_wa_deadlines(env)
+        await _two_wa_deadlines(env)
         ch = await _ch(env, cid)
-        assert ch.sms_status == "failed"
+        # Owner 05-12: the SMS step is skipped, the cycle goes on on WhatsApp.
+        assert not ch.sms_sent and ch.status_reason == "all_steps_failed"
         assert {r.url.host for r in net.http.seen} == {"verifyapi.sms.to"}
 
 
@@ -375,8 +373,7 @@ class TestProviderCodes:
         # WhatsApp still pending at the deadline → the country's SMS (send-only,
         # FYONA's code). Either code completes the same session, once.
         cid = await self._wa_sent(env, net=net, state="SENT")
-        env.clock.advance(settings.AUTH_OTP_DELIVERY_DEADLINE_SECONDS + 1)
-        await drain(env)
+        await _two_wa_deadlines(env)
         ch = await _ch(env, cid)
         assert ch.sms_sent
         from app.domain.services.otp.secrets_box import decrypt
@@ -387,15 +384,13 @@ class TestProviderCodes:
 
     async def test_failed_whatsapp_is_not_asked(self, env, net, codes):
         cid = await self._wa_sent(env, net=net, state="FAILED")
-        env.clock.advance(settings.AUTH_OTP_DELIVERY_DEADLINE_SECONDS + 1)
-        await drain(env)
+        await _two_wa_deadlines(env)
         assert await self._verify(env, cid, self.WA_CODE) == "otp_invalid_code"
         assert self._confirms(net) == [], "its code never reached anyone"
 
     async def test_saudi_tawked_sms_code(self, env, net, codes):
         cid = await self._wa_sent(env, phone=SA, net=net, state="FAILED")
-        env.clock.advance(settings.AUTH_OTP_DELIVERY_DEADLINE_SECONDS + 1)
-        await drain(env)
+        await _two_wa_deadlines(env)
         assert (await _ch(env, cid)).sms_sent
         assert await self._verify(env, cid, "999999") == "otp_invalid_code"
         assert await self._verify(env, cid, self.TK_CODE) == "ok"
@@ -412,8 +407,10 @@ class TestProviderCodes:
         await drain(env)
         # Both got tracking id "t1" from the fake; mark the second's as another one.
         async with env.factory() as db:
-            ch = await engine.get(db, cid2, lock=True)
-            ch.wa_message_id = "stv:other"
+            from sqlalchemy import update as _update
+            from app.domain.entities.auth2_entities import OtpDelivery
+            await db.execute(_update(OtpDelivery).where(OtpDelivery.challenge_id == cid2)
+                             .values(provider_message_id="stv:other"))
             await db.commit()
         assert await self._verify(env, cid2, self.WA_CODE) == "otp_invalid_code"
         assert await self._verify(env, cid1, self.WA_CODE) == "ok"
@@ -438,15 +435,18 @@ class TestSmsToVerifyWebhook:
         cid = await _start(env, phone=SY)
         await drain(env)
         body = {"trackingId": "t1", "status": "FAILED", "channel": "whatsapp"}
-        for _ in range(3):  # SMS.to retries: one SMS, never three
+        for _ in range(3):  # SMS.to retries: one WhatsApp retry, never three
             r = await env.client.post(self._url(), json=body)
             assert r.status_code == 200
             await drain(env)
+        creates = [x for x in net.http.seen if x.url.path.endswith("/create")]
+        assert len(creates) == 2 and self._sms(net) == []
+        env.clock.advance(engine.WA_EARLY_AT[0] + 1)  # the retry's own read: FAILED
+        await drain(env)
         ch = await _ch(env, cid)
         assert ch.wa_status == "failed" and ch.sms_sent
         assert [x.url.host for x in self._sms(net)] == ["sms.msgplus.tech"]
-        env.clock.advance(settings.AUTH_OTP_DELIVERY_DEADLINE_SECONDS + 1)
-        await drain(env)
+        await _two_wa_deadlines(env)
         assert len(self._sms(net)) == 1, "the deadline adds nothing either"
 
     async def test_delivered_whatsapp_means_no_sms(self, env, net):
@@ -455,8 +455,7 @@ class TestSmsToVerifyWebhook:
         await drain(env)
         r = await env.client.post(self._url(), json={"data": {"trackingId": "t1"}})
         assert r.status_code == 200 and r.json()["applied"] == 1
-        env.clock.advance(settings.AUTH_OTP_DELIVERY_DEADLINE_SECONDS + 1)
-        await drain(env)
+        await _two_wa_deadlines(env)
         ch = await _ch(env, cid)
         assert ch.status == "delivered" and not ch.sms_sent and self._sms(net) == []
 
@@ -472,6 +471,8 @@ class TestSmsToVerifyWebhook:
         # The body says DELIVERED, SMS.to says FAILED: the user still gets the SMS.
         net.state["wa"] = "FAILED"
         await env.client.post(self._url(), json={"trackingId": "t1", "status": "DELIVERED"})
+        await drain(env)
+        env.clock.advance(engine.WA_EARLY_AT[0] + 1)  # WhatsApp retry, read FAILED too
         await drain(env)
         ch = await _ch(env, cid)
         assert ch.status != "delivered" and ch.sms_sent and len(self._sms(net)) == 1
@@ -515,8 +516,7 @@ class TestQuickConnectWebhook:
         net.http.box["handler"] = handler
         cid = await _start(env, phone=YE)
         await drain(env)
-        env.clock.advance(settings.AUTH_OTP_DELIVERY_DEADLINE_SECONDS + 1)
-        await drain(env)
+        await _two_wa_deadlines(env)
         ch = await _ch(env, cid)
         assert ch.sms_sent and ch.sms_message_id == "qc:q1"
         return cid
@@ -542,7 +542,10 @@ class TestQuickConnectWebhook:
                              event="message.failed")
         assert r.status_code == 200
         ch = await _ch(env, cid)
-        assert ch.sms_status == "failed" and ch.status == "failed"
+        # The SMS step failed: the cycle's last WhatsApp step is next.
+        assert ch.sms_status == "failed" and ch.status == "queued"
+        await drain(env)
+        assert (await _ch(env, cid)).channel == "whatsapp"
 
     async def test_unsigned_or_unconfigured_is_refused(self, env, net, monkeypatch):
         body = {"event": "message.delivered", "data": {"id": "q1"}}
@@ -701,6 +704,14 @@ async def _start(env, phone=SA, purpose="password_reset"):
         return ch.id
 
 
+async def _two_wa_deadlines(env):
+    """Owner 05-12: WhatsApp, then a WhatsApp retry, each up to its deadline,
+    before the country's SMS."""
+    for _ in range(2):
+        env.clock.advance(settings.AUTH_OTP_DELIVERY_DEADLINE_SECONDS + 1)
+        await drain(env)
+
+
 async def _ch(env, cid):
     async with env.factory() as db:
         return await engine.get(db, cid)
@@ -724,6 +735,9 @@ class TestEngine:
         wa.status = ("failed", "tawked_131026")
         env.clock.advance(settings.AUTH_OTP_DELIVERY_DEADLINE_SECONDS + 1)
         await drain(env)
+        assert len(wa.sent) == 2 and env.sms.sent == []  # WhatsApp retry first
+        env.clock.advance(engine.WA_EARLY_AT[0] + 1)
+        await drain(env)
         ch = await _ch(env, cid)
         assert ch.wa_status == "failed" and ch.sms_sent and len(env.sms.sent) == 1
         assert ch.status == "fallback_sms" and ch.sms_status == "accepted"
@@ -734,8 +748,7 @@ class TestEngine:
         cid = await _start(env)
         await drain(env)
         wa.status = ("delivered", None)
-        env.clock.advance(settings.AUTH_OTP_DELIVERY_DEADLINE_SECONDS + 1)
-        await drain(env)
+        await _two_wa_deadlines(env)
         ch = await _ch(env, cid)
         assert ch.status == "delivered" and not ch.sms_sent and env.sms.sent == []
 
@@ -745,8 +758,7 @@ class TestEngine:
         cid = await _start(env)
         await drain(env)
         wa.status = ("sent", None)  # reached WhatsApp, not the phone
-        env.clock.advance(settings.AUTH_OTP_DELIVERY_DEADLINE_SECONDS + 1)
-        await drain(env)
+        await _two_wa_deadlines(env)
         ch = await _ch(env, cid)
         assert ch.wa_status == "sent" and ch.sms_sent and len(env.sms.sent) == 1
 
@@ -766,7 +778,7 @@ class TestEngine:
         sms = SaudiSms()
         providers.register(sms)
         env.wa.results = [SendResult(ok=False, error_code="tawked_no_whatsapp_number",
-                                     permanent=True)]
+                                     permanent=True)] * 2
         cid = await _start(env)
         await drain(env)
         ch = await _ch(env, cid)
@@ -793,20 +805,22 @@ class TestEngine:
                 await engine.verify(db, cid, "7314", purposes={"password_reset"})
         assert sms.checked == []
 
-    @pytest.mark.parametrize("answer,status,sms_status,reason", [
-        (("failed", "msgplus_failed"), "failed", "failed", "sms_failed"),
-        (("sent", None), "fallback_sms", "sent", "whatsapp_failed"),
-        (("delivered", None), "delivered", "delivered", "whatsapp_failed"),
+    @pytest.mark.parametrize("answer,status,sms_status,result", [
+        (("failed", "msgplus_failed"), "sent", "failed", "failed"),   # → next WhatsApp step
+        (("sent", None), "fallback_sms", "sent", None),               # waits for its deadline
+        (("delivered", None), "delivered", "delivered", "delivered"),
     ])
     async def test_polled_sms_status_is_the_truth(self, env, no_meta_receipts,
-                                                  answer, status, sms_status, reason):
+                                                  answer, status, sms_status, result):
+        from app.domain.entities.auth2_entities import OtpDelivery
         sms = PolledSms()
         providers.register(sms)
-        env.wa.results = [SendResult(ok=False, error_code="131026", permanent=True)]
+        env.wa.results = [SendResult(ok=False, error_code="131026", permanent=True)] * 2
         cid = await _start(env, phone=SY)
         await drain(env)
         ch = await _ch(env, cid)
         assert ch.sms_message_id == "mp:5" and ch.next_action_at is not None
+        sms_row = ch.current_delivery_id
         env.clock.advance(engine.SMS_POLL_SECONDS + 1)
         await drain(env)
         assert (await _ch(env, cid)).sms_status == "accepted"  # still pending
@@ -814,26 +828,31 @@ class TestEngine:
         env.clock.advance(engine.SMS_POLL_AT[1] - engine.SMS_POLL_AT[0])  # next read (backoff)
         await drain(env)
         ch = await _ch(env, cid)
-        assert (ch.status, ch.sms_status, ch.status_reason) == (status, sms_status, reason)
-        assert ch.next_action_at is None
+        assert (ch.status, ch.sms_status) == (status, sms_status)
+        async with env.factory() as db:
+            assert (await db.get(OtpDelivery, sms_row)).result == result
+        assert len(sms.sent) == 1
 
-    async def test_polling_stops_after_its_window(self, env, no_meta_receipts):
+    async def test_polling_stops_at_the_sms_deadline(self, env, no_meta_receipts):
         sms = PolledSms()
         providers.register(sms)
-        env.wa.results = [SendResult(ok=False, error_code="131026", permanent=True)]
+        env.wa.results = [SendResult(ok=False, error_code="131026", permanent=True)] * 3
         cid = await _start(env, phone=SY)
         await drain(env)
-        for _ in range(40):
+        sms_row = (await _ch(env, cid)).current_delivery_id
+        for _ in range(10):
             env.clock.advance(engine.SMS_POLL_SECONDS + 1)
             await drain(env)
         ch = await _ch(env, cid)
         assert ch.sms_status == "accepted" and ch.next_action_at is None
-        # Backoff: a handful of reads per message, never one per tick.
-        assert sms.reads == len(engine.SMS_POLL_AT)
+        # Backoff: a handful of reads per message (10 s, 30 s, deadline), never one per tick.
+        assert sms.reads == len(engine.SMS_POLL_AT) + 1
         async with env.factory() as db:
             from app.domain.entities.auth2_entities import OtpDelivery
-            d = await db.get(OtpDelivery, ch.current_delivery_id)
-        assert d.status == "unknown", "an unanswered follow-up is never «delivered»"
+            d = await db.get(OtpDelivery, sms_row)
+        assert d.status == "accepted", "an unanswered follow-up is never «delivered»"
+        assert d.result == "sent_no_receipt"
+        assert (ch.status, ch.status_reason) == ("failed", "all_steps_failed")
 
 
 def _tk_sig(raw: bytes, ts: str, secret="tk-hook-secret") -> str:
@@ -922,8 +941,7 @@ class TestDeliveryFollowUp:
         net.http.box["handler"] = handler
         cid = await _start(env, phone=UK)
         await drain(env)
-        env.clock.advance(settings.AUTH_OTP_DELIVERY_DEADLINE_SECONDS + 1)
-        await drain(env)
+        await _two_wa_deadlines(env)
         env.clock.advance(engine.SMS_POLL_AT[0] + 1)
         await drain(env)
         assert (await _ch(env, cid)).sms_status == "sent"
@@ -949,21 +967,24 @@ class TestDeliveryFollowUp:
         net.http.box["handler"] = handler
         cid = await _start(env, phone=YE)
         await drain(env)
-        env.clock.advance(settings.AUTH_OTP_DELIVERY_DEADLINE_SECONDS + 1)
-        await drain(env)
+        await _two_wa_deadlines(env)
         for _ in range(30):
             env.clock.advance(10)
             await drain(env)
         ch = await _ch(env, cid)
         assert ch.sms_status == "sent" and ch.status != "delivered"
-        assert len(reads) == 1, "«sent» is final for a network without receipts"
+        # «sent» is never taken as delivered: read on the schedule up to the
+        # 60 s deadline, then the cycle's last WhatsApp step.
+        assert len(reads) == len(engine.SMS_POLL_AT) + 1
+        qc_posts = [x for x in net.http.seen
+                    if x.method == "POST" and x.url.host.endswith("supabase.co")]
+        assert len(qc_posts) == 1
 
     async def test_follow_up_stops_once_verified(self, env, net):
         from app.domain.services.otp.secrets_box import decrypt
         cid = await _start(env, phone=SY)
         await drain(env)
-        env.clock.advance(settings.AUTH_OTP_DELIVERY_DEADLINE_SECONDS + 1)
-        await drain(env)
+        await _two_wa_deadlines(env)
         ch = await _ch(env, cid)
         async with env.factory() as db:
             await engine.verify(db, cid, decrypt(ch.code_enc), purposes=["password_reset"])
@@ -1007,10 +1028,9 @@ class TestDeliveryFollowUp:
         net.http.box["handler"] = handler
         cid = await _start(env, phone=SY)
         await drain(env)
-        env.clock.advance(settings.AUTH_OTP_DELIVERY_DEADLINE_SECONDS + 1)
-        await drain(env)
+        await _two_wa_deadlines(env)
         ch = await _ch(env, cid)
-        assert ch.sms_status == "failed" and ch.status == "failed"
+        assert ch.sms_status == "failed" and ch.channel == "whatsapp"  # last WA step
         hosts = {x.url.host for x in net.http.seen if x.method == "POST"}
         assert hosts <= {"verifyapi.sms.to", "sms.msgplus.tech"}
 
@@ -1030,8 +1050,8 @@ class TestEarlyWhatsAppFailure:
         net.state["wa"] = "FAILED"
         env.clock.advance(engine.WA_EARLY_AT[1] - engine.WA_EARLY_AT[0])
         await drain(env)
-        ch = await _ch(env, cid)
-        assert ch.sms_sent and ch.status_reason == "whatsapp_failed"
+        creates = [x for x in net.http.seen if x.url.path.endswith("/create")]
+        assert len(creates) == 2, "the WhatsApp retry started at the 25 s read"
         # Switched at the 25 s read, well before the 40 s deadline.
         assert engine.WA_EARLY_AT[1] < settings.AUTH_OTP_DELIVERY_DEADLINE_SECONDS
 

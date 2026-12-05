@@ -966,10 +966,16 @@ async def refresh(body: RefreshIn, request: Request, db: AsyncSession = Depends(
 
 
 # ── Primary-device approvals ──
+def _device_first(ch: OtpChallenge) -> bool:
+    """Sent to the trusted devices first. After 60 s the phone cycle takes
+    over (channel → whatsapp/sms) but the trusted device can still approve."""
+    return ch.channel == "device" or bool((ch.context or {}).get("device_first"))
+
+
 async def _approval(db: AsyncSession, user_id: UUID, approval_id: str) -> OtpChallenge:
     ch = await engine.get(db, approval_id, lock=True)
     if (ch is None or ch.user_id != user_id or ch.purpose != "new_device"
-            or ch.channel != "device" or ch.status in engine.TERMINAL
+            or not _device_first(ch) or ch.status in engine.TERMINAL
             or ch.status_reason == "denied"):
         raise AuthError("approval_not_found", 404)
     if engine._aw(ch.expires_at) <= engine.utcnow():
@@ -986,12 +992,12 @@ async def approvals_pending(request: Request, user_id: UUID = Depends(get_curren
         now = engine.utcnow()
         rows = (await db.execute(select(OtpChallenge).where(
             OtpChallenge.user_id == user_id, OtpChallenge.purpose == "new_device",
-            OtpChallenge.channel == "device",
-            OtpChallenge.status.in_(("queued", "sent", "delivered")),
+            OtpChallenge.status.in_(("queued", "sent", "delivered", "fallback_sms", "failed")),
             OtpChallenge.expires_at > now).order_by(OtpChallenge.created_at.desc()))).scalars().all()
         out = []
         for ch in rows:
-            if ch.status_reason == "denied" or ch.device_id == caller.device_id:
+            if (not _device_first(ch) or ch.status_reason == "denied"
+                    or ch.device_id == caller.device_id):
                 continue
             ctx = ch.context or {}
             out.append({
@@ -1021,7 +1027,8 @@ async def approval_code(approval_id: str, body: ProofIn, request: Request,
         code = engine.reveal_code(ch)
         if not code:
             raise AuthError("approval_not_found", 404)
-        if ch.status in ("queued", "sent"):
+        if ch.status in ("queued", "sent", "fallback_sms", "failed"):
+            # The trusted device has the code: the phone cycle stops here.
             ch.status = "delivered"
         await engine._event(db, ch.id, "code_fetched", "device")
         logger.info("auth2_approval_code_fetched", user_id=str(user_id))

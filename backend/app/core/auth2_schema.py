@@ -32,3 +32,20 @@ async def install(engine) -> None:
                 table.create(bind=sync_conn, checkfirst=True)
 
         await conn.run_sync(_create)
+        if conn.dialect.name == "postgresql":
+            # OTP delivery steps (migration 124) on tables made before it.
+            for stmt in (
+                "ALTER TABLE otp_challenges ADD COLUMN IF NOT EXISTS step_no INTEGER NOT NULL DEFAULT 0",
+                "ALTER TABLE otp_challenges ADD COLUMN IF NOT EXISTS cycle_pos INTEGER NOT NULL DEFAULT 0",
+                "ALTER TABLE otp_challenges ADD COLUMN IF NOT EXISTS wa_skip BOOLEAN NOT NULL DEFAULT false",
+                "ALTER TABLE otp_deliveries ADD COLUMN IF NOT EXISTS step INTEGER",
+                "ALTER TABLE otp_deliveries ADD COLUMN IF NOT EXISTS cycle INTEGER",
+                "ALTER TABLE otp_deliveries ADD COLUMN IF NOT EXISTS cycle_step INTEGER",
+                "ALTER TABLE otp_deliveries ADD COLUMN IF NOT EXISTS result VARCHAR(20)",
+                "ALTER TABLE otp_deliveries ADD COLUMN IF NOT EXISTS latency_ms INTEGER",
+                "ALTER TABLE otp_challenges ALTER COLUMN wa_error_code TYPE VARCHAR(40)",
+                "DROP INDEX IF EXISTS uq_otp_deliveries_one_sms",
+                "CREATE UNIQUE INDEX IF NOT EXISTS uq_otp_deliveries_challenge_step "
+                "ON otp_deliveries (challenge_id, step)",
+            ):
+                await conn.execute(sa.text(stmt))

@@ -60,8 +60,14 @@ async def test_installer_adds_columns_and_tables_idempotently(pg):
         for t in ("otp_challenges", "otp_deliveries", "auth_devices", "auth_identities"):
             assert await conn.scalar(text(f"SELECT to_regclass('public.{t}') IS NOT NULL"))
         idx = await conn.scalar(text(
-            "SELECT indexdef FROM pg_indexes WHERE indexname='uq_otp_deliveries_one_sms'"))
-        assert "UNIQUE" in idx and "sms" in idx
+            "SELECT indexdef FROM pg_indexes WHERE indexname='uq_otp_deliveries_challenge_step'"))
+        assert "UNIQUE" in idx and "step" in idx
+        assert not await conn.scalar(text(
+            "SELECT 1 FROM pg_indexes WHERE indexname='uq_otp_deliveries_one_sms'"))
+        cols = set((await conn.execute(text(
+            "SELECT column_name FROM information_schema.columns "
+            "WHERE table_name='otp_deliveries'"))).scalars())
+        assert {"step", "cycle", "cycle_step", "result", "latency_ms"} <= cols
 
 
 async def test_parallel_fallbacks_send_one_sms_on_postgres(pg, monkeypatch):
@@ -72,7 +78,7 @@ async def test_parallel_fallbacks_send_one_sms_on_postgres(pg, monkeypatch):
     factory = async_sessionmaker(pg, expire_on_commit=False)
     wa = FakeProvider("whatsapp", "whatsapp_cloud")
     sms = FakeProvider("sms", "smsto")
-    wa.results = [SendResult(ok=False, error_code="131026", permanent=True)]
+    wa.results = [SendResult(ok=False, error_code="131026", permanent=True)] * 2
     providers.register(wa)
     providers.register(sms)
     monkeypatch.setattr(engine, "session_factory", factory)
@@ -85,18 +91,17 @@ async def test_parallel_fallbacks_send_one_sms_on_postgres(pg, monkeypatch):
             await db.commit()
             cid = ch.id
 
-        async def direct():
-            async with factory() as db:
-                await engine._send_sms(db, cid)
-
+        # Many processors at once (SKIP LOCKED + step claims): WhatsApp,
+        # WhatsApp retry, one SMS — each step sent exactly once.
         await asyncio.gather(*(engine.process(cid) for _ in range(5)))
-        await asyncio.gather(*(direct() for _ in range(5)),
-                             *(engine.process(cid) for _ in range(5)))
+        await asyncio.gather(*(engine.process(cid) for _ in range(10)))
         async with factory() as db:
             n = (await db.execute(select(func.count()).select_from(OtpDelivery).where(
                 OtpDelivery.challenge_id == cid, OtpDelivery.channel == "sms"))).scalar()
+            steps = (await db.execute(select(OtpDelivery.step).where(
+                OtpDelivery.challenge_id == cid).order_by(OtpDelivery.step))).scalars().all()
             ch = await engine.get(db, cid)
-        assert len(wa.sent) == 1
+        assert len(wa.sent) == 2 and steps == [1, 2, 3]
         assert len(sms.sent) == 1 and n == 1 and ch.sms_sent
     finally:
         providers.reset_defaults()

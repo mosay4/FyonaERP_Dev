@@ -3,6 +3,7 @@ token that no other API accepts, Stripe Checkout returning to the site."""
 
 from uuid import uuid4
 
+import pytest
 from sqlalchemy import select
 
 from app.domain.entities.auth_entities import UserSession
@@ -127,9 +128,10 @@ class TestBillingToken:
         seen = {}
 
         async def fake_checkout(self, user, org, plan_id, period="yearly", target_currency=None,
-                                idempotency_key=None, *, success_url=None, cancel_url=None):
+                                idempotency_key=None, *, success_url=None, cancel_url=None,
+                                ui_mode="hosted", return_url=None):
             seen.update(period=period, currency=target_currency, success=success_url,
-                        cancel=cancel_url, user=user.id)
+                        cancel=cancel_url, user=user.id, ui_mode=ui_mode)
             return {"checkout_url": "https://checkout.stripe.com/c/pay/x", "plan_name": "p",
                     "display_amount": 12.99, "display_currency": "USD"}
 
@@ -142,9 +144,61 @@ class TestBillingToken:
         assert seen["period"] == "yearly" and seen["currency"] == "sar"
         assert seen["success"] == "https://erp.fyonacompany.com/pay/done?session_id={CHECKOUT_SESSION_ID}"
         assert seen["cancel"] == "https://erp.fyonacompany.com/pay?cancelled=1"
+        assert seen["ui_mode"] == "hosted" and r.json()["ui_mode"] == "hosted"
+        assert "client_secret" not in r.json() and "publishable_key" not in r.json()
         r = await env.client.post("/web-billing/checkout",
                                   json={"plan_id": str(uuid4())}, headers={})
         assert r.status_code == 401
+
+    async def _embedded(self, env, monkeypatch, pk, mode="test", ui="embedded"):
+        from app.core.config import settings
+
+        monkeypatch.setattr(settings, "STRIPE_PUBLISHABLE_KEY", pk)
+        monkeypatch.setattr(settings, "STRIPE_MODE", mode)
+        _, _, signed = await _signed_in(env)
+        seen = {}
+
+        async def fake_checkout(self, user, org, plan_id, period="yearly", target_currency=None,
+                                idempotency_key=None, *, success_url=None, cancel_url=None,
+                                ui_mode="hosted", return_url=None):
+            seen.update(ui_mode=ui_mode, return_url=return_url)
+            emb = ui_mode == "embedded"
+            return {"checkout_url": None if emb else "https://checkout.stripe.com/c/pay/x",
+                    "session_id": "cs_test_e1", "ui_mode": ui_mode,
+                    "client_secret": "cs_test_e1_secret_abc" if emb else None,
+                    "plan_name": "p", "display_amount": 12.99, "display_currency": "USD"}
+
+        monkeypatch.setattr(PaymentService, "create_checkout_session", fake_checkout)
+        r = await env.client.post("/web-billing/checkout",
+                                  json={"plan_id": str(uuid4()), "currency": "usd", "ui": ui},
+                                  headers={"Authorization": f"Bearer {signed['token']}"})
+        assert r.status_code == 200, r.text
+        return r.json(), seen
+
+    async def test_embedded_checkout_returns_client_secret_and_publishable_key(self, env, monkeypatch):
+        body, seen = await self._embedded(env, monkeypatch, "pk_test_abc")
+        assert seen == {"ui_mode": "embedded",
+                        "return_url": "https://erp.fyonacompany.com/pay/done?session_id={CHECKOUT_SESSION_ID}"}
+        assert body["ui_mode"] == "embedded" and body["checkout_url"] is None
+        assert body["client_secret"] == "cs_test_e1_secret_abc"
+        assert body["publishable_key"] == "pk_test_abc" and body["session_id"] == "cs_test_e1"
+
+    async def test_embedded_without_publishable_key_falls_back_to_hosted(self, env, monkeypatch):
+        body, seen = await self._embedded(env, monkeypatch, None)
+        assert seen["ui_mode"] == "hosted" and body["ui_mode"] == "hosted"
+        assert body["checkout_url"].startswith("https://checkout.stripe.com/")
+        assert "client_secret" not in body and "publishable_key" not in body
+
+    @pytest.mark.parametrize("key,mode", [("sk_test_secret", "test"), ("pk_live_x", "test"),
+                                          ("rk_live_x", "live")])
+    async def test_never_exposes_a_non_publishable_or_wrong_mode_key(self, env, monkeypatch, key, mode):
+        body, seen = await self._embedded(env, monkeypatch, key, mode)
+        assert seen["ui_mode"] == "hosted" and "publishable_key" not in body
+        assert key not in str(body)
+
+    async def test_hosted_is_still_the_default(self, env, monkeypatch):
+        body, seen = await self._embedded(env, monkeypatch, "pk_test_abc", ui="hosted")
+        assert seen["ui_mode"] == "hosted" and body["checkout_url"]
 
     async def test_payment_status_only_for_own_session(self, env):
         _, _, signed = await _signed_in(env)
@@ -215,6 +269,110 @@ class TestCheckoutFastPath:
         svc, pay, calls = self._service(monkeypatch, sess)
         pay.status = "paid"
         assert await svc.confirm_checkout_session(pay) == "paid" and calls == []
+
+
+class TestCreateCheckoutSessionUiMode:
+    """create_checkout_session: embedded sessions differ from hosted ones only
+    in how Stripe shows the page (ui_mode + return_url instead of
+    success/cancel URLs); line item, metadata and pending row are the same."""
+
+    def _service(self, monkeypatch):
+        from app.domain.services import payment_service as ps
+        from app.domain.services import section_entitlements
+
+        created = []
+
+        class FakeSession:
+            id = "cs_test_ui"
+            url = "https://checkout.stripe.com/c/pay/cs_test_ui"
+            client_secret = "cs_test_ui_secret_xyz"
+
+        class FakeStripe:
+            class checkout:
+                class Session:
+                    @staticmethod
+                    def create(**kw):
+                        created.append(kw)
+                        return FakeSession()
+
+        class Plan:
+            id = uuid4()
+            name = "Business"
+            name_en = "Business"
+            package_type = "business"
+
+        class DB:
+            added = []
+
+            def add(self, obj):
+                self.added.append(obj)
+
+            async def flush(self):
+                pass
+
+            async def commit(self):
+                pass
+
+            async def refresh(self, obj):
+                pass
+
+        svc = ps.PaymentService.__new__(ps.PaymentService)
+        svc.db = DB()
+
+        async def _enabled():
+            return True
+
+        async def get_plan(_pid):
+            return Plan()
+
+        async def _stripe():
+            return FakeStripe
+
+        async def _resolve_charge(plan, period, cur):
+            return {"amount_minor": 4999, "currency": "usd", "base_amount": 1.0, "base_currency": "YER",
+                    "exchange_rate": 1.0, "source": "test"}
+
+        monkeypatch.setattr(svc, "_enabled", _enabled)
+        monkeypatch.setattr(svc, "get_plan", get_plan)
+        monkeypatch.setattr(svc, "_stripe", _stripe)
+        monkeypatch.setattr(svc, "_resolve_charge", _resolve_charge)
+        monkeypatch.setattr(section_entitlements, "validate_purchase", lambda org, key: None)
+        user = type("U", (), {"id": uuid4(), "email": "a@example.com"})()
+        org = type("O", (), {"id": uuid4()})()
+        return svc, user, org, created
+
+    async def test_embedded_session(self, monkeypatch):
+        svc, user, org, created = self._service(monkeypatch)
+        out = await svc.create_checkout_session(
+            user, org, uuid4(), "yearly", "usd", "k1", ui_mode="embedded",
+            return_url="https://erp.fyonacompany.com/pay/done?session_id={CHECKOUT_SESSION_ID}")
+        kw = created[0]
+        assert kw["ui_mode"] == "embedded" and kw["mode"] == "payment"
+        assert kw["return_url"].endswith("session_id={CHECKOUT_SESSION_ID}")
+        assert "success_url" not in kw and "cancel_url" not in kw
+        assert kw["metadata"]["fyona_amount_minor"] == 4999
+        assert out["client_secret"] == "cs_test_ui_secret_xyz" and out["ui_mode"] == "embedded"
+        assert out["session_id"] == "cs_test_ui"
+        assert svc.db.added[-1].stripe_checkout_session_id == "cs_test_ui"
+        assert svc.db.added[-1].status == "pending"
+
+    async def test_hosted_session_unchanged(self, monkeypatch):
+        svc, user, org, created = self._service(monkeypatch)
+        out = await svc.create_checkout_session(
+            user, org, uuid4(), "yearly", "usd", "k2",
+            success_url="https://s/ok", cancel_url="https://s/no")
+        kw = created[0]
+        assert "ui_mode" not in kw and "return_url" not in kw
+        assert kw["success_url"] == "https://s/ok" and kw["cancel_url"] == "https://s/no"
+        assert out["client_secret"] is None and out["checkout_url"].startswith("https://checkout.stripe.com/")
+
+    async def test_embedded_needs_return_url_and_known_mode(self, monkeypatch):
+        svc, user, org, created = self._service(monkeypatch)
+        with pytest.raises(ValueError):
+            await svc.create_checkout_session(user, org, uuid4(), ui_mode="embedded")
+        with pytest.raises(ValueError):
+            await svc.create_checkout_session(user, org, uuid4(), ui_mode="custom", return_url="https://x")
+        assert created == []
 
 
 def test_visible_push_has_apns_sound_and_wake():

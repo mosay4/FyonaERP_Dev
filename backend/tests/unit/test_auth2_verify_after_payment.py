@@ -236,7 +236,7 @@ class TestAfterPayment:
         dev = DeviceKey()
         tokens = (await _signup(env, dev)).json()
         await _pay(env, (await _user(env)).id, "business")
-        env.wa.results = [SendResult(ok=False, error_code="131026", permanent=True)]
+        env.wa.results = [SendResult(ok=False, error_code="131026", permanent=True)] * 2
         cid = (await _start_verify(env, tokens, dev)).json()["challenge_id"]
         await drain(env)
         assert len(env.sms.sent) == 1
@@ -302,7 +302,7 @@ class TestNewDeviceSmsLast:
         await register(env, DeviceKey())
         env.wa.sent.clear()
         if fail_whatsapp:
-            env.wa.results = [SendResult(ok=False, error_code="131026", permanent=True)]
+            env.wa.results = [SendResult(ok=False, error_code="131026", permanent=True)] * 2
         other = DeviceKey(name="Tablet")
         r = await env.client.post("/auth2/login", json={
             "phone_e164": PHONE, "password": PASSWORD, "device": other.payload(),
@@ -319,36 +319,28 @@ class TestNewDeviceSmsLast:
         return await env.client.post("/auth2/otp/resend",
                                      json={"challenge_id": str(cid), "channel": "sms"})
 
-    async def test_sms_only_after_whatsapp_and_a_retry(self, env):
+    async def test_sms_comes_by_itself_after_whatsapp_and_a_retry(self, env):
+        """Owner 05-12: new device without a trusted device → WhatsApp,
+        WhatsApp retry, then the country's SMS automatically (no tap)."""
         cid = await self._new_device_challenge(env)
         r = await env.client.post("/auth2/login/verify/start", json={
             "verification_id": "x", "channel": "sms"})
         assert r.status_code in (401, 409)
-        # First WhatsApp not delivered by the deadline: retry, not SMS yet.
-        env.clock.advance(60)
+        env.clock.advance(env.settings.AUTH_OTP_DELIVERY_DEADLINE_SECONDS + 1)
         await drain(env)
-        assert (await self._ask_sms(env, cid)).status_code == 409
-        r = await env.client.post("/auth2/otp/resend",
-                                  json={"challenge_id": str(cid), "channel": "whatsapp"})
-        assert r.status_code == 200, r.text
-        await drain(env)
-        assert len(env.wa.sent) == 2
-        # The retry did not arrive either: now SMS, last.
-        env.clock.advance(60)
-        await drain(env)
-        r = await self._ask_sms(env, cid)
-        assert r.status_code == 200, r.text
+        assert len(env.wa.sent) == 2 and env.sms.sent == []
+        assert (await self._ask_sms(env, cid)).status_code == 409  # automatic, not on demand
+        env.clock.advance(env.settings.AUTH_OTP_DELIVERY_DEADLINE_SECONDS + 1)
         await drain(env)
         assert len(env.sms.sent) == 1
-        assert (await self._ask_sms(env, cid)).status_code == 409  # one SMS only
+        assert env.sms.sent[0]["code"] == env.wa.sent[0]["code"] == env.wa.sent[1]["code"]
+        assert (await self._ask_sms(env, cid)).status_code == 409
 
-    async def test_never_an_automatic_sms_for_a_new_device(self, env):
+    async def test_failed_whatsapp_twice_sends_the_sms_at_once(self, env):
         cid = await self._new_device_challenge(env, fail_whatsapp=True)
-        env.clock.advance(120)
-        await drain(env)
-        assert env.sms.sent == []
+        assert len(env.sms.sent) == 1
         async with env.factory() as db:
-            assert (await engine.get(db, cid)).sms_sent is False
+            assert (await engine.get(db, cid)).sms_sent is True
 
 
 async def _reset_from(env, dev, phone=PHONE, password="N3w-Passw0rd!x"):

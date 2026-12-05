@@ -123,7 +123,7 @@ class OtpChallenge(Base):
     channel = Column(String(12), nullable=False, default="whatsapp")  # whatsapp|sms|device
     wa_message_id = Column(String(128), nullable=True, index=True)
     wa_status = Column(String(20), nullable=True)
-    wa_error_code = Column(String(20), nullable=True)
+    wa_error_code = Column(String(40), nullable=True)
     wa_attempts = Column(Integer, nullable=False, default=0)
     # DB-level "never SMS twice": flipped by a compare-and-set UPDATE and
     # backed by the partial unique index on otp_deliveries.
@@ -131,6 +131,12 @@ class OtpChallenge(Base):
     sms_message_id = Column(String(128), nullable=True)
     sms_status = Column(String(20), nullable=True)
     resend_count = Column(Integer, nullable=False, default=0)
+    # Delivery cycle (owner 05-12): global step counter (one per delivery row,
+    # unique with challenge_id on otp_deliveries), position in the current
+    # cycle plan, and "WhatsApp setup is broken for this code: skip it".
+    step_no = Column(Integer, nullable=False, default=0, server_default=text("0"))
+    cycle_pos = Column(Integer, nullable=False, default=0, server_default=text("0"))
+    wa_skip = Column(Boolean, nullable=False, default=False, server_default=text("false"))
     last_sent_at = Column(DateTime(timezone=True), nullable=True)
     delivery_deadline_at = Column(DateTime(timezone=True), nullable=True)
     next_action_at = Column(DateTime(timezone=True), nullable=True, index=True)
@@ -153,10 +159,9 @@ class OtpDelivery(Base):
 
     __tablename__ = "otp_deliveries"
     __table_args__ = (
-        # Never two SMS for one challenge (DB-level guard).
-        Index("uq_otp_deliveries_one_sms", "challenge_id", unique=True,
-              postgresql_where=text("channel = 'sms'"),
-              sqlite_where=text("channel = 'sms'")),
+        # One row per delivery step of a challenge (DB-level guard against a
+        # duplicate send of the same step). Device rows carry no step (NULL).
+        Index("uq_otp_deliveries_challenge_step", "challenge_id", "step", unique=True),
     )
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -176,6 +181,15 @@ class OtpDelivery(Base):
     device_id = Column(String(64), nullable=True, index=True)
     user_id = Column(UUID(as_uuid=True), nullable=True, index=True)
     country = Column(String(4), nullable=True)
+    # Step of the delivery cycle: global number within the challenge, the
+    # cycle (= challenge.resend_count) and the position in that cycle's plan.
+    step = Column(Integer, nullable=True)
+    cycle = Column(Integer, nullable=True)
+    cycle_step = Column(Integer, nullable=True)
+    # Final outcome of the step: delivered|sent_no_receipt|failed|unknown
+    # (NULL while in flight) and the time from the step's start to it.
+    result = Column(String(20), nullable=True)
+    latency_ms = Column(Integer, nullable=True)
     created_at = Column(DateTime(timezone=True), default=utcnow, index=True)
     updated_at = Column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
