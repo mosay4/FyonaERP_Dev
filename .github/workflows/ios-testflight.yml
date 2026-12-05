@@ -5,10 +5,12 @@
 # Keys come ONLY from GitHub Secrets (never from the repo, never printed):
 #   ASC_KEY_ID      App Store Connect API key id (Team key, App Manager role)
 #   ASC_ISSUER_ID   App Store Connect issuer id
-#   ASC_KEY_P8      the .p8 file contents
-# Signing is Xcode automatic signing through that API key
-# (-allowProvisioningUpdates): Apple issues the distribution certificate and
-# App Store profile for com.fyona.erp.fyonaFlutter, team G8M372GCZX.
+#   ASC_KEY_P8      the .p8 file contents (upload only)
+#   IOS_DIST_P12, IOS_DIST_P12_PASSWORD   one fixed Apple Distribution
+#                   certificate (base64 p12) — no new certificate per run
+#   IOS_APPSTORE_PROFILE   "FYONA AppStore CI" App Store profile (base64)
+# Manual signing applies to the Runner target only (appended to
+# ios/Flutter/Release.xcconfig on the runner, never committed); Pods unsigned.
 name: iOS TestFlight (internal)
 
 on:
@@ -41,8 +43,11 @@ jobs:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          IOS_DIST_P12: ${{ secrets.IOS_DIST_P12 }}
+          IOS_DIST_P12_PASSWORD: ${{ secrets.IOS_DIST_P12_PASSWORD }}
+          IOS_APPSTORE_PROFILE: ${{ secrets.IOS_APPSTORE_PROFILE }}
         run: |
-          for n in ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_P8; do
+          for n in ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_P8 IOS_DIST_P12 IOS_DIST_P12_PASSWORD IOS_APPSTORE_PROFILE; do
             if [ -z "${!n}" ]; then echo "missing secret $n"; exit 1; fi
           done
           case "${{ inputs.build_number }}" in (*[!0-9]*|'') echo "build_number must be digits"; exit 1;; esac
@@ -74,20 +79,44 @@ jobs:
           --dart-define=FYONA_DIRECTORY_ORG=0f683120-9e30-4876-ac15-6dd2decafaa6
           --dart-define=FYONA_DIRECTORY_BRANCH=da2e39ff-3990-4c16-863d-293fb902b93d
           --dart-define=FYONA_PAYMENTS_PREVIEW=true
-      - name: Archive (automatic signing through the API key)
+      - name: Install the distribution certificate and profile (this run only)
         env:
-          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
-          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          IOS_DIST_P12: ${{ secrets.IOS_DIST_P12 }}
+          IOS_DIST_P12_PASSWORD: ${{ secrets.IOS_DIST_P12_PASSWORD }}
+          IOS_APPSTORE_PROFILE: ${{ secrets.IOS_APPSTORE_PROFILE }}
         run: |
+          umask 077
+          kc="$RUNNER_TEMP/signing.keychain-db"
+          kcpass=$(openssl rand -hex 24)
+          echo "::add-mask::$kcpass"
+          security create-keychain -p "$kcpass" "$kc"
+          security set-keychain-settings -lut 3600 "$kc"
+          security unlock-keychain -p "$kcpass" "$kc"
+          printf '%s' "$IOS_DIST_P12" | base64 --decode > "$RUNNER_TEMP/dist.p12"
+          security import "$RUNNER_TEMP/dist.p12" -k "$kc" -P "$IOS_DIST_P12_PASSWORD" -T /usr/bin/codesign -T /usr/bin/security
+          rm -f "$RUNNER_TEMP/dist.p12"
+          security set-key-partition-list -S apple-tool:,apple: -k "$kcpass" "$kc" >/dev/null
+          security list-keychains -d user -s "$kc" $(security list-keychains -d user | tr -d '"')
+          mkdir -p "$HOME/Library/MobileDevice/Provisioning Profiles"
+          printf '%s' "$IOS_APPSTORE_PROFILE" | base64 --decode > "$RUNNER_TEMP/p.mobileprovision"
+          uuid=$(security cms -D -i "$RUNNER_TEMP/p.mobileprovision" | plutil -extract UUID raw -)
+          mv "$RUNNER_TEMP/p.mobileprovision" "$HOME/Library/MobileDevice/Provisioning Profiles/$uuid.mobileprovision"
+          security find-identity -v -p codesigning "$kc" | grep -c "Apple Distribution"
+          cat >> ios/Flutter/Release.xcconfig <<XC
+          CODE_SIGN_STYLE=Manual
+          DEVELOPMENT_TEAM=$TEAM_ID
+          CODE_SIGN_IDENTITY=Apple Distribution
+          CODE_SIGN_IDENTITY[sdk=iphoneos*]=Apple Distribution
+          PROVISIONING_PROFILE_SPECIFIER=FYONA AppStore CI
+          XC
+      - name: Archive (manual signing, Runner target only)
+        run: |
+          set -o pipefail
           xcodebuild -workspace ios/Runner.xcworkspace -scheme Runner \
             -configuration Release -destination 'generic/platform=iOS' \
             -archivePath "$RUNNER_TEMP/Runner.xcarchive" \
-            -allowProvisioningUpdates \
-            -authenticationKeyPath "$RUNNER_TEMP/asc/AuthKey_${ASC_KEY_ID}.p8" \
-            -authenticationKeyID "$ASC_KEY_ID" \
-            -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
-            DEVELOPMENT_TEAM="$TEAM_ID" CODE_SIGN_STYLE=Automatic \
             archive | tail -40
+          codesign -d --entitlements :- "$RUNNER_TEMP/Runner.xcarchive/Products/Applications/Runner.app" | grep -q aps-environment
       - name: Store compliance — privacy manifest and usage strings inside the archive
         run: |
           app="$RUNNER_TEMP/Runner.xcarchive/Products/Applications/Runner.app"
@@ -103,6 +132,7 @@ jobs:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
         run: |
+          set -o pipefail
           cat > "$RUNNER_TEMP/export.plist" <<PLIST
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -110,7 +140,11 @@ jobs:
             <key>method</key><string>app-store-connect</string>
             <key>destination</key><string>upload</string>
             <key>teamID</key><string>${TEAM_ID}</string>
-            <key>signingStyle</key><string>automatic</string>
+            <key>signingStyle</key><string>manual</string>
+            <key>signingCertificate</key><string>Apple Distribution</string>
+            <key>provisioningProfiles</key><dict>
+              <key>${BUNDLE_ID}</key><string>FYONA AppStore CI</string>
+            </dict>
             <key>uploadSymbols</key><true/>
             <key>testFlightInternalTestingOnly</key><true/>
             <key>manageAppVersionAndBuildNumber</key><false/>
@@ -120,10 +154,12 @@ jobs:
             -archivePath "$RUNNER_TEMP/Runner.xcarchive" \
             -exportOptionsPlist "$RUNNER_TEMP/export.plist" \
             -exportPath "$RUNNER_TEMP/export" \
-            -allowProvisioningUpdates \
             -authenticationKeyPath "$RUNNER_TEMP/asc/AuthKey_${ASC_KEY_ID}.p8" \
             -authenticationKeyID "$ASC_KEY_ID" \
             -authenticationKeyIssuerID "$ASC_ISSUER_ID" | tail -40
-      - name: Remove the key
+      - name: Remove the key, certificate and keychain
         if: always()
-        run: rm -rf "$RUNNER_TEMP/asc"
+        run: |
+          rm -rf "$RUNNER_TEMP/asc" "$RUNNER_TEMP/dist.p12"
+          security delete-keychain "$RUNNER_TEMP/signing.keychain-db" 2>/dev/null || true
+          rm -f "$HOME/Library/MobileDevice/Provisioning Profiles/"*.mobileprovision
