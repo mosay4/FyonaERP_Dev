@@ -1,3 +1,4 @@
+import '../diagnostics/client_diagnostics.dart';
 import 'dart:async';
 import 'dart:io';
 
@@ -180,11 +181,17 @@ class FcmService {
     if (_listenersAttached) return;
     try {
       // Foreground: render the push through the local notification plugin.
-      FirebaseMessaging.onMessage.listen((message) => _showForeground(message));
+      FirebaseMessaging.onMessage.listen((message) {
+        // Delivery receipt (owner, 05-12 e: proof that a push really reached
+        // the iPhone). The message id only — never its text.
+        _report('received', 'fg ${message.messageId ?? ''}');
+        _showForeground(message);
+      });
       // Tapped while app was in background.
-      FirebaseMessaging.onMessageOpenedApp.listen(
-        (message) => _navigate(message.data),
-      );
+      FirebaseMessaging.onMessageOpenedApp.listen((message) {
+        _report('opened', message.messageId ?? '');
+        _navigate(message.data);
+      });
       _listenersAttached = true;
     } catch (_) {
       try {
@@ -342,6 +349,9 @@ class FcmService {
         data: {'token': token, 'platform': platform},
       );
       _report('ok');
+      // Delivery receipts recorded while the app was in the background.
+      unawaited(ClientDiagnostics.flush(api.dio, ApiEndpoints.pushDiagnostics)
+          .catchError((_) {}));
     } catch (e) {
       _report('server', e.runtimeType.toString());
     }

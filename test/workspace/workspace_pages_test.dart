@@ -124,7 +124,7 @@ void main() {
         WorkspaceFeature.employees, WorkspaceFeature.branches]));
     expect(p.enabled, isNot(contains(WorkspaceFeature.inventory)));
     expect(p.enabled, isNot(contains(WorkspaceFeature.returns)));
-    expect(api.saved.single['workspace_profile']['activity'], 'restaurant');
+    expect(api.saved.single['branch_workspace_profile']['profile']['activity'], 'restaurant');
     expect(tester.takeException(), isNull);
   });
 
@@ -247,7 +247,7 @@ void main() {
     api.offline = false;
     await tapSwitch(tester, 'employees');
     await settle(tester);
-    expect(api.saved.last['workspace_profile']['features'], isNot(contains('branches')));
+    expect(api.saved.last['branch_workspace_profile']['profile']['features'], isNot(contains('branches')));
   });
 
   test('the newest choice wins between devices', () async {
@@ -268,5 +268,85 @@ void main() {
     final again = WorkspaceProfileNotifier('org-1', FakeSettingsApi());
     await again.ready;
     expect(again.state.enabled, {WorkspaceFeature.debts});
+  });
+
+  group('per branch (owner, 05-12 e)', () {
+    tearDown(() {
+      BranchScope.branchId = null;
+      BranchScope.allMode = false;
+    });
+
+    test('a change in one branch never reaches another branch', () async {
+      SharedPreferences.setMockInitialValues({});
+      final api = FakeSettingsApi();
+      final b1 = WorkspaceProfileNotifier('org-1', api, branch: 'b1');
+      await b1.ready;
+      await b1.save(const WorkspaceProfile(features: {WorkspaceFeature.sales}));
+      expect(api.saved.single['branch_workspace_profile']['branch_id'], 'b1');
+      final b2 = WorkspaceProfileNotifier('org-1', api, branch: 'b2');
+      await b2.ready;
+      expect(b2.state.showsEverything, isTrue);
+      final again = WorkspaceProfileNotifier('org-1', api, branch: 'b1');
+      await again.ready;
+      expect(again.state.enabled, {WorkspaceFeature.sales});
+    });
+
+    test('«جميع الفروع» is read-only and shows what any branch shows', () async {
+      SharedPreferences.setMockInitialValues({});
+      final api = FakeSettingsApi();
+      for (final (b, f) in [('b1', WorkspaceFeature.sales), ('b2', WorkspaceFeature.debts)]) {
+        final n = WorkspaceProfileNotifier('org-1', api, branch: b);
+        await n.ready;
+        await n.save(WorkspaceProfile(features: {f}));
+      }
+      final all = WorkspaceProfileNotifier('org-1', api, allMode: true);
+      await all.ready;
+      expect(all.state.enabled, {WorkspaceFeature.sales, WorkspaceFeature.debts});
+      final sent = api.saved.length;
+      await all.save(const WorkspaceProfile(features: {WorkspaceFeature.returns}));
+      expect(api.saved.length, sent, reason: 'nothing is sent from all branches');
+      final b1 = WorkspaceProfileNotifier('org-1', api, branch: 'b1');
+      await b1.ready;
+      expect(b1.state.enabled, {WorkspaceFeature.sales}, reason: 'no branch changed');
+    });
+
+    test('the customization screen is locked in «جميع الفروع»', () {
+      BranchScope.allMode = true;
+      final c = ProviderContainer();
+      addTearDown(c.dispose);
+      expect(c.read(canCustomizeWorkspaceProvider), isFalse);
+    });
+
+    test('another device of the branch: the newest branch choice wins', () async {
+      SharedPreferences.setMockInitialValues({});
+      final n = WorkspaceProfileNotifier('org-1', FakeSettingsApi(), branch: 'b1');
+      await n.ready;
+      await n.save(const WorkspaceProfile(features: {WorkspaceFeature.sales}));
+      final mine = n.state.at;
+      Map<String, dynamic> remote(int at, WorkspaceFeature f) => {
+            'branches': {
+              'b1': {'workspace_profile': WorkspaceProfile(features: {f}, at: at).toJson()},
+              'b2': {'workspace_profile': WorkspaceProfile(features: const {WorkspaceFeature.returns}, at: mine + 99).toJson()},
+            },
+          };
+      await n.adoptSettings(remote(1, WorkspaceFeature.debts));
+      expect(n.state.enabled, {WorkspaceFeature.sales});
+      await n.adoptSettings(remote(mine + 10, WorkspaceFeature.debts));
+      expect(n.state.enabled, {WorkspaceFeature.debts});
+    });
+
+    test('an existing company customization seeds each branch once', () async {
+      SharedPreferences.setMockInitialValues({
+        'workspace_profile_v1_org-1':
+            jsonEncode(const WorkspaceProfile(features: {WorkspaceFeature.sales}, at: 3).toJson()),
+      });
+      final b1 = WorkspaceProfileNotifier('org-1', FakeSettingsApi(), branch: 'b1');
+      await b1.ready;
+      expect(b1.state.enabled, {WorkspaceFeature.sales});
+      await b1.save(const WorkspaceProfile(features: {WorkspaceFeature.debts}));
+      final b2 = WorkspaceProfileNotifier('org-1', FakeSettingsApi(), branch: 'b2');
+      await b2.ready;
+      expect(b2.state.enabled, {WorkspaceFeature.sales}, reason: 'b1 did not change b2');
+    });
   });
 }

@@ -13,6 +13,9 @@ import '../../../core_business/data/project_settings_api.dart';
 import '../../../core_business/data/local_directory/directory_pilot.dart';
 import '../../../core_business/data/local_directory/directory_scope.dart';
 
+String invoiceDesignBranchKey(String org, String branch, String id) =>
+    'biz_invoice_design_v2_${org}_${branch}_$id';
+
 /// Business invoice-design presets (paper + thermal + returns). Separate from
 /// Personal. The merchant's registered phone is used as the default company
 /// phone (changeable later from the editor).
@@ -34,8 +37,18 @@ class InvoiceDesignNotifier
   ];
   String get _scopeKey =>
       BranchScope.allMode ? 'all' : (BranchScope.branchId ?? 'main');
-  String _key(String id) =>
-      'biz_invoice_design_${BranchScope.organizationId ?? _ref.read(currentUserProvider)?.organizationId ?? 'local'}_$id';
+  String get _org =>
+      BranchScope.organizationId ?? _ref.read(currentUserProvider)?.organizationId ?? 'local';
+  /// The company's design (before designs were per branch): the starting
+  /// point of a branch that has none of its own yet.
+  String _key(String id) => 'biz_invoice_design_${_org}_$id';
+  /// Each branch has its own design (owner, 05-12 e).
+  String? _branchKey(String id) => BranchScope.allMode || BranchScope.branchId == null
+      ? null
+      : invoiceDesignBranchKey(_org, BranchScope.branchId!, id);
+
+  /// «جميع الفروع» only shows designs; nothing is changed from it.
+  bool get readOnly => BranchScope.allMode;
   String _mainKey(String id) => 'biz_invoice_design_main_$id';
   String _legacyKey(String id) => 'biz_invoice_design_$id';
 
@@ -60,14 +73,35 @@ class InvoiceDesignNotifier
     final scope = _scopeKey;
     final p = await SharedPreferences.getInstance();
     Map shared = const {};
+    Map sharedBranch = const {};
     try {
-      shared =
-          (await _ref.read(projectSettingsProvider.future))['invoice_design']
-              as Map? ??
-          const {};
+      final settings = await _ref.read(projectSettingsProvider.future);
+      shared = settings['invoice_design'] as Map? ?? const {};
+      final branches = settings['branches'];
+      final entry = branches is Map ? branches[BranchScope.branchId] : null;
+      sharedBranch = (entry is Map ? entry['invoice_design'] as Map? : null) ?? const {};
     } catch (_) {}
+    if (!mounted || scope != _scopeKey) return;
     final map = <String, InvoiceDesignPreset>{};
     for (final id in _ids) {
+      // This branch's own design first: saved on this device, else the copy
+      // another device of the branch shared.
+      final bk = _branchKey(id);
+      final mine = bk == null ? null : p.getString(bk);
+      if (mine != null && mine.isNotEmpty) {
+        try {
+          map[id] = _withPhone(
+            InvoiceDesignPreset.fromJson(jsonDecode(mine) as Map<String, dynamic>),
+          );
+          continue;
+        } catch (_) {}
+      }
+      if (bk != null && sharedBranch[id] is Map) {
+        map[id] = InvoiceDesignPreset.fromJson(
+          Map<String, dynamic>.from(sharedBranch[id]),
+        );
+        continue;
+      }
       // This device's saved design wins: it is written first on every
       // change, the server copy only follows (and may lag or fail).
       final local = p.getString(_key(id));
@@ -116,13 +150,21 @@ class InvoiceDesignNotifier
   /// the server copy did). The shared copy for linked parties / staff is
   /// best-effort and may come later.
   Future<void> savePreset(InvoiceDesignPreset preset) async {
+    if (readOnly) return; // «جميع الفروع»: nothing changes from here
     final p = await SharedPreferences.getInstance();
-    await p.setString(_key(preset.templateId), jsonEncode(preset.toJson()));
+    final branch = BranchScope.branchId;
+    final bk = _branchKey(preset.templateId);
+    await p.setString(bk ?? _key(preset.templateId), jsonEncode(preset.toJson()));
     if (mounted) state = {...state, preset.templateId: preset};
     try {
-      await _ref.read(projectSettingsApiProvider).save({
-        'invoice_design': {preset.templateId: preset.toJson()},
-      });
+      await _ref.read(projectSettingsApiProvider).save(bk == null
+          ? {'invoice_design': {preset.templateId: preset.toJson()}}
+          : {
+              'branch_invoice_design': {
+                'branch_id': branch,
+                'design': {preset.templateId: preset.toJson()},
+              },
+            });
     } catch (_) {}
   }
 
@@ -157,7 +199,9 @@ final localInvoiceDesignProvider = FutureProvider.autoDispose
   }
   final result = <String, InvoiceDesignPreset>{};
   for (final id in InvoiceDesignNotifier._ids) {
-    final raw = prefs.getString('biz_invoice_design_${scope.workspace.organizationId}_$id');
+    final raw = prefs.getString(
+            invoiceDesignBranchKey(scope.workspace.organizationId, scope.branchId, id)) ??
+        prefs.getString('biz_invoice_design_${scope.workspace.organizationId}_$id');
     if (raw == null || raw.isEmpty) continue;
     try {
       result[id] = InvoiceDesignPreset.fromJson(jsonDecode(raw) as Map<String, dynamic>);

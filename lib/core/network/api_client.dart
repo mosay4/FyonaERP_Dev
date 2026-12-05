@@ -19,6 +19,7 @@ import 'token_refresh_interceptor.dart';
 import '../storage/secure_storage.dart';
 import '../../features/branches/data/branch_epoch.dart';
 import '../../features/branches/data/branch_scope.dart';
+import '../../features/core_business/data/local_directory/directory_pilot.dart' show DeviceLedgerOrganizations;
 import '../../features/branches/data/branch_revocation.dart';
 import '../../features/auth/auth2/account_verification.dart';
 
@@ -27,6 +28,61 @@ bool _readOnlyDialogOpen = false;
 /// Read-only POSTs must keep the signed all-branch scope, never select a write branch.
 bool isFalconReadOnlyPath(String path) =>
     path == '/inventory/falcon/analyze' || path == '/inventory/falcon/chat';
+
+/// Business data the device ledger holds (owner, 05-12 e: Local-first
+/// always). For a company whose Business data lives on this device these
+/// server routes are never a data source — not even while the branch context
+/// is briefly missing — so a screen never shows the server's (empty) answer
+/// in place of the device's own data. AI tools, branches, settings, linking,
+/// the relay and the other agreed services are not listed and keep working.
+bool isDeviceLedgerDataPath(String path) {
+  if (isFalconReadOnlyPath(path)) return false;
+  // The Personal merchant's own invoice designs (not Business ledger data).
+  if (path.startsWith('/invoices/designs/')) return false;
+  const prefixes = [
+    '/banking', '/products', '/inventory', '/customers', '/suppliers',
+    '/invoices', '/categories', '/returns', '/reconciliation',
+    '/business-reports', '/expenses', '/finance', '/accounting',
+    '/business/transactions', '/business/payment-options',
+  ];
+  for (final p in prefixes) {
+    if (path == p || path.startsWith('$p/') || path.startsWith('$p?')) return true;
+  }
+  // Employee salary / debt ledgers (linking and invitations stay online).
+  return RegExp(r'^/employees/[0-9a-fA-F-]{36}/(salary|debts)').hasMatch(path);
+}
+
+/// The selected company keeps its Business data on this device.
+bool selectedCompanyUsesDeviceLedger() {
+  if (!DirectoryPilotBuild.enabled) return false;
+  final org = BranchScope.organizationId;
+  if (org == null) return false;
+  if (DeviceLedgerOrganizations.contains(org)) return true;
+  final claims = BranchScope.tokenClaims(BranchScope.token ?? BranchScope.heldToken);
+  return claims?['qa_business_ledger'] == true && claims?['org'] == org;
+}
+
+/// Refuses, at once and without the network, a Business data route of a
+/// device-ledger company (see [isDeviceLedgerDataPath]).
+class DeviceLedgerGuardInterceptor extends Interceptor {
+  const DeviceLedgerGuardInterceptor();
+
+  @override
+  void onRequest(RequestOptions options, RequestInterceptorHandler handler) {
+    if (isDeviceLedgerDataPath(options.path) && selectedCompanyUsesDeviceLedger()) {
+      handler.reject(DioException(
+        requestOptions: options,
+        // Same shape as "no connection": every screen already answers that
+        // from the device ledger, so nothing waits and nothing is shown
+        // from the server.
+        type: DioExceptionType.connectionError,
+        error: 'device_ledger_local_only',
+      ));
+      return;
+    }
+    handler.next(options);
+  }
+}
 
 bool requiresScopedCreateBranch(String path, {required bool businessPath}) =>
     businessPath &&
@@ -143,6 +199,7 @@ final dioProvider = Provider<Dio>((ref) {
 
   // First: offline, nothing leaves the device and nothing waits for a
   // connect timeout (iPhone parity with Android, owner 05-12).
+  dio.interceptors.add(const DeviceLedgerGuardInterceptor());
   dio.interceptors.add(OfflineGateInterceptor(connectivity));
   if (DirectoryPilotBuild.enabled) {
     dio.options.followRedirects = false;

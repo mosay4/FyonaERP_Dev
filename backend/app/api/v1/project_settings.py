@@ -7,6 +7,7 @@ from ...core.database import get_db
 from ...core.qa_business_ledger import contains_registered_branch
 from ..deps import get_current_org_id, get_current_user_uuid
 from ..deps import get_branch_scope
+from ...domain.services.branch_service import decode_scope_token
 from ..responses import ok
 from ...domain.entities.business_settings_entities import BusinessProjectSettings
 from ...domain.entities.business_settings_entities import BusinessProjectBackup
@@ -21,6 +22,33 @@ class SettingsPatch(BaseModel):
     invoice_design: dict | None = None
     # FYONA Smart Workspace (owner, 01-12): which business features show.
     workspace_profile: dict | None = None
+    # Per branch (owner, 05-12 e): {"branch_id": ..., "profile": {...}} and
+    # {"branch_id": ..., "design": {template: preset}}. Stored under
+    # settings.branches.<branch_id>; «جميع الفروع» never writes.
+    branch_workspace_profile: dict | None = None
+    branch_invoice_design: dict | None = None
+
+
+MAX_BRANCH_ENTRIES = 500
+
+
+def _branch_id(raw: dict) -> str | None:
+    bid = raw.get('branch_id')
+    if bid is None:
+        return None
+    try:
+        return str(UUID(str(bid)))
+    except ValueError:
+        raise HTTPException(400, detail='فرع غير صالح')
+
+
+def _member_branch_allowed(request: Request, branch_id: str) -> bool:
+    """An employee customizes only a branch their signed scope names."""
+    scope = decode_scope_token(request.headers.get('X-Branch-Token')) or {}
+    if scope.get('mode') == 'all':
+        return False
+    ids = {str(scope.get('branch') or '')} | {str(b) for b in scope.get('branch_ids') or []}
+    return branch_id in ids
 
 
 WORKSPACE_FEATURES = {'sales', 'purchases', 'returns', 'inventory', 'debts', 'incomeExpense',
@@ -66,6 +94,36 @@ async def save_settings(data: SettingsPatch, request: Request,
             raise HTTPException(403, detail='لا تملك صلاحية تخصيص الفواتير')
     if data.workspace_profile is not None:
         patch['workspace_profile'] = _workspace(data.workspace_profile)
+    branch_patch: dict[str, dict] = {}
+    for field, value_key in (('branch_workspace_profile', 'profile'),
+                             ('branch_invoice_design', 'design')):
+        raw = patch.pop(field, None)
+        if raw is None:
+            continue
+        if not isinstance(raw, dict) or not isinstance(raw.get(value_key), dict):
+            raise HTTPException(400, detail='إعدادات الفرع غير صالحة')
+        bid = _branch_id(raw)
+        if bid is None:
+            # No branch chosen (older single-company flow): company level.
+            if value_key == 'profile':
+                patch['workspace_profile'] = _workspace(raw['profile'])
+            else:
+                patch['invoice_design'] = raw['design']
+            continue
+        if (decode_scope_token(request.headers.get('X-Branch-Token')) or {}).get('mode') == 'all':
+            raise HTTPException(409, detail='لا يمكن تعديل التخصيص أثناء عرض جميع الفروع')
+        if policy is not None:
+            if value_key == 'profile' and not full_access(policy):
+                raise HTTPException(403, detail='تخصيص إعدادات المشروع يحتاج صلاحيات كاملة')
+            if value_key == 'design' and not allowed(policy, 'invoices'):
+                raise HTTPException(403, detail='لا تملك صلاحية تخصيص الفواتير')
+            if not _member_branch_allowed(request, bid):
+                raise HTTPException(403, detail='لا تملك صلاحية الوصول إلى هذا الفرع')
+        entry = branch_patch.setdefault(bid, {})
+        if value_key == 'profile':
+            entry['workspace_profile'] = _workspace(raw['profile'])
+        else:
+            entry['invoice_design'] = raw['design']
     if data.enabled_currencies is not None:
         import re
         codes = list(dict.fromkeys(c.strip().upper() for c in data.enabled_currencies))
@@ -87,6 +145,23 @@ async def save_settings(data: SettingsPatch, request: Request,
                 and old['at'] > patch['workspace_profile']['at']:
             patch.pop('workspace_profile')   # a newer choice is already there
     current.update(patch)
+    if branch_patch:
+        branches = current.get('branches') if isinstance(current.get('branches'), dict) else {}
+        for bid, entry in branch_patch.items():
+            mine = branches.get(bid) if isinstance(branches.get(bid), dict) else {}
+            if 'invoice_design' in entry:
+                mine['invoice_design'] = {**(mine.get('invoice_design') or {}), **entry['invoice_design']}
+            if 'workspace_profile' in entry:
+                old = mine.get('workspace_profile')
+                if not (isinstance(old, dict) and isinstance(old.get('at'), int)
+                        and old['at'] > entry['workspace_profile']['at']):
+                    mine['workspace_profile'] = entry['workspace_profile']
+            branches[bid] = mine
+        if len(branches) > MAX_BRANCH_ENTRIES:
+            raise HTTPException(400, detail='عدد الفروع كبير جداً')
+        current['branches'] = branches
+    if len(json.dumps(current)) > 4_000_000:
+        raise HTTPException(400, detail='حجم الإعدادات كبير جداً')
     row.settings = json.dumps(current, ensure_ascii=False)
     await db.commit()
     return ok({'settings': current})

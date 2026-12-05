@@ -834,7 +834,6 @@ class BranchApi {
         claims['typ'] == 'branch_scope' &&
         claims['mode'] == 'branch' &&
         claims['sub'] == _account &&
-        claims['qa_member'] != true &&
         claims['qa_business_ledger'] == true &&
         claims['qa_writer_session'] is String;
   }

@@ -42,6 +42,7 @@ import 'features/personal/services/smart_insights/sara_smart_coordinator.dart';
 import 'features/core_business/data/local_directory/directory_pilot.dart'
     show DeviceLedgerOrganizations;
 import 'package:image_picker_android/image_picker_android.dart';
+import 'core/diagnostics/client_diagnostics.dart';
 import 'package:image_picker_platform_interface/image_picker_platform_interface.dart';
 
 @pragma('vm:entry-point')
@@ -55,6 +56,10 @@ Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
   // Silent sync events (avatar_updated / empty title+body) stay silent.
   try {
     await Firebase.initializeApp();
+  } catch (_) {}
+  // Delivery receipt, sent with the next diagnostics report (message id only).
+  try {
+    await ClientDiagnostics.record('received', 'bg ${message.messageId ?? ''}');
   } catch (_) {}
   try {
     final data = message.data;

@@ -21,6 +21,7 @@ from typing import Iterable, Optional
 from uuid import UUID
 
 from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.firebase import initialize_firebase, is_enabled
@@ -61,32 +62,42 @@ async def register_token(
     NEVER stolen from another account (that silently broke pushes for the
     previous user on shared phones).
     """
-    stmt = select(DeviceToken).where(
-        DeviceToken.token == token,
-        DeviceToken.user_id == UUID(str(user_id)),
-    )
-    existing = (await db.execute(stmt)).scalar_one_or_none()
-    if existing:
-        existing.platform = platform or "android"
-        existing.is_active = True
-    else:
-        db.add(
-            DeviceToken(
-                user_id=UUID(str(user_id)),
-                token=token,
-                platform=platform or "android",
-                is_active=True,
-            )
-        )
-    await db.commit()
+    uid = UUID(str(user_id))
+    for attempt in range(2):
+        rows = list((await db.execute(
+            select(DeviceToken)
+            .where(DeviceToken.token == token, DeviceToken.user_id == uid)
+            .order_by(DeviceToken.is_active.desc(), DeviceToken.created_at, DeviceToken.id)
+        )).scalars().all())
+        if rows:
+            keep, extra = rows[0], rows[1:]
+            # Rows doubled by an earlier race: one row per device, so one push.
+            for row in extra:
+                await db.delete(row)
+            keep.platform = platform or "android"
+            keep.is_active = True
+        else:
+            db.add(DeviceToken(user_id=uid, token=token,
+                               platform=platform or "android", is_active=True))
+        try:
+            await db.commit()
+            return
+        except IntegrityError:
+            # The same phone registered twice at the same instant: the other
+            # request inserted the row first; update that one instead.
+            await db.rollback()
+            if attempt:
+                raise
 
 
 async def unregister_token(db: AsyncSession, *, token: str) -> None:
     """Deactivate/remove an FCM token (logout or token rotation)."""
-    stmt = select(DeviceToken).where(DeviceToken.token == token)
-    existing = (await db.execute(stmt)).scalar_one_or_none()
-    if existing:
-        existing.is_active = False
+    rows = (await db.execute(
+        select(DeviceToken).where(DeviceToken.token == token))).scalars().all()
+    if rows:
+        # A shared phone holds one row per account: deactivate them all.
+        for row in rows:
+            row.is_active = False
         await db.commit()
 
 

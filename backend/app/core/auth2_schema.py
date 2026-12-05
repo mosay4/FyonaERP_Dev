@@ -9,6 +9,14 @@ on a persistent sandbox).
 import sqlalchemy as sa
 
 
+DEVICE_TOKEN_DEDUPE_SQL = (
+    "DELETE FROM device_tokens d USING device_tokens k "
+    "WHERE d.user_id = k.user_id AND d.token = k.token "
+    "AND (d.is_active IS NOT TRUE AND k.is_active IS TRUE "
+    "OR (d.is_active IS NOT DISTINCT FROM k.is_active "
+    "AND (d.created_at, d.id::text) > (k.created_at, k.id::text)))")
+
+
 async def install(engine) -> None:
     import app.domain.entities.auth_entities  # noqa: F401
     from app.domain.entities import auth2_entities as m
@@ -60,3 +68,11 @@ async def install(engine) -> None:
                 await conn.execute(sa.text(
                     "CREATE INDEX IF NOT EXISTS ix_user_sessions_prev_refresh_token "
                     "ON user_sessions (prev_refresh_token)"))
+            # One push row per (user, device token) (migration 128): two
+            # registrations at the same instant used to store the token twice
+            # and every later registration then failed with HTTP 500.
+            if await conn.scalar(sa.text("SELECT to_regclass('public.device_tokens') IS NOT NULL")):
+                await conn.execute(sa.text(DEVICE_TOKEN_DEDUPE_SQL))
+                await conn.execute(sa.text(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS ux_device_tokens_user_token "
+                    "ON device_tokens (user_id, token)"))

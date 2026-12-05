@@ -502,11 +502,10 @@ final class DirectoryPilotStore {
   });
 
   /// [write]: anything but a pure read. A context signed for an EARLIER
-  /// session of this same account (the account signed in again here) still
-  /// opens this device's ledger for reading — the data is the account's own,
-  /// on this device, and nothing leaves it — but no write is accepted with it:
-  /// a write waits for the context the server signs for the current session,
-  /// which the relay also requires before it delivers anything.
+  /// session of this same account (the account signed in again here) opens
+  /// this device's ledger for reading and saving — the data is the account's
+  /// own, on this device — while the relay exchange waits for the context the
+  /// server signs for the current session (see below).
   Future<DirectoryDatabase> _open(
     DirectoryAccess scope, {
     bool write = true,
@@ -526,10 +525,16 @@ final class DirectoryPilotStore {
     }
     if (scope.writerSession != null) {
       final live = await _writerSession?.call(scope.workspace.accountId);
-      // No current session at all is never a reader either.
-      if (live != scope.writerSession && (write || live == null)) {
-        throw const DirectoryAccessDenied();
-      }
+      // No current session at all is never a reader nor a writer.
+      //
+      // A context signed for an EARLIER session of this same account (signed
+      // in again, possibly offline) keeps working Local-First (owner, 05-12
+      // e): reads and saves go to this device's own ledger and wait in the
+      // outbox. Nothing leaves the device with it — the relay exchange starts
+      // only with the context the server signs for the current session, and
+      // the relay checks the account's access to the branch again for every
+      // operation it accepts (a revoked employee's work is refused there).
+      if (live == null) throw const DirectoryAccessDenied();
     }
     if (_db?.workspace.storageId == scope.workspace.storageId) return _db!;
     await _db?.close();

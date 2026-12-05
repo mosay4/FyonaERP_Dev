@@ -353,71 +353,7 @@ class _BusinessActionCardState extends State<_BusinessActionCard>
       );
   }
 
-  Future<void> _showReadOnly(BuildContext context) async {
-    final l10n = AppLocalizations.of(context);
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: AppColors.surface,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: 54,
-              height: 54,
-              decoration: BoxDecoration(
-                color: AppColors.primary.withAlpha(15),
-                shape: BoxShape.circle,
-              ),
-              child: const Icon(
-                Icons.visibility_rounded,
-                color: AppColors.primary,
-                size: 27,
-              ),
-            ),
-            const SizedBox(height: 12),
-            Text(
-              l10n.translate('branchReadOnlyDialogTitle'),
-              textAlign: TextAlign.center,
-              style: const TextStyle(
-                fontFamily: 'Cairo',
-                fontSize: 15,
-                fontWeight: FontWeight.w800,
-              ),
-            ),
-            const SizedBox(height: 7),
-            Text(
-              l10n.translate('branchReadOnlyDialogBody'),
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontFamily: 'Cairo',
-                fontSize: 11.5,
-                height: 1.55,
-                color: AppColors.textSecondary,
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          SizedBox(
-            width: double.infinity,
-            child: FilledButton(
-              style: FilledButton.styleFrom(backgroundColor: AppColors.primary),
-              onPressed: () => Navigator.pop(ctx),
-              child: Text(
-                l10n.translate('branchReadOnlyDialogOk'),
-                style: const TextStyle(
-                  fontFamily: 'Cairo',
-                  fontWeight: FontWeight.w800,
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
+  Future<void> _showReadOnly(BuildContext context) => showBusinessReadOnlyDialog(context);
 
   @override
   Widget build(BuildContext context) {
@@ -497,4 +433,72 @@ class _BusinessActionCardState extends State<_BusinessActionCard>
     );
     });
   }
+}
+
+/// «جميع الفروع» is read-only: the notice shown when an action would change
+/// something (shared by every Business screen, same look everywhere).
+Future<void> showBusinessReadOnlyDialog(BuildContext context) async {
+  final l10n = AppLocalizations.of(context);
+  await showDialog<void>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      backgroundColor: AppColors.surface,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 54,
+            height: 54,
+            decoration: BoxDecoration(
+              color: AppColors.primary.withAlpha(15),
+              shape: BoxShape.circle,
+            ),
+            child: const Icon(
+              Icons.visibility_rounded,
+              color: AppColors.primary,
+              size: 27,
+            ),
+          ),
+          const SizedBox(height: 12),
+          Text(
+            l10n.translate('branchReadOnlyDialogTitle'),
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+              fontFamily: 'Cairo',
+              fontSize: 15,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+          const SizedBox(height: 7),
+          Text(
+            l10n.translate('branchReadOnlyDialogBody'),
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontFamily: 'Cairo',
+              fontSize: 11.5,
+              height: 1.55,
+              color: AppColors.textSecondary,
+            ),
+          ),
+        ],
+      ),
+      actions: [
+        SizedBox(
+          width: double.infinity,
+          child: FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: AppColors.primary),
+            onPressed: () => Navigator.pop(ctx),
+            child: Text(
+              l10n.translate('branchReadOnlyDialogOk'),
+              style: const TextStyle(
+                fontFamily: 'Cairo',
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
 }

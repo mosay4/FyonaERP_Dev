@@ -60,6 +60,7 @@ void main() {
 
   group('device ledger with a context of an earlier session', () {
     late Directory root;
+    late FixtureDirectoryKeys keys;
     late DirectoryPilotStore store;
     late String? liveSession;
     final account = _id(), org = _id(), branch = _id();
@@ -110,7 +111,7 @@ void main() {
       liveSession = oldSid;
       store = DirectoryPilotStore(
         root: () async => root,
-        keys: FixtureDirectoryKeys(),
+        keys: keys = FixtureDirectoryKeys(),
         writerSession: (_) async => liveSession,
       );
       await store.remember(scope(oldSid), {
@@ -152,8 +153,8 @@ void main() {
       await root.delete(recursive: true);
     });
 
-    test('reads stay open, every write is refused until the fresh context',
-        () async {
+    test('signed in again offline: reads AND saves stay on the device '
+        '(owner, 05-12 e), kept across a restart, nothing sent yet', () async {
       final stale = scope(oldSid);
       final read = BusinessLedgerAccess(stale, {BusinessLedgerAction.readBank});
       final accounts = await store.withLedger(
@@ -162,40 +163,61 @@ void main() {
         (l) => l.managedBankAccounts(read, includeBalances: true),
       );
       expect(accounts.map((a) => a['bank_name']), contains('بنك الكريمي'));
-      expect(
-        (await store.search(stale, DirectoryPartyKind.customer, ''))
-            .map((p) => p.name),
-        contains('عميل الفرع'),
-      );
 
       final write = BusinessLedgerAccess(stale, {
         BusinessLedgerAction.createBank,
       });
-      await expectLater(
-        store.withLedger(
+      await store.withLedger(
+        write,
+        () => stale,
+        (l) => l.createAccount(
           write,
-          () => stale,
-          (l) => l.createAccount(
-            write,
-            commandId: _id(),
-            bankName: 'Cash',
-            accountName: 'x',
-            accountNumber: '1',
-            currency: 'SAR',
-            openingMinor: 0,
-          ),
+          commandId: _id(),
+          bankName: 'Cash',
+          accountName: 'offline till',
+          accountNumber: '1',
+          currency: 'SAR',
+          openingMinor: 0,
         ),
-        throwsA(isA<DirectoryAccessDenied>()),
       );
-      await expectLater(
-        store.add(stale, DirectoryPartyKind.customer, name: 'جديد'),
-        throwsA(isA<DirectoryAccessDenied>()),
+      await store.add(stale, DirectoryPartyKind.customer, name: 'جديد');
+      // The work waits in the outbox for the fresh context (the sync runtime
+      // never runs on a held context; see business_sync_provider).
+      final waiting = await store.withSync(stale, (db) => db.syncOutbox(), write: false);
+      expect(waiting, isNotEmpty);
+
+      // The app is closed and opened again: everything is still there.
+      await store.close();
+      final reopened = DirectoryPilotStore(
+        root: () async => root,
+        keys: keys, // the phone's secure storage survives a restart
+        writerSession: (_) async => liveSession,
+      );
+      addTearDown(reopened.close);
+      expect(
+        (await reopened.search(stale, DirectoryPartyKind.customer, ''))
+            .map((p) => p.name),
+        containsAll(['عميل الفرع', 'جديد']),
+      );
+      final again = await reopened.withLedger(
+        read,
+        () => stale,
+        (l) => l.managedBankAccounts(read, includeBalances: true),
+      );
+      expect(again.map((a) => a['account_name']), contains('offline till'));
+      expect(
+        (await reopened.withSync(stale, (db) => db.syncOutbox(), write: false)).length,
+        waiting.length,
       );
 
       // Without any current session (signed out) nothing opens.
       liveSession = null;
       await expectLater(
-        store.search(stale, DirectoryPartyKind.customer, ''),
+        reopened.search(stale, DirectoryPartyKind.customer, ''),
+        throwsA(isA<DirectoryAccessDenied>()),
+      );
+      await expectLater(
+        reopened.add(stale, DirectoryPartyKind.customer, name: 'x'),
         throwsA(isA<DirectoryAccessDenied>()),
       );
     });

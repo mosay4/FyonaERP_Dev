@@ -6,6 +6,8 @@ import '../../../../core/localization/app_localizations.dart';
 import '../../../../core/responsive/r_api.dart';
 import '../../../../core/router/route_names.dart';
 import '../../../../core/theme/app_colors.dart';
+import '../../../branches/data/branch_scope.dart';
+import '../../../dashboard/presentation/pages/widgets/business_services_grid.dart' show showBusinessReadOnlyDialog;
 import '../../data/invoice_design_models.dart';
 import '../providers/invoice_design_provider.dart';
 import '../widgets/invoice_preview_card.dart';
@@ -49,6 +51,17 @@ class InvoiceDesignHubPage extends ConsumerWidget {
         ],
       };
 
+  /// «جميع الفروع» is read-only: each branch has its own design.
+  Future<void> _open(BuildContext context, String id) async {
+    if (BranchScope.readOnly) return showBusinessReadOnlyDialog(context);
+    await context.push('${RouteNames.invoicesDesignEdit}?template=$id');
+  }
+
+  Future<void> _reset(BuildContext context, WidgetRef ref, String id) async {
+    if (BranchScope.readOnly) return showBusinessReadOnlyDialog(context);
+    await ref.read(invoiceDesignProvider.notifier).resetToDefaults(id);
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = AppLocalizations.of(context);
@@ -82,22 +95,16 @@ class InvoiceDesignHubPage extends ConsumerWidget {
           ...sale.map((id) => _DesignCard(
                 design: designs[id] ?? InvoiceDesignPreset.defaults(id),
                 sample: _saleSample(),
-                onOpen: () => context.push(
-                    '${RouteNames.invoicesDesignEdit}?template=$id'),
-                onReset: () => ref
-                    .read(invoiceDesignProvider.notifier)
-                    .resetToDefaults(id),
+                onOpen: () => _open(context, id),
+                onReset: () => _reset(context, ref, id),
               )),
           SizedBox(height: R.spacing(context, 6)),
           _sectionHeader(context, l10n.translate('invDesignReturnSection')),
           ...returns.map((id) => _DesignCard(
                 design: designs[id] ?? InvoiceDesignPreset.defaults(id),
                 sample: _returnSample(),
-                onOpen: () => context.push(
-                    '${RouteNames.invoicesDesignEdit}?template=$id'),
-                onReset: () => ref
-                    .read(invoiceDesignProvider.notifier)
-                    .resetToDefaults(id),
+                onOpen: () => _open(context, id),
+                onReset: () => _reset(context, ref, id),
               )),
         ],
       ),

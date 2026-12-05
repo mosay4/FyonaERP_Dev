@@ -688,7 +688,17 @@ async def workspace_hidden(request) -> list[str]:
     if not shared.get('success'):
         return []
     data = shared['data'].get('data', shared['data'])
-    profile = (data.get('settings') or {}).get('workspace_profile') or {}
+    settings = data.get('settings') or {}
+    profile = settings.get('workspace_profile') or {}
+    # Each branch has its own customization (owner, 05-12 e).
+    try:
+        from ...domain.services.branch_service import decode_scope_token
+        branch = (decode_scope_token(request.headers.get('X-Branch-Token')) or {}).get('branch')
+        entry = (settings.get('branches') or {}).get(str(branch)) if branch else None
+        if isinstance(entry, dict) and isinstance(entry.get('workspace_profile'), dict):
+            profile = entry['workspace_profile']
+    except Exception:
+        pass
     feats = profile.get('features')
     if not isinstance(feats, list):
         return []
