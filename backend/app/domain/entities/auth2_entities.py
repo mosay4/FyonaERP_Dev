@@ -213,7 +213,7 @@ class OtpBudget(Base):
 
     __tablename__ = "otp_budgets"
 
-    channel = Column(String(12), primary_key=True)  # sms|whatsapp|global
+    channel = Column(String(40), primary_key=True)  # sms|whatsapp|global|p:<provider>
     daily_usd = Column(Numeric(12, 4), nullable=True)
     monthly_usd = Column(Numeric(12, 4), nullable=True)
     updated_at = Column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)

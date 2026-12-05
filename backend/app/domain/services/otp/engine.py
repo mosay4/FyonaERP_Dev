@@ -55,7 +55,7 @@ from app.core.config import settings
 from app.core.logging import get_logger
 from app.domain.entities.auth2_entities import OtpChallenge, OtpDelivery, OtpEvent
 
-from . import costs, providers
+from . import costs, limits, providers
 from .secrets_box import (
     code_hmac,
     code_matches,
@@ -321,32 +321,68 @@ def plan_preview(phone_e164: str, purpose: str = "signup", *,
     return out
 
 
-# ── Caps ──
-async def _check_caps(db: AsyncSession, *, phone_h: Optional[str], ip: Optional[str],
-                      device_id: Optional[str], user_id: Optional[UUID],
-                      now: datetime) -> None:
-    """Every real send counts (a skipped step made no provider call)."""
-    checks = (
-        (OtpDelivery.phone_hash, phone_h, _pair(settings.AUTH_OTP_CAP_PHONE, (5, 10))),
-        (OtpDelivery.ip, ip, _pair(settings.AUTH_OTP_CAP_IP, (10, 30))),
-        (OtpDelivery.device_id, device_id, _pair(settings.AUTH_OTP_CAP_DEVICE, (6, 15))),
-        (OtpDelivery.user_id, user_id, _pair(settings.AUTH_OTP_CAP_ACCOUNT, (6, 15))),
-    )
-    for column, value, (hourly, daily) in checks:
-        if value is None:
-            continue
-        for window, cap in ((timedelta(hours=1), hourly), (timedelta(days=1), daily)):
-            since = now - window
-            count, oldest = (await db.execute(
-                select(func.count(), func.min(OtpDelivery.created_at)).where(
-                    column == value, OtpDelivery.created_at >= since,
-                    OtpDelivery.status != "skipped")
-            )).one()
-            if (count or 0) >= cap:
-                retry = 60
-                if oldest is not None:
-                    retry = max(int((_aw(oldest) + window - now).total_seconds()), 1)
-                raise OtpError("otp_rate_limited", 429, retry_after=retry)
+# ── Limits (owner 05-12 c: requests and paid messages are separate) ──
+def _who(ch=None, *, phone_h=None, ip=None, device_id=None, user_id=None) -> limits.Who:
+    if ch is not None:
+        return limits.Who(ch.phone_hash, ch.ip, ch.device_id, ch.user_id)
+    return limits.Who(phone_h, ip, device_id, user_id)
+
+
+async def _requests_ok(db: AsyncSession, who: limits.Who, now: datetime) -> None:
+    """A code the USER asks for (new code / resend / "send SMS")."""
+    try:
+        await limits.check_request(db, who, now)
+    except limits.LimitHit as hit:
+        logger.warning("otp_request_limited", scope=hit.scope)
+        raise OtpError("otp_rate_limited", 429, retry_after=hit.retry_after) from None
+
+
+async def _paid_ok(db: AsyncSession, who: limits.Who, now: datetime) -> None:
+    """Room for one more paid message (WhatsApp or SMS)."""
+    hit = await limits.paid_room(db, who, now)
+    if hit is not None:
+        logger.warning("otp_paid_limited", scope=hit.scope)
+        raise OtpError("otp_rate_limited", 429, retry_after=hit.retry_after)
+
+
+async def _budget_ok(db: AsyncSession, channel: str, country: Optional[str],
+                     provider: Optional[str], now: datetime) -> bool:
+    """Channel / global / provider budgets. A full budget closes only its
+    own channel or provider; the admin hears about it once a day."""
+    scope = await costs.check(db, channel, country, now, provider)
+    if scope is None:
+        return True
+    logger.warning("otp_budget_reached", scope=scope)
+    if await costs.once_today(db, f"budget_full:{scope}", now):
+        _alert(f"budget_full:{scope}", "otp_budget_reached",
+               f"OTP budget «{scope}» is full for today: its messages are skipped, "
+               "the other channel carries on.")
+    return False
+
+
+async def _budget_warnings(db: AsyncSession, channel: str, provider: Optional[str],
+                           now: datetime) -> None:
+    try:
+        crossed = await costs.crossed_warning(db, channel, provider, now)
+    except Exception as exc:  # noqa: BLE001 - a warning never breaks a send
+        logger.warning("otp_budget_warning_failed", error=type(exc).__name__)
+        return
+    for scope, used, limit in crossed:
+        logger.warning("otp_budget_near", scope=scope, spent=used, limit=limit)
+        _alert(f"budget_near:{scope}", "otp_budget_near_limit",
+               f"OTP budget «{scope}»: ${used} of ${limit} used today.")
+
+
+async def _sms_usable(db: AsyncSession, who: limits.Who, phone: Optional[str],
+                      country: Optional[str], now: datetime) -> bool:
+    """The country's SMS provider is configured, the SMS limits of this
+    number / account / device / IP have room, and its budgets too."""
+    if not _ready(SMS, phone):
+        return False
+    if await limits.paid_room(db, who, now, sms_only=True) is not None:
+        return False
+    p = _concrete(SMS, phone)
+    return await _budget_ok(db, SMS, country, getattr(p, "name", None), now)
 
 
 def _new_delivery(ch: OtpChallenge, channel: str, phone: Optional[str] = None,
@@ -406,7 +442,7 @@ async def _wa_usable(db: AsyncSession, phone: Optional[str], country: Optional[s
         return False, "not_configured"
     if not p.configured():
         return False, getattr(p, "unconfigured_code", "not_configured")
-    if not await costs.allowed(db, "whatsapp", country, now):
+    if not await _budget_ok(db, WA, country, getattr(p, "name", None), now):
         return False, "budget_exceeded"
     return True, None
 
@@ -416,6 +452,63 @@ def _note_sms_not_configured(phone: Optional[str]) -> None:
     logger.warning("otp_sms_provider_not_configured", route=route, to=mask_e164(phone))
     _alert(f"sms_not_configured:{route}", "otp_sms_provider_not_configured",
            f"OTP SMS route «{route}» is not configured: the code continues on WhatsApp.")
+
+
+# ── One live session per request (owner 05-12 c) ──
+def _same_kind(ch: OtpChallenge, channel: str) -> bool:
+    on_device = ch.channel == "device"
+    return on_device if channel == "device" else (
+        not on_device and not (ch.context or {}).get("device_first"))
+
+
+async def _live_twin(db: AsyncSession, *, purpose: str, channel: str, phone_h: Optional[str],
+                     user_id: Optional[UUID], device_id: Optional[str],
+                     payload: Optional[dict], context: Optional[dict],
+                     now: datetime) -> Optional[OtpChallenge]:
+    """A live challenge for exactly the same request whose code is still on
+    its way or already arrived: asking again must not send (and pay) again."""
+    if not phone_h:
+        return None
+    rows = (await db.execute(select(OtpChallenge).where(
+        OtpChallenge.purpose == purpose, OtpChallenge.phone_hash == phone_h,
+        OtpChallenge.status.not_in(tuple(TERMINAL) + ("failed",)),
+        OtpChallenge.expires_at > now,
+    ).order_by(OtpChallenge.created_at.desc()).limit(5))).scalars().all()
+    for ch in rows:
+        if (ch.user_id != user_id or ch.device_id != device_id
+                or ch.status_reason == "denied" or not _same_kind(ch, channel)):
+            continue
+        stored_ctx = {k: v for k, v in (ch.context or {}).items() if k != "sms_hash"}
+        if stored_ctx != (context or {}):
+            continue
+        if (decrypt_json(ch.payload_enc) if ch.payload_enc else None) != payload:
+            continue
+        return ch
+    return None
+
+
+async def _supersede_older(db: AsyncSession, *, purpose: str, phone_h: Optional[str],
+                           user_id: Optional[UUID], device_id: Optional[str],
+                           now: datetime) -> None:
+    """A new code for the same number + purpose from the same device/account:
+    older live sessions end now (their codes die, their steps stop), so there
+    is never more than one live verification to pay for or to accept."""
+    if not phone_h:
+        return
+    rows = (await db.execute(select(OtpChallenge).where(
+        OtpChallenge.purpose == purpose, OtpChallenge.phone_hash == phone_h,
+        OtpChallenge.status.not_in(tuple(TERMINAL))))).scalars().all()
+    for old in rows:
+        if old.user_id != user_id or old.device_id != device_id:
+            continue
+        await _supersede_current(db, old, now)
+        old.status = "expired"
+        old.status_reason = "superseded"
+        old.next_action_at = None
+        old.delivery_deadline_at = None
+        _wipe(old)
+        old.payload_enc = None
+        await _event(db, old.id, "superseded", old.channel)
 
 
 # ── Public API ──
@@ -453,15 +546,28 @@ async def start(
                     and existing.user_id != user_id):
                 raise OtpError("idempotency_conflict", 409)
             return existing
-    await _check_caps(db, phone_h=ph, ip=ip, device_id=device_id, user_id=user_id, now=now)
+    who = _who(phone_h=ph, ip=ip, device_id=device_id, user_id=user_id)
+    same = await _live_twin(db, purpose=purpose, channel=channel, phone_h=ph,
+                            user_id=user_id, device_id=device_id, payload=payload,
+                            context=context, now=now)
+    if same is not None:
+        # The same request again (double tap, client retry, app restart):
+        # the code already on its way is reused, nothing is sent again.
+        await _event(db, same.id, "duplicate_request", same.channel)
+        await db.flush()
+        return same
+    await _requests_ok(db, who, now)
     wa_ok, wa_err = True, None
     first: Optional[tuple[int, str]] = None
     if channel == "whatsapp":
+        await _paid_ok(db, who, now)
         wa_ok, wa_err = await _wa_usable(db, phone_e164, country, now)
-        sms_ok = _ready(SMS, phone_e164)
+        sms_ok = await _sms_usable(db, who, phone_e164, country, now)
         first = _first_position(_Plan(purpose), phone_e164, wa_ok=wa_ok, sms_ok=sms_ok)
         if first is None:
             raise OtpError("otp_unavailable", 503)
+    await _supersede_older(db, purpose=purpose, phone_h=ph, user_id=user_id,
+                           device_id=device_id, now=now)
     ch_id = uuid4()
     code = new_code()
     ch = OtpChallenge(
@@ -565,7 +671,10 @@ async def can_request_sms(db: AsyncSession, ch: OtpChallenge, now: Optional[date
         return False
     if await _cycle_sends(db, ch) >= MAX_SENDS:
         return False
-    return await costs.allowed(db, "sms", ch.country, now)
+    if await limits.paid_room(db, _who(ch), now, sms_only=True) is not None:
+        return False
+    p = _concrete(SMS, decrypt(ch.target_enc))
+    return await costs.allowed(db, "sms", ch.country, now, getattr(p, "name", None))
 
 
 ADMIN_APPROVED = "admin_approved"
@@ -647,8 +756,10 @@ async def resend(db: AsyncSession, ch: OtpChallenge, channel: Optional[str] = No
         # One more SMS of the SAME code once the cycle stopped unreached.
         if not await can_request_sms(db, ch, now):
             raise OtpError("sms_not_allowed", 409)
-        await _check_caps(db, phone_h=ch.phone_hash, ip=ch.ip, device_id=ch.device_id,
-                          user_id=ch.user_id, now=now)
+        await _requests_ok(db, _who(ch), now)
+        hit = await limits.paid_room(db, _who(ch), now, sms_only=True)
+        if hit is not None:
+            raise OtpError("otp_rate_limited", 429, retry_after=hit.retry_after)
         ch.status = "queued"
         ch.status_reason = "user_requested_sms"
         ch.next_action_at = now
@@ -660,8 +771,8 @@ async def resend(db: AsyncSession, ch: OtpChallenge, channel: Optional[str] = No
     if channel == "whatsapp" and ch.channel == "device" and ch.purpose == "new_device":
         # "I don't have my phone" (owner 05-12): the phone cycle starts now
         # with the same code (no phone message was sent yet: no cool-down).
-        await _check_caps(db, phone_h=ch.phone_hash, ip=ch.ip, device_id=ch.device_id,
-                          user_id=ch.user_id, now=now)
+        # Not a new request (same code), but it starts paid messages.
+        await _paid_ok(db, _who(ch), now)
         if not await _begin_phone_cycle(db, ch, now, reason="user_no_phone"):
             raise OtpError("otp_unavailable", 503)
         await db.flush()
@@ -671,13 +782,14 @@ async def resend(db: AsyncSession, ch: OtpChallenge, channel: Optional[str] = No
         raise OtpError("otp_cooldown", 429, retry_after=wait)
     if ch.resend_count >= settings.AUTH_OTP_MAX_RESENDS:
         raise OtpError("otp_resend_limit", 429)
-    await _check_caps(db, phone_h=ch.phone_hash, ip=ch.ip, device_id=ch.device_id,
-                      user_id=ch.user_id, now=now)
+    await _requests_ok(db, _who(ch), now)
     first = None
     wa_ok, wa_err = True, None
     if channel == "whatsapp":
+        await _paid_ok(db, _who(ch), now)
         wa_ok, wa_err = await _wa_usable(db, phone, ch.country, now)
-        first = _first_position(ch, phone, wa_ok=wa_ok, sms_ok=_ready(SMS, phone))
+        first = _first_position(ch, phone, wa_ok=wa_ok,
+                                sms_ok=await _sms_usable(db, _who(ch), phone, ch.country, now))
         if first is None:
             raise OtpError("otp_unavailable", 503)
     await _supersede_current(db, ch, now)
@@ -730,7 +842,8 @@ async def _begin_phone_cycle(db: AsyncSession, ch: OtpChallenge, now: datetime,
     if not phone or ch.purpose != "new_device":
         return False
     wa_ok, wa_err = await _wa_usable(db, phone, ch.country, now)
-    first = _first_position(ch, phone, wa_ok=wa_ok, sms_ok=_ready(SMS, phone))
+    first = _first_position(ch, phone, wa_ok=wa_ok,
+                            sms_ok=await _sms_usable(db, _who(ch), phone, ch.country, now))
     if first is None:
         return False
     d = await _current_row(db, ch)
@@ -1018,7 +1131,15 @@ async def _advance(db: AsyncSession, ch: OtpChallenge, now: datetime) -> bool:
             _note_sms_not_configured(phone)
             await _event(db, ch.id, "sms_provider_not_configured", SMS, _sms_route(phone))
             skip = True
-        elif chan == SMS and not await costs.allowed(db, "sms", ch.country, now):
+        elif chan == SMS and await limits.paid_room(db, _who(ch), now,
+                                                    sms_only=True) is not None:
+            # This number / account / device / IP had its SMS share: the
+            # cycle goes on with WhatsApp (cheaper) instead.
+            await _event(db, ch.id, "sms_limit_reached", SMS)
+            logger.warning("otp_sms_limit_reached", route=_sms_route(phone))
+            skip = True
+        elif chan == SMS and not await _budget_ok(
+                db, SMS, ch.country, getattr(_concrete(SMS, phone), "name", None), now):
             await _event(db, ch.id, "sms_budget_exceeded", SMS)
             logger.warning("otp_sms_budget_exceeded", route=_sms_route(phone))
             skip = True
@@ -1040,9 +1161,9 @@ async def _advance(db: AsyncSession, ch: OtpChallenge, now: datetime) -> bool:
         logger.info("otp_cycle_failed", reason=ch.status_reason, purpose=ch.purpose)
         await db.commit()
         return False
+    # Automatic steps are not requests: only the paid-message limits apply.
     try:
-        await _check_caps(db, phone_h=ch.phone_hash, ip=ch.ip, device_id=ch.device_id,
-                          user_id=ch.user_id, now=now)
+        await _paid_ok(db, _who(ch), now)
     except OtpError:
         _stop(ch, "rate_limited")
         await _event(db, ch.id, "cycle_failed", ch.channel, "rate_limited")
@@ -1107,7 +1228,7 @@ async def _send_step(db: AsyncSession, ch: OtpChallenge, d: OtpDelivery) -> None
             ok=False, permanent=True,
             error_code=getattr(concrete, "unconfigured_code", None)
             or (f"{_sms_route(phone)}_sms_not_configured" if channel == SMS else "not_configured"))
-    elif not await costs.allowed(db, channel, ch.country, now):
+    elif not await _budget_ok(db, channel, ch.country, getattr(concrete, "name", None), now):
         result = providers.SendResult(ok=False, error_code="budget_exceeded", permanent=True)
     elif channel == WA and await providers.whatsapp_blocked(concrete):
         # Meta takes the message and drops it when the account may not send.
@@ -1152,6 +1273,8 @@ async def _send_step(db: AsyncSession, ch: OtpChallenge, d: OtpDelivery) -> None
             ch.sms_status = "accepted"
         await _event(db, ch.id, "wa_accepted" if channel == WA else "sms_accepted", channel,
                      f"step {d.step}")
+        await db.flush()
+        await _budget_warnings(db, channel, d.provider, now)
         if ch.status in TERMINAL or ch.status_reason == "denied":
             ch.next_action_at = None
         else:

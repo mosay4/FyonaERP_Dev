@@ -743,12 +743,20 @@ class TestLegacyAndAdmin:
         assert r.status_code == 200, r.text
         data = r.json()
         assert data["challenges"]["by_status"]["verified"] == 1
-        assert data["spend"]["sms"]["daily_usd"] == pytest.approx(0.30)
+        assert data["spend"]["sms"]["daily_usd"] == pytest.approx(
+            env.settings.AUTH_OTP_BUDGET_SMS_DAILY_USD)
+        assert data["limits"]["requests"]["phone"]["hourly"] >= 1
+        assert "tawked_verify" in data["provider_spend"]
         r = await env.client.put("/auth2/admin/otp-budgets", json={
-            "sms": {"daily_usd": 0.5}, "global": {"monthly_usd": 20}}, headers=h)
+            "sms": {"daily_usd": 0.5}, "global": {"monthly_usd": 20},
+            "providers": {"tawked_verify": {"daily_usd": 0.75}}}, headers=h)
         assert r.status_code == 200, r.text
         assert r.json()["budgets"]["sms"]["daily_usd"] == 0.5
         assert r.json()["budgets"]["global"]["monthly_usd"] == 20
+        assert r.json()["providers"]["tawked_verify"]["daily_usd"] == 0.75
+        r = await env.client.put("/auth2/admin/otp-budgets", json={
+            "providers": {"nope": {"daily_usd": 1}}}, headers=h)
+        assert r.status_code == 422
 
 
 class TestSessionNeverEndsByItself:

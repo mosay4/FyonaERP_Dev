@@ -2,8 +2,12 @@
 
 Spend is the sum of ``otp_deliveries.cost_usd`` (set when a provider
 ACCEPTED a message) in the UTC day / month. A send is allowed only if the
-estimate fits the channel budget AND the global budget. Admin overrides in
-``otp_budgets`` win over the env defaults.
+estimate fits the channel budget, the global budget AND the daily cap of the
+provider that would send it (owner 05-12 c). Admin overrides in
+``otp_budgets`` win over the env defaults (provider rows: "p:<name>").
+
+A provider over its cap only closes THAT provider: the engine skips its step
+and the cycle carries on with the other channel.
 """
 
 from __future__ import annotations
@@ -15,12 +19,17 @@ from functools import lru_cache
 from typing import Optional
 
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
-from app.domain.entities.auth2_entities import OtpBudget, OtpDelivery
+from app.domain.entities.auth2_entities import OtpBudget, OtpDelivery, OtpEvent
 
 CHANNELS = ("sms", "whatsapp", "global")
+PROVIDER_PREFIX = "p:"
+# Providers that send WhatsApp (their default daily cap is the WhatsApp one).
+WA_PROVIDERS = frozenset({"smsto_verify_whatsapp", "whatsapp_cloud", "tawked_whatsapp",
+                          "whatsapp_router"})
 
 
 @lru_cache(maxsize=8)
@@ -65,9 +74,33 @@ async def budgets(db: AsyncSession) -> dict:
     return out
 
 
+def provider_default(name: str) -> float:
+    table = _table(settings.AUTH_OTP_PROVIDER_DAILY_USD)
+    for key in (name.upper(),):
+        if key in table:
+            return table[key]
+    if name in WA_PROVIDERS:
+        return float(settings.AUTH_OTP_PROVIDER_DAILY_WHATSAPP_DEFAULT_USD)
+    return float(settings.AUTH_OTP_PROVIDER_DAILY_DEFAULT_USD)
+
+
+async def provider_daily_cap(db: AsyncSession, name: str) -> float:
+    row = await db.get(OtpBudget, PROVIDER_PREFIX + name)
+    if row is not None and row.daily_usd is not None:
+        return float(row.daily_usd)
+    return provider_default(name)
+
+
+async def provider_spent(db: AsyncSession, name: str, since: datetime) -> float:
+    value = (await db.execute(select(func.coalesce(func.sum(OtpDelivery.cost_usd), 0)).where(
+        OtpDelivery.created_at >= since, OtpDelivery.provider == name))).scalar()
+    return float(value or 0)
+
+
 async def set_budget(db: AsyncSession, channel: str, *, daily_usd: Optional[float],
                      monthly_usd: Optional[float], by=None) -> None:
-    if channel not in CHANNELS:
+    if channel not in CHANNELS and not (
+            channel.startswith(PROVIDER_PREFIX) and 2 < len(channel) <= 40):
         raise ValueError("unknown channel")
     row = await db.get(OtpBudget, channel)
     if row is None:
@@ -113,8 +146,11 @@ async def spend_summary(db: AsyncSession, now: Optional[datetime] = None) -> dic
     return out
 
 
-async def allowed(db: AsyncSession, channel: str, country: Optional[str],
-                  now: Optional[datetime] = None) -> bool:
+async def check(db: AsyncSession, channel: str, country: Optional[str],
+                now: Optional[datetime] = None, provider: Optional[str] = None,
+                ) -> Optional[str]:
+    """None when one more message fits every budget, else the scope that is
+    full ("sms", "whatsapp", "global" or "p:<provider>")."""
     now = now or datetime.now(timezone.utc)
     est = estimate(channel, country)
     b = await budgets(db)
@@ -123,7 +159,60 @@ async def allowed(db: AsyncSession, channel: str, country: Optional[str],
         if not lim:
             continue
         if await spent(db, scope, _day_start(now)) + est > lim["daily_usd"] + 1e-9:
-            return False
+            return scope
         if await spent(db, scope, _month_start(now)) + est > lim["monthly_usd"] + 1e-9:
-            return False
+            return scope
+    if provider:
+        cap = await provider_daily_cap(db, provider)
+        if await provider_spent(db, provider, _day_start(now)) + est > cap + 1e-9:
+            return PROVIDER_PREFIX + provider
+    return None
+
+
+async def allowed(db: AsyncSession, channel: str, country: Optional[str],
+                  now: Optional[datetime] = None, provider: Optional[str] = None) -> bool:
+    return await check(db, channel, country, now, provider) is None
+
+
+async def once_today(db: AsyncSession, key: str, now: datetime) -> bool:
+    """True the first time ``key`` is seen this UTC day (durable across
+    workers and restarts: a unique otp_events.dedupe_key)."""
+    dedupe = f"{key}:{_day_start(now).date().isoformat()}"[:200]
+    try:
+        async with db.begin_nested():
+            db.add(OtpEvent(kind="budget_alert", detail=key[:200], dedupe_key=dedupe,
+                            created_at=now))
+    except IntegrityError:
+        return False
     return True
+
+
+async def crossed_warning(db: AsyncSession, channel: str, provider: Optional[str],
+                          now: datetime) -> list[tuple[str, float, float]]:
+    """Budgets that reached the warning share today, each reported once a
+    day: [(scope, spent_today, daily_limit)]."""
+    ratio = float(settings.AUTH_OTP_BUDGET_WARN_RATIO or 0.8)
+    out = []
+    b = await budgets(db)
+    scopes = [(channel, None), ("global", None)]
+    if provider:
+        scopes.append((PROVIDER_PREFIX + provider, provider))
+    for scope, prov in scopes:
+        if prov:
+            limit = await provider_daily_cap(db, prov)
+            used = await provider_spent(db, prov, _day_start(now))
+        else:
+            if scope not in b:
+                continue
+            limit = b[scope]["daily_usd"]
+            used = await spent(db, scope, _day_start(now))
+        if limit > 0 and used >= limit * ratio and await once_today(
+                db, f"budget_warn:{scope}", now):
+            out.append((scope, round(used, 4), round(limit, 4)))
+    return out
+
+
+async def provider_summary(db: AsyncSession, names, now: Optional[datetime] = None) -> dict:
+    now = now or datetime.now(timezone.utc)
+    return {n: {"spent_today_usd": round(await provider_spent(db, n, _day_start(now)), 5),
+                "daily_usd": await provider_daily_cap(db, n)} for n in names}

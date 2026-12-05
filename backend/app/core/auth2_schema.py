@@ -50,5 +50,7 @@ async def install(engine) -> None:
                 # Bank-transfer expected amount + discount (migration 125).
                 "ALTER TABLE IF EXISTS subscription_requests ADD COLUMN IF NOT EXISTS amount NUMERIC(12,2)",
                 "ALTER TABLE IF EXISTS subscription_requests ADD COLUMN IF NOT EXISTS discount_percent INTEGER",
+                # Per-provider OTP budgets "p:<provider>" (migration 126).
+                "ALTER TABLE otp_budgets ALTER COLUMN channel TYPE VARCHAR(40)",
             ):
                 await conn.execute(sa.text(stmt))

@@ -108,6 +108,10 @@ async def env(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "AUTH_OTP_CAP_PHONE", "50,100")
     monkeypatch.setattr(settings, "AUTH_OTP_CAP_DEVICE", "50,100")
     monkeypatch.setattr(settings, "AUTH_OTP_CAP_ACCOUNT", "50,100")
+    for name in ("AUTH_OTP_REQ_CAP_PHONE", "AUTH_OTP_REQ_CAP_ACCOUNT", "AUTH_OTP_REQ_CAP_DEVICE",
+                 "AUTH_OTP_REQ_CAP_IP", "AUTH_OTP_IP_DISTINCT_NUMBERS", "AUTH_OTP_SMS_CAP_PHONE",
+                 "AUTH_OTP_SMS_CAP_ACCOUNT", "AUTH_OTP_SMS_CAP_DEVICE", "AUTH_OTP_SMS_CAP_IP"):
+        monkeypatch.setattr(settings, name, "50,100")
 
     db_engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/auth2.db")
     async with db_engine.begin() as conn:

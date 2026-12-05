@@ -132,18 +132,38 @@ class Settings(BaseSettings):
     AUTH_OTP_AUTO_SMS_FALLBACK: bool = True
     AUTH_OTP_WHATSAPP_MAX_ATTEMPTS: int = 3
     AUTH_OTP_WORKER_INTERVAL_SECONDS: float = 1.0
-    # Caps: "hourly,daily" sends per phone / IP / device / account.
-    AUTH_OTP_CAP_PHONE: str = "5,10"
-    AUTH_OTP_CAP_IP: str = "10,30"
-    AUTH_OTP_CAP_DEVICE: str = "6,15"
-    AUTH_OTP_CAP_ACCOUNT: str = "6,15"
+    # Abuse limits, "hourly,daily" (owner 05-12 c; see otp/limits.py).
+    # Requests = codes the user asks for (new code, resend, "send SMS"); the
+    # automatic steps of one cycle are not requests.
+    AUTH_OTP_REQ_CAP_PHONE: str = "12,30"
+    AUTH_OTP_REQ_CAP_ACCOUNT: str = "12,30"
+    AUTH_OTP_REQ_CAP_DEVICE: str = "12,30"
+    AUTH_OTP_REQ_CAP_IP: str = "40,150"  # shared carrier / office networks
+    AUTH_OTP_IP_DISTINCT_NUMBERS: str = "10,30"  # different numbers per IP (anti-pumping)
+    # Paid messages (every real WhatsApp/SMS send).
+    AUTH_OTP_CAP_PHONE: str = "12,24"
+    AUTH_OTP_CAP_IP: str = "40,150"
+    AUTH_OTP_CAP_DEVICE: str = "12,24"
+    AUTH_OTP_CAP_ACCOUNT: str = "12,24"
+    # SMS only (dearest channel): over it the SMS step is skipped, WhatsApp goes on.
+    AUTH_OTP_SMS_CAP_PHONE: str = "3,6"
+    AUTH_OTP_SMS_CAP_ACCOUNT: str = "3,6"
+    AUTH_OTP_SMS_CAP_DEVICE: str = "3,6"
+    AUTH_OTP_SMS_CAP_IP: str = "10,40"
     # Cost guard (USD). Admin overrides live in the otp_budgets table.
-    AUTH_OTP_BUDGET_SMS_DAILY_USD: float = 0.30
-    AUTH_OTP_BUDGET_SMS_MONTHLY_USD: float = 3.00
-    AUTH_OTP_BUDGET_WHATSAPP_DAILY_USD: float = 0.50
-    AUTH_OTP_BUDGET_WHATSAPP_MONTHLY_USD: float = 5.00
-    AUTH_OTP_BUDGET_GLOBAL_DAILY_USD: float = 0.80
-    AUTH_OTP_BUDGET_GLOBAL_MONTHLY_USD: float = 8.00
+    AUTH_OTP_BUDGET_SMS_DAILY_USD: float = 3.00
+    AUTH_OTP_BUDGET_SMS_MONTHLY_USD: float = 40.00
+    AUTH_OTP_BUDGET_WHATSAPP_DAILY_USD: float = 4.00
+    AUTH_OTP_BUDGET_WHATSAPP_MONTHLY_USD: float = 60.00
+    AUTH_OTP_BUDGET_GLOBAL_DAILY_USD: float = 6.00
+    AUTH_OTP_BUDGET_GLOBAL_MONTHLY_USD: float = 90.00
+    # Daily cap per provider (USD): JSON {"tawked_verify": 1.5, ...}; others
+    # use the default. Admin overrides: otp_budgets rows "p:<provider>".
+    AUTH_OTP_PROVIDER_DAILY_USD: str = ""
+    AUTH_OTP_PROVIDER_DAILY_DEFAULT_USD: float = 1.50
+    AUTH_OTP_PROVIDER_DAILY_WHATSAPP_DEFAULT_USD: float = 4.00
+    # Admin alert when a budget reaches this share (once per budget per day).
+    AUTH_OTP_BUDGET_WARN_RATIO: float = 0.8
     # Per-message estimates; JSON {"SA": 0.0107, ...} per ISO country.
     AUTH_OTP_COST_WHATSAPP_DEFAULT_USD: float = 0.03
     AUTH_OTP_COST_WHATSAPP_BY_COUNTRY: str = ""

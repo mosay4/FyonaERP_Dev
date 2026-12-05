@@ -107,6 +107,51 @@ async def test_parallel_fallbacks_send_one_sms_on_postgres(pg, monkeypatch):
         providers.reset_defaults()
 
 
+async def test_full_cycle_under_parallel_processors_on_postgres(pg, monkeypatch):
+    """Row locks keep the whole new-device cycle intact while 4 processors and
+    the worker race on every tick: WA, WA, SMS twice, never two in flight,
+    no step lost (SQLite has no row locks; this is the real guarantee)."""
+    from app.domain.entities.auth2_entities import OtpDelivery
+    from app.domain.services.otp import engine, providers
+    from tests.unit.auth2_support import Clock
+
+    factory = async_sessionmaker(pg, expire_on_commit=False)
+    wa = FakeProvider("whatsapp", "whatsapp_cloud")
+    sms = FakeProvider("sms", "smsto")
+    providers.register(wa)
+    providers.register(sms)
+    clock = Clock()
+    monkeypatch.setattr(engine, "utcnow", clock)
+    monkeypatch.setattr(engine, "session_factory", factory)
+    monkeypatch.setattr(engine, "kick_enabled", False)
+    try:
+        async with factory() as db:
+            ch = await engine.start(db, purpose="new_device", phone_e164="+966501234599",
+                                    ip="192.0.2.11", device_id="dev-pg0000000001",
+                                    country="SA")
+            await db.commit()
+            cid = ch.id
+        for _ in range(300):
+            clock.advance(1)
+            await asyncio.gather(*(engine.process(cid) for _ in range(4)), engine.run_due())
+            async with factory() as db:
+                open_rows = (await db.execute(select(func.count()).select_from(OtpDelivery)
+                             .where(OtpDelivery.challenge_id == cid,
+                                    OtpDelivery.result.is_(None)))).scalar()
+            assert open_rows <= 1
+        async with factory() as db:
+            rows = (await db.execute(select(OtpDelivery).where(
+                OtpDelivery.challenge_id == cid).order_by(OtpDelivery.step))).scalars().all()
+        assert [r.channel for r in rows] == ["whatsapp", "whatsapp", "sms"] * 2
+        # run_due() also serves challenges left by earlier tests in this
+        # database: count only the messages to this test's number.
+        mine = "+966501234599"
+        assert sum(m["to"] == mine for m in wa.sent) == 4
+        assert sum(m["to"] == mine for m in sms.sent) == 2
+    finally:
+        providers.reset_defaults()
+
+
 async def test_provider_code_accepted_once_under_parallel_attempts(pg, monkeypatch):
     """Owner 04-12: a code the provider makes and confirms (SMS.to Verify
     WhatsApp). Even a provider that would say "yes" every time is asked

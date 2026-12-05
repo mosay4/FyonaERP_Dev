@@ -44,7 +44,7 @@ from app.domain.services import auth2_service as a2
 from app.domain.services import device_proof, social_auth
 from app.domain.services.auth2_service import AuthError
 from app.domain.services.auth_service import AuthService, SessionLimitReached
-from app.domain.services.otp import costs, engine, providers
+from app.domain.services.otp import costs, engine, limits, providers
 from app.domain.services.otp.engine import OtpError
 from app.domain.services.otp.secrets_box import (
     decrypt,
@@ -291,10 +291,15 @@ class BudgetIn(BaseModel):
     monthly_usd: Optional[float] = Field(default=None, ge=0, le=100000)
 
 
+_OTP_PROVIDERS = ("smsto_verify_whatsapp", "smsto", "tawked_verify", "quickconnect", "msgplus")
+
+
 class BudgetsIn(BaseModel):
     sms: Optional[BudgetIn] = None
     whatsapp: Optional[BudgetIn] = None
     global_: Optional[BudgetIn] = Field(default=None, alias="global")
+    # Daily cap per provider, e.g. {"tawked_verify": {"daily_usd": 1.5}}.
+    providers: Optional[dict[str, BudgetIn]] = None
 
 
 # ── Shared helpers ──
@@ -1666,6 +1671,8 @@ async def admin_otp_metrics(days: int = Query(1, ge=1, le=31),
         "sms_share": round(sms_sends / total_sends, 4) if total_sends else None,
         "failure_reasons": failures,
         "spend": await costs.spend_summary(db),
+        "provider_spend": await costs.provider_summary(db, _OTP_PROVIDERS),
+        "limits": limits.summary(),
         "config": {
             "whatsapp_configured": bool(providers.get("whatsapp")
                                         and providers.get("whatsapp").configured()),
@@ -1687,4 +1694,10 @@ async def admin_otp_budgets(body: BudgetsIn, user_id: UUID = Depends(get_current
         if value is not None:
             await costs.set_budget(db, channel, daily_usd=value.daily_usd,
                                    monthly_usd=value.monthly_usd, by=user_id)
-    return {"budgets": await costs.budgets(db)}
+    for name, value in (body.providers or {}).items():
+        if name not in _OTP_PROVIDERS:
+            raise HTTPException(status_code=422, detail={"code": "unknown_provider"})
+        await costs.set_budget(db, costs.PROVIDER_PREFIX + name, daily_usd=value.daily_usd,
+                               monthly_usd=None, by=user_id)
+    return {"budgets": await costs.budgets(db),
+            "providers": await costs.provider_summary(db, _OTP_PROVIDERS)}
