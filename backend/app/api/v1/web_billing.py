@@ -311,6 +311,11 @@ async def payment_status(session_id: str = Query(..., min_length=8, max_length=2
         StripePayment.user_id == user.id))).scalar_one_or_none()
     if row is None:
         raise HTTPException(status_code=404, detail={"code": "payment_not_found"})
+    if row.status == "pending":
+        try:
+            await PaymentService(db).confirm_checkout_session(row)
+        except Exception as exc:  # noqa: BLE001 - the webhook still activates
+            logger.warning("web_billing_confirm_failed", error=str(exc))
     org = await db.get(Organization, user.organization_id) if user.organization_id else None
     return {"status": row.status, "plan_name": row.plan_name,
             "amount": row.amount, "currency": row.currency, "subscription": _org_view(org)}

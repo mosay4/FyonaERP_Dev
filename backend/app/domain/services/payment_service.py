@@ -1013,6 +1013,26 @@ class PaymentService:
             await self.db.commit()
         await self._activate_subscription(intent)
 
+    async def confirm_checkout_session(self, payment: StripePayment) -> str:
+        """Fast path for a Checkout payment still marked pending (company-site
+        checkout): ask Stripe for the session and, only when Stripe itself
+        reports it complete and paid, run the SAME handler as the
+        ``checkout.session.completed`` webhook (amount check + idempotent
+        activation). Mirrors ``confirm_stripe_payment`` for PaymentSheet."""
+        if payment.status != "pending" or not payment.stripe_checkout_session_id:
+            return payment.status
+        stripe = await self._stripe()
+        try:
+            session = stripe.checkout.Session.retrieve(payment.stripe_checkout_session_id)
+        except Exception as exc:
+            logger.warning("checkout_retrieve_failed", session_id=payment.stripe_checkout_session_id,
+                           error=str(exc))
+            return payment.status
+        if getattr(session, "status", None) == "complete" and getattr(session, "payment_status", None) == "paid":
+            await self._on_checkout_completed(session)
+            await self.db.refresh(payment)
+        return payment.status
+
     async def _find_payment_by_session(self, session_id) -> Optional[StripePayment]:
         if not session_id:
             return None

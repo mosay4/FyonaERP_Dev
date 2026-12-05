@@ -157,3 +157,61 @@ class TestBillingToken:
 async def _sessions(env) -> int:
     async with env.factory() as db:
         return len((await db.execute(select(UserSession))).scalars().all())
+
+
+class TestCheckoutFastPath:
+    """confirm_checkout_session: Stripe's own answer decides; the webhook
+    handler does the work (amount check + idempotent activation)."""
+
+    def _service(self, monkeypatch, session):
+        from app.domain.services import payment_service as ps
+
+        calls = []
+
+        class FakeStripe:
+            class checkout:
+                class Session:
+                    @staticmethod
+                    def retrieve(sid):
+                        calls.append(("retrieve", sid))
+                        return session
+
+        class Payment:
+            status = "pending"
+            stripe_checkout_session_id = "cs_test_1"
+
+        class DB:
+            async def refresh(self, obj):
+                obj.status = "paid"
+
+        svc = ps.PaymentService.__new__(ps.PaymentService)
+        svc.db = DB()
+
+        async def _stripe():
+            return FakeStripe
+
+        async def _completed(sess, event_id=None):
+            calls.append(("completed", sess))
+
+        monkeypatch.setattr(svc, "_stripe", _stripe)
+        monkeypatch.setattr(svc, "_on_checkout_completed", _completed)
+        return svc, Payment(), calls
+
+    async def test_paid_session_runs_the_webhook_handler(self, monkeypatch):
+        sess = type("S", (), {"status": "complete", "payment_status": "paid"})()
+        svc, pay, calls = self._service(monkeypatch, sess)
+        assert await svc.confirm_checkout_session(pay) == "paid"
+        assert calls == [("retrieve", "cs_test_1"), ("completed", sess)]
+
+    async def test_unpaid_or_open_session_does_nothing(self, monkeypatch):
+        for st, ps_ in (("open", "unpaid"), ("complete", "unpaid"), ("expired", "unpaid")):
+            sess = type("S", (), {"status": st, "payment_status": ps_})()
+            svc, pay, calls = self._service(monkeypatch, sess)
+            assert await svc.confirm_checkout_session(pay) == "pending"
+            assert [c[0] for c in calls] == ["retrieve"]
+
+    async def test_already_paid_is_not_asked_again(self, monkeypatch):
+        sess = type("S", (), {"status": "complete", "payment_status": "paid"})()
+        svc, pay, calls = self._service(monkeypatch, sess)
+        pay.status = "paid"
+        assert await svc.confirm_checkout_session(pay) == "paid" and calls == []

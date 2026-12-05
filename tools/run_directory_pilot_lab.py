@@ -229,7 +229,8 @@ async def qa_private_accounts_only(request, call_next):
     # Keep signup closed without an invite. External OAuth, email mutation
     # and administrative routes are not part of the public sandbox.
     # Card payment for the user's own subscription (owner's decision: same
-    # Stripe account as production). Admin/webhook payment routes stay shut.
+    # Stripe account as production). Admin payment routes stay shut; the
+    # signed Stripe webhook is open (05-12).
     if os.environ.get('STRIPE_SECRET_KEY') and path in (
             '/api/v1/payments/stripe/plans',
             '/api/v1/payments/stripe/create-checkout-session',
@@ -241,7 +242,11 @@ async def qa_private_accounts_only(request, call_next):
             '/api/v1/payments/stripe/auto-renew/status',
             '/api/v1/payments/stripe/confirm',
             '/api/v1/payments/stripe/return',
-            '/api/v1/payments/stripe/cancel'):
+            '/api/v1/payments/stripe/cancel',
+            # Stripe -> server (owner 05-12: website + US iPhone checkout
+            # activate here). Every event is signature-verified with
+            # STRIPE_WEBHOOK_SECRET and de-duplicated by event id.
+            '/api/v1/payments/stripe/webhook'):
         return await call_next(request)
     # Apple In-App Purchase (StoreKit 2): every payload is Apple-signed and
     # verified on the server; the notifications URL is App Store Connect's.
