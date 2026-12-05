@@ -303,6 +303,8 @@ jobs:
         run: >-
           flutter build apk --release --target-platform android-arm64 $QA_DEFINES
           --dart-define=FYONA_DIRECTORY_SETUP_URL=https://qa.fyonacompany.com:18443/api/v1
+      - name: Store compliance — no broad media/storage permissions
+        run: bash tools/ci/check_android_permissions.sh build/app/outputs/flutter-apk/app-release.apk
       - name: Size gate (< 36,500,000 bytes, same as the release guard)
         run: |
           size=$(stat -c %s build/app/outputs/flutter-apk/app-release.apk)

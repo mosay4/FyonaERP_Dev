@@ -125,6 +125,17 @@ void main() {
     expect(p.signature, FakeDeviceKeyIdentity.fakeSignature(identity.signed.single));
   });
 
+  // App Store 5.1.1(v): deletion from inside the app, signed by this device.
+  test('Auth2Service.accountDelete signs account_delete and sends the password', () async {
+    final api = FakeAuth2Api();
+    final identity = FakeDeviceKeyIdentity();
+    await Auth2Service(api, identity).accountDelete(password: 'pw-1');
+    expect(identity.signed.single, 'fyona-device-proof|nonce-1|device-test-0001|account_delete');
+    expect(api.deletedWithPassword, ['pw-1']);
+    final call = api.calls.lastWhere((c) => c.name == 'accountDelete');
+    expect(call.args['nonce'], 'nonce-1');
+  });
+
   test('login / social result parsing', () {
     expect(parseLoginResult({'needs_phone': true, 'social_session': 's'}), isA<Auth2NeedsPhone>());
     final v = parseLoginResult({

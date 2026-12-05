@@ -146,6 +146,14 @@ abstract class Auth2Api {
     required String idempotencyKey,
   });
 
+  /// Deletes the account (`/account/delete`, App Store 5.1.1(v)): signed by
+  /// this device; the password is asked when the account has one.
+  Future<void> accountDelete({
+    String? password,
+    required String nonce,
+    required String signature,
+  });
+
   /// Returns the updated user JSON.
   Future<Map<String, dynamic>> phoneChangeVerify({
     required String challengeId,
@@ -537,6 +545,19 @@ class DioAuth2Api implements Auth2Api {
         'signature': signature,
         'idempotency_key': idempotencyKey,
       }));
+
+  @override
+  Future<void> accountDelete({
+    String? password,
+    required String nonce,
+    required String signature,
+  }) async {
+    await _post('$_p/account/delete', {
+      if (password != null && password.isNotEmpty) 'password': password,
+      'nonce': nonce,
+      'signature': signature,
+    });
+  }
 
   @override
   Future<Map<String, dynamic>> phoneChangeVerify({

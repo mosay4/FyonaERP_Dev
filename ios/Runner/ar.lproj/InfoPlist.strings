@@ -1,0 +1,10 @@
+/* نصوص طلب الصلاحيات (العربية). تظهر فقط عند استخدام الميزة. */
+"CFBundleDisplayName" = "FYONA ERP";
+"NSCameraUsageDescription" = "تستخدم فيونا الكاميرا لمسح باركود المنتجات وتصوير الإيصالات والمستندات التي تختار إرفاقها.";
+"NSPhotoLibraryUsageDescription" = "تحفظ فيونا الإيصالات والفواتير التي تختار حفظها في ألبوم FYONA داخل صورك.";
+"NSPhotoLibraryAddUsageDescription" = "تحفظ فيونا الإيصالات والفواتير التي تختار حفظها في صورك.";
+"NSFaceIDUsageDescription" = "تستخدم فيونا Face ID لفتح حسابك وتأكيد العمليات الحساسة.";
+"NSMicrophoneUsageDescription" = "تستخدم فيونا الميكروفون لطلباتك الصوتية من سارة وللرسائل الصوتية التي تسجلها في المحادثات.";
+"NSSpeechRecognitionUsageDescription" = "تحوّل سارة صوتك إلى نص لتجيب على طلبك.";
+"NSBluetoothAlwaysUsageDescription" = "تستخدم فيونا البلوتوث للبحث عن طابعة الإيصالات والطباعة عليها.";
+"NSLocalNetworkUsageDescription" = "تبحث فيونا عن الطابعات في شبكتك المحلية لطباعة الفواتير.";

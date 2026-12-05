@@ -3,6 +3,7 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
+import 'package:collection/collection.dart' show DeepCollectionEquality;
 import 'package:flutter/material.dart';
 import 'core/diagnostics/exit_report.dart';
 import 'core/backup/backup_providers.dart';
@@ -338,7 +339,17 @@ class _AppWithSyncState extends ConsumerState<_AppWithSync>
     _controlsTimer = Timer.periodic(const Duration(seconds: 12), (_) {
       if (!mounted) return;
       try {
-        ref.read(platformControlsProvider.notifier).refresh();
+        final before = ref.read(platformControlsProvider).valueOrNull?.maintenance;
+        ref.read(platformControlsProvider.notifier).refresh().then((_) {
+          if (!mounted) return;
+          final after = ref.read(platformControlsProvider).valueOrNull?.maintenance;
+          // A section or the whole app went down / came back: its notice is
+          // on the server already — show it on the device now (owner 04-12).
+          if (before != null && after != null &&
+              !const DeepCollectionEquality().equals(before, after)) {
+            unawaited(ref.read(notificationServiceProvider).pollNow());
+          }
+        });
       } catch (_) {}
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {

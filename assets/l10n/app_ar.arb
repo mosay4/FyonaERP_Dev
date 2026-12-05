@@ -7284,5 +7284,12 @@
   "maintenanceFeatureTitleShort": "{feature} تحت الصيانة",
   "maintenanceFeatureBodyShort": "هذه الميزة متوقفة مؤقتاً، وباقي التطبيق يعمل كالمعتاد.",
   "maintenanceNotifyDevice": "سيصلك إشعار على جهازك فور العودة",
-  "maintenanceNotifyInApp": "سيصلك إشعار داخل التطبيق فور العودة"
+  "maintenanceNotifyInApp": "سيصلك إشعار داخل التطبيق فور العودة",
+  "accountDeleteAction": "حذف الحساب",
+  "accountDeleteTitle": "حذف الحساب نهائياً",
+  "accountDeleteBody": "سيُحذف حسابك وتُلغى جلساتك وأجهزتك وارتباطات تسجيل الدخول. لا يمكن التراجع عن هذه العملية.",
+  "accountDeletePassword": "كلمة المرور (إن كان للحساب كلمة مرور)",
+  "accountDeleteConfirm": "حذف حسابي",
+  "accountDeleteWrongPassword": "كلمة المرور غير صحيحة",
+  "accountDeleteFailed": "تعذر حذف الحساب الآن، حاول مرة أخرى"
 }

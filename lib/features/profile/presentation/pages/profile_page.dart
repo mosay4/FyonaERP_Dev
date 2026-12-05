@@ -19,6 +19,8 @@ import '../../../../features/personal/data/merchant_api.dart';
 import '../../../../core/router/route_names.dart';
 import '../../../../core/router/shell_keys.dart';
 import '../../../auth/auth2/auth2_strings.dart' show a2;
+import '../../../auth/auth2/auth2_models.dart' show Auth2Exception;
+import '../../../auth/auth2/auth2_service.dart' show auth2ServiceProvider;
 import '../../../../core/services/connectivity_service.dart';
 import '../../../../shared/widgets/connectivity_widgets.dart';
 import '../../../../core/services/currency/money_format_service.dart';
@@ -515,7 +517,12 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
             // the connection dot in the header already shows its state.
             _buildBackupSection(isOnline),
           ],
-          if (!_employee) ...[const SizedBox(height: 28), _buildLogoutButton()],
+          if (!_employee) ...[
+            const SizedBox(height: 28),
+            _buildLogoutButton(),
+            const SizedBox(height: 6),
+            _buildDeleteAccountButton(),
+          ],
           const SizedBox(height: 32),
         ],
       ),
@@ -3303,6 +3310,131 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
         ),
       ),
     );
+  }
+
+  /// Account deletion from inside the app (App Store 5.1.1(v)): a quiet
+  /// link under «تسجيل الخروج».
+  Widget _buildDeleteAccountButton() {
+    final l10n = AppLocalizations.of(context);
+    return Center(
+      child: TextButton(
+        key: const Key('profile-delete-account'),
+        onPressed: _confirmDeleteAccount,
+        child: Text(
+          l10n.translate('accountDeleteAction'),
+          style: TextStyle(
+            fontFamily: 'Cairo',
+            fontSize: R.fontSize(context, 12.5),
+            fontWeight: FontWeight.w700,
+            color: AppColors.danger.withAlpha(200),
+            decoration: TextDecoration.underline,
+            decorationColor: AppColors.danger.withAlpha(120),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _confirmDeleteAccount() async {
+    final l10n = AppLocalizations.of(context);
+    final password = TextEditingController();
+    String? error;
+    var busy = false;
+    final deleted = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          backgroundColor: AppColors.surface,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          title: Text(
+            l10n.translate('accountDeleteTitle'),
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontFamily: 'Cairo',
+              fontSize: R.fontSize(context, 17),
+              fontWeight: FontWeight.w800,
+              color: AppColors.danger,
+            ),
+          ),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  l10n.translate('accountDeleteBody'),
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontFamily: 'Cairo',
+                    fontSize: R.fontSize(context, 13),
+                    color: AppColors.textSecondary,
+                    height: 1.6,
+                  ),
+                ),
+                const SizedBox(height: 14),
+                TextField(
+                  key: const Key('account-delete-password'),
+                  controller: password,
+                  obscureText: true,
+                  decoration: InputDecoration(
+                    labelText: l10n.translate('accountDeletePassword'),
+                    errorText: error,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: busy ? null : () => Navigator.pop(ctx, false),
+              child: Text(l10n.translate('cancel'),
+                  style: const TextStyle(fontFamily: 'Cairo')),
+            ),
+            FilledButton(
+              key: const Key('account-delete-confirm'),
+              style: FilledButton.styleFrom(backgroundColor: AppColors.danger),
+              onPressed: busy
+                  ? null
+                  : () async {
+                      setLocal(() {
+                        busy = true;
+                        error = null;
+                      });
+                      try {
+                        await ref
+                            .read(auth2ServiceProvider)
+                            .accountDelete(password: password.text);
+                        if (ctx.mounted) Navigator.pop(ctx, true);
+                      } on Auth2Exception catch (e) {
+                        setLocal(() {
+                          busy = false;
+                          error = e.code == 'invalid_credentials'
+                              ? l10n.translate('accountDeleteWrongPassword')
+                              : (l10n.locale.languageCode == 'ar'
+                                      ? e.messageAr
+                                      : e.messageEn) ??
+                                  l10n.translate('accountDeleteFailed');
+                        });
+                      } catch (_) {
+                        setLocal(() {
+                          busy = false;
+                          error = l10n.translate('accountDeleteFailed');
+                        });
+                      }
+                    },
+              child: Text(l10n.translate('accountDeleteConfirm'),
+                  style: const TextStyle(
+                      fontFamily: 'Cairo', fontWeight: FontWeight.w800)),
+            ),
+          ],
+        ),
+      ),
+    );
+    password.dispose();
+    if (deleted == true && mounted) {
+      await ref.read(authProvider.notifier).logout();
+      if (mounted) context.go(RouteNames.login);
+    }
   }
 
   Future<void> _confirmLogout() async {

@@ -67,6 +67,18 @@ OtpChallenge fakeChallenge({
 
 /// Scriptable in-memory auth2 server.
 class FakeAuth2Api implements Auth2Api {
+  final List<String?> deletedWithPassword = [];
+
+  @override
+  Future<void> accountDelete({
+    String? password,
+    required String nonce,
+    required String signature,
+  }) async {
+    calls.add(ApiCall('accountDelete', {'nonce': nonce, 'signature': signature}));
+    deletedWithPassword.add(password);
+  }
+
   final List<ApiCall> calls = [];
   int _nonce = 0;
 

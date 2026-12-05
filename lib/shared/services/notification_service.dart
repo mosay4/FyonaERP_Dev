@@ -31,6 +31,7 @@ class NotificationService {
   int _nextId = 1000;
   Timer? _pollTimer;
   int _lastUnread = 0;
+  bool _polledOnce = false;
   int _tickCount = 0;
 
   /// The SINGLE shared local-notifications plugin for the whole app.
@@ -744,6 +745,11 @@ class NotificationService {
     _refreshSubscriptionSnapshot();
   }
 
+  /// Reads the unread rows now (e.g. the maintenance state just changed):
+  /// the section/app notice reaches the device without waiting for the
+  /// next 60 s poll (owner 04-12).
+  Future<void> pollNow() => _pollUnread();
+
   void stopPolling() {
     _pollTimer?.cancel();
     _pollTimer = null;
@@ -777,9 +783,13 @@ class NotificationService {
           if (inner is Map && inner['count'] != null) count = inner['count'] as int;
         }
       }
-      if (count > _lastUnread && _lastUnread > 0) {
+      // The first read only sets the baseline; after it, ANY new row buzzes
+      // (it used to need a non-zero previous count: a user with no unread
+      // rows never got the first notice on the device).
+      if (_polledOnce && count > _lastUnread) {
         _notifyLatest();
       }
+      _polledOnce = true;
       _lastUnread = count;
       _ref.read(notificationsBadgeProvider.notifier).state = count;
     } catch (_) {}

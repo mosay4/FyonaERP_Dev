@@ -1,0 +1,10 @@
+/* Permission prompts (English). Shown only when the feature is used. */
+"CFBundleDisplayName" = "FYONA ERP";
+"NSCameraUsageDescription" = "FYONA uses the camera to scan product barcodes and to photograph receipts and documents you choose to attach.";
+"NSPhotoLibraryUsageDescription" = "FYONA saves receipts and invoices you choose to keep into a FYONA album in your photos.";
+"NSPhotoLibraryAddUsageDescription" = "FYONA saves receipts and invoices you choose to keep to your photos.";
+"NSFaceIDUsageDescription" = "FYONA uses Face ID to unlock your account and confirm sensitive actions.";
+"NSMicrophoneUsageDescription" = "FYONA uses the microphone for voice requests to Sara and for voice messages you record in chats.";
+"NSSpeechRecognitionUsageDescription" = "Sara turns your voice into text so she can answer your request.";
+"NSBluetoothAlwaysUsageDescription" = "FYONA uses Bluetooth to find and print to your receipt printer.";
+"NSLocalNetworkUsageDescription" = "FYONA looks for printers on your local network to print invoices.";

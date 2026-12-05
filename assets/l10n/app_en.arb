@@ -7181,5 +7181,12 @@
   "maintenanceFeatureTitleShort": "{feature} is under maintenance",
   "maintenanceFeatureBodyShort": "This feature is paused for now; the rest of the app works as usual.",
   "maintenanceNotifyDevice": "You'll get a notification on your device the moment it's back",
-  "maintenanceNotifyInApp": "You'll get an in-app notification the moment it's back"
+  "maintenanceNotifyInApp": "You'll get an in-app notification the moment it's back",
+  "accountDeleteAction": "Delete account",
+  "accountDeleteTitle": "Delete your account",
+  "accountDeleteBody": "Your account will be deleted and your sessions, devices and sign-in links removed. This cannot be undone.",
+  "accountDeletePassword": "Password (if your account has one)",
+  "accountDeleteConfirm": "Delete my account",
+  "accountDeleteWrongPassword": "Incorrect password",
+  "accountDeleteFailed": "The account could not be deleted right now. Please try again."
 }

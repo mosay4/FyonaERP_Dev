@@ -20,6 +20,7 @@ abstract final class ProofPurpose {
   static const passwordReset = 'password_reset';
   static const register = 'register';
   static const accountVerify = 'account_verify';
+  static const accountDelete = 'account_delete';
 }
 
 class EnrolledDevice {
@@ -235,6 +236,12 @@ class Auth2Service {
       );
     });
   }
+
+  Future<void> accountDelete({String? password}) => bound(() async {
+        final p = await proof(ProofPurpose.accountDelete);
+        await api.accountDelete(
+            password: password, nonce: p.nonce, signature: p.signature);
+      });
 
   Future<OtpChallenge> passwordForgot(String phoneE164) async =>
       api.passwordForgot(phoneE164: phoneE164, device: await identity.descriptor());

@@ -13,16 +13,31 @@
 		<string>_pdl-datastream._tcp</string>
 		<string>_printer._tcp</string>
 	</array>
+	<key>NSCameraUsageDescription</key>
+	<string>FYONA uses the camera to scan product barcodes and to photograph receipts and documents you choose to attach.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>FYONA saves receipts and invoices you choose to keep into a FYONA album in your photos.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>FYONA saves receipts and invoices you choose to keep to your photos.</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>FYONA uses Face ID to unlock your account and confirm sensitive actions.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Sara listens to your voice requests.</string>
+	<string>FYONA uses the microphone for voice requests to Sara and for voice messages you record in chats.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>Sara turns your voice into text on your phone so she can answer faster.</string>
+	<string>Sara turns your voice into text so she can answer your request.</string>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>Fyona Flutter</string>
+	<string>FYONA ERP</string>
+	<key>CFBundleLocalizations</key>
+	<array>
+		<string>ar</string>
+		<string>en</string>
+	</array>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -62,6 +77,10 @@
 			</array>
 		</dict>
 	</dict>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>remote-notification</string>
+	</array>
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
 	<key>UILaunchStoryboardName</key>
