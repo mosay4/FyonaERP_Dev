@@ -111,11 +111,20 @@ with ZipFile(apk) as new, ZipFile(reference) as old:
             # Approved additions only (owner): the speech RecognitionService
             # <queries> entry (round 20) and neverForLocation on BLUETOOTH_SCAN
             # (Print Center, round 22: printer discovery without location).
-            allowed = re.compile(r'^\+ \s*(E: intent|E: action|A: android:name\(0x01010003\)="android\.speech\.RecognitionService".*|A: android:usesPermissionFlags\(0x[0-9a-f]+\)=\(type 0x11\)0x10000)$')
+            # Approved removal (owner, 04-12, Google Play photo/video policy):
+            # READ_MEDIA_* gone and WRITE_EXTERNAL_STORAGE capped at API 28.
+            allowed = re.compile(r'^\+ \s*(E: intent|E: action|A: android:name\(0x01010003\)="android\.speech\.RecognitionService".*|A: android:usesPermissionFlags\(0x[0-9a-f]+\)=\(type 0x11\)0x10000|A: android:maxSdkVersion\(0x01010271\)=\(type 0x10\)0x1c)$'
+                                 r'|^- \s*(E: uses-permission|A: android:name\(0x01010003\)="android\.permission\.READ_MEDIA_(IMAGES|VIDEO|AUDIO|VISUAL_USER_SELECTED)".*)$')
             bad = [l for l in diff if not allowed.match(l)]
             assert not bad and any("RecognitionService" in l for l in diff), bad[:10]
-        assert set(check_output([aapt, "dump", "permissions", apk], text=True).splitlines()) == \
-               set(check_output([aapt, "dump", "permissions", reference], text=True).splitlines())
+        perms = lambda p: set(check_output([aapt, "dump", "permissions", p], text=True).splitlines())
+        media = {f"uses-permission: name='android.permission.READ_MEDIA_{k}'"
+                 for k in ("IMAGES", "VIDEO", "AUDIO", "VISUAL_USER_SELECTED")}
+        write = "uses-permission: name='android.permission.WRITE_EXTERNAL_STORAGE'"
+        expected_perms = (perms(reference) - media - {write}) | (
+            {write + " maxSdkVersion='28'"} if write in perms(reference) else set())
+        assert perms(apk) == expected_perms, (perms(apk) ^ expected_perms)
+        assert not any("READ_MEDIA_" in x or "MANAGE_EXTERNAL_STORAGE" in x for x in perms(apk))
         # Guard against accidental bloat (e.g. a debug/unshrunk build). Raised
         # from 35 MB when the report-opening sound cues were added (round 13).
         assert 0 < Path(apk).stat().st_size < 36_500_000
