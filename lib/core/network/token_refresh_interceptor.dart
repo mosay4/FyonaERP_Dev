@@ -1,4 +1,5 @@
 import 'package:dio/dio.dart';
+import 'package:synchronized/synchronized.dart';
 import '../security/device_identity.dart';
 import '../storage/secure_storage.dart';
 import 'session_notifier.dart';
@@ -7,6 +8,11 @@ class TokenRefreshInterceptor extends Interceptor {
   final SecureStorageService _secureStorage;
   final Dio _dio;
   bool _isRefreshing = false;
+
+  /// One renewal at a time in the whole app (every Dio client): two
+  /// renewals with the same token raced and the slower reply overwrote the
+  /// newer token on the phone (owner 05-12: repeated sign-ins on iPhone).
+  static final _renewal = Lock();
   final List<_PendingRequest> _pendingRequests = [];
 
   TokenRefreshInterceptor({
@@ -45,7 +51,22 @@ class TokenRefreshInterceptor extends Interceptor {
     }
 
     _isRefreshing = true;
+    await _renewal.synchronized(() => _renew(err, handler));
+  }
+
+  Future<void> _renew(DioException err, ErrorInterceptorHandler handler) async {
     try {
+      // Another client renewed while this request waited: use its token.
+      final used = '${err.requestOptions.headers['Authorization'] ?? ''}'
+          .replaceFirst('Bearer ', '');
+      final stored = await _secureStorage.getToken();
+      if (stored != null && stored.isNotEmpty && used.isNotEmpty && stored != used) {
+        _retryPendingRequests(stored);
+        err.requestOptions.extra['__refresh_retried'] = true;
+        err.requestOptions.headers['Authorization'] = 'Bearer $stored';
+        await _retry(err, handler);
+        return;
+      }
       final refreshToken = await _secureStorage.getRefreshToken();
       if (refreshToken == null) {
         await _clearAndExpire();
@@ -70,8 +91,7 @@ class TokenRefreshInterceptor extends Interceptor {
         _retryPendingRequests(newToken ?? '');
         err.requestOptions.extra['__refresh_retried'] = true;
         err.requestOptions.headers['Authorization'] = 'Bearer $newToken';
-        final retryResponse = await _dio.fetch(err.requestOptions);
-        handler.resolve(retryResponse);
+        await _retry(err, handler);
       } else if (isDefinitiveRefreshRejection(response.statusCode)) {
         await _clearAndExpire();
         handler.next(err);
@@ -183,6 +203,18 @@ class TokenRefreshInterceptor extends Interceptor {
     await _secureStorage.deleteRefreshToken();
     await _secureStorage.deleteUserData();
     SessionNotifier.onExpired?.call();
+  }
+
+  /// The original request again with the renewed token. Its own failure
+  /// (even a 401) is that request's error — never a reason to sign out.
+  Future<void> _retry(DioException err, ErrorInterceptorHandler handler) async {
+    try {
+      handler.resolve(await _dio.fetch(err.requestOptions));
+    } on DioException catch (e) {
+      handler.next(e);
+    } catch (_) {
+      handler.next(err);
+    }
   }
 
   void _retryPendingRequests(String newToken) {

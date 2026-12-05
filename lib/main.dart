@@ -472,6 +472,10 @@ class _AppWithSyncState extends ConsumerState<_AppWithSync>
       candidates.remove(current);
 
       for (final candidate in candidates) {
+        // This build works only with its own server: the device ledger is
+        // bound to that exact address, so another port would silently turn
+        // Business into server mode for the whole run (owner 05-12).
+        if (DirectoryPilotBuild.enabled && candidate != DirectoryPilotBuild.baseUrl) continue;
         if (!await reachable(candidate)) continue;
         AppConfig.overrideBaseUrl = candidate;
         if (mounted) {

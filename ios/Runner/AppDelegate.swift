@@ -14,13 +14,66 @@ import UIKit
   private var appleSignIn: FyonaAppleSignIn?
   private var printer: FyonaPrinterBle?
   private var storageSpace: FyonaStorageSpace?
+  private var apnsChannel: FlutterMethodChannel?
+
+  /// APNs state (owner 05-12: iPhone pushes never arrived — the app had
+  /// permission but Firebase never received an APNs token: with the implicit
+  /// engine / UIScene start, the plugins register after launch and the
+  /// token callback was not reaching Firebase). The app delegate now asks
+  /// Apple itself and hands the token to Firebase directly.
+  static var apnsToken: Data?
+  static var apnsError: String?
 
   override func application(
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
-    return super.application(application, didFinishLaunchingWithOptions: launchOptions)
+    let ok = super.application(application, didFinishLaunchingWithOptions: launchOptions)
+    // Allowed without notification permission: the token is only an
+    // address; showing alerts still needs the user's permission.
+    application.registerForRemoteNotifications()
+    return ok
   }
+
+  override func application(
+    _ application: UIApplication,
+    didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data
+  ) {
+    AppDelegate.apnsToken = deviceToken
+    AppDelegate.apnsError = nil
+    AppDelegate.handToFirebase(deviceToken)
+    super.application(application, didRegisterForRemoteNotificationsWithDeviceToken: deviceToken)
+  }
+
+  override func application(
+    _ application: UIApplication,
+    didFailToRegisterForRemoteNotificationsWithError error: Error
+  ) {
+    AppDelegate.apnsError = String((error as NSError).localizedDescription.prefix(100))
+    super.application(application, didFailToRegisterForRemoteNotificationsWithError: error)
+  }
+
+  /// FIRMessaging.messaging().apnsToken = token, without linking the module
+  /// into Runner (the plugins come from Swift packages).
+  static func handToFirebase(_ token: Data) {
+    // Only once Firebase is configured (Dart does it); before that the token
+    // waits in [apnsToken] and the "register" call hands it over.
+    guard let appType = NSClassFromString("FIRApp"),
+      let messagingType = NSClassFromString("FIRMessaging")
+    else { return }
+    let appClass = appType as AnyObject
+    let messagingClass = messagingType as AnyObject
+    let defaultApp = NSSelectorFromString("defaultApp")
+    let shared = NSSelectorFromString("messaging")
+    guard appClass.responds(to: defaultApp),
+      appClass.perform(defaultApp)?.takeUnretainedValue() != nil,
+      messagingClass.responds(to: shared),
+      let messaging = messagingClass.perform(shared)?.takeUnretainedValue() as? NSObject,
+      messaging.responds(to: NSSelectorFromString("setAPNSToken:"))
+    else { return }
+    messaging.setValue(token, forKey: "APNSToken")
+  }
+
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
@@ -39,6 +92,31 @@ import UIKit
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "FyonaStorageSpace") {
       storageSpace = FyonaStorageSpace(messenger: registrar.messenger())
     }
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "FyonaApns") {
+      let channel = FlutterMethodChannel(name: "com.fyona.erp/apns", binaryMessenger: registrar.messenger())
+      channel.setMethodCallHandler { call, result in
+        switch call.method {
+        case "register":
+          // Again after Firebase is ready: the token goes to it this time.
+          if let token = AppDelegate.apnsToken { AppDelegate.handToFirebase(token) }
+          UIApplication.shared.registerForRemoteNotifications()
+          result(AppDelegate.status())
+        case "status":
+          result(AppDelegate.status())
+        default:
+          result(FlutterMethodNotImplemented)
+        }
+      }
+      apnsChannel = channel
+    }
+  }
+
+  static func status() -> [String: Any] {
+    return [
+      "token": apnsToken != nil,
+      "registered": UIApplication.shared.isRegisteredForRemoteNotifications,
+      "error": apnsError ?? "",
+    ]
   }
 }
 

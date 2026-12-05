@@ -49,6 +49,16 @@ class SecureImage extends ConsumerStatefulWidget {
 
   @override
   ConsumerState<SecureImage> createState() => _SecureImageState();
+
+  /// Tests: forget what this run already holds in memory (an app restart).
+  @visibleForTesting
+  static void debugResetMemory() {
+    _SecureImageState._cache.clear();
+    _SecureImageState._inFlight.clear();
+    _SecureImageState._deviceCache.clear();
+    _SecureImageState._refreshed.clear();
+    _SecureImageState._diskCleanupDone = false;
+  }
 }
 
 class _SecureImageState extends ConsumerState<SecureImage> {
@@ -85,17 +95,44 @@ class _SecureImageState extends ConsumerState<SecureImage> {
       for (final e in uri.queryParameters.entries)
         if (e.key != 'v') e.key: e.value,
     };
-    return uri
-        .replace(queryParameters: rest.isEmpty ? null : rest)
+    // `queryParameters: null` would KEEP the query (the `?v=` stamp), so the
+    // copy was never found under another version: drop it explicitly.
+    return (rest.isEmpty ? uri.replace(query: '') : uri.replace(queryParameters: rest))
         .toString()
         .replaceFirst(RegExp(r'\?$'), '');
   }
 
   static Future<File?> _latestFile(String url) async {
     if (ChatMediaStore.isChatMedia(url)) return null;
+    return _mirrorFile('latest_${_diskKey(_latestKey(url))}.bin');
+  }
+
+  /// The picture mirror lives in Application Support: iOS empties the
+  /// temporary directory whenever it likes (Android rarely does), and an
+  /// offline start then had no banner to show (owner, TestFlight 6201).
+  static Future<Directory> _mirrorRoot() async => Directory(
+    '${(await getApplicationSupportDirectory()).path}/secure_img',
+  );
+
+  /// Where earlier builds kept the mirror (read once, then moved).
+  static Future<Directory> _legacyMirrorRoot() async =>
+      Directory('${(await getTemporaryDirectory()).path}/secure_img');
+
+  /// [name] in the durable mirror; a copy an earlier build left in the
+  /// temporary directory is moved there on first use.
+  static Future<File?> _mirrorFile(String name) async {
     try {
-      final dir = await getTemporaryDirectory();
-      return File('${dir.path}/secure_img/latest_${_diskKey(_latestKey(url))}.bin');
+      final file = File('${(await _mirrorRoot()).path}/$name');
+      if (await file.exists()) return file;
+      try {
+        final legacy = File('${(await _legacyMirrorRoot()).path}/$name');
+        if (await legacy.exists()) {
+          await file.parent.create(recursive: true);
+          await legacy.copy(file.path);
+          unawaited(legacy.delete().then((_) {}, onError: (_) {}));
+        }
+      } catch (_) {}
+      return file;
     } catch (_) {
       return null;
     }
@@ -112,34 +149,39 @@ class _SecureImageState extends ConsumerState<SecureImage> {
         return null;
       }
     }
-    try {
-      final dir = await getTemporaryDirectory();
-      return File('${dir.path}/secure_img/${_diskKey(url)}.bin');
-    } catch (_) {
-      return null;
-    }
+    return _mirrorFile('${_diskKey(url)}.bin');
   }
 
   /// Drops cached image files older than 30 days (once per launch) so the
-  /// on-disk mirror stays bounded.
+  /// on-disk mirror stays bounded. A picture still on screen is touched each
+  /// time it is served (see [_touch]), so it is never dropped while in use.
   static void _cleanupDiskCache() {
     if (_diskCleanupDone) return;
     _diskCleanupDone = true;
     Future(() async {
-      try {
-        final dir = await getTemporaryDirectory();
-        final folder = Directory('${dir.path}/secure_img');
-        if (!await folder.exists()) return;
-        final cutoff = DateTime.now().subtract(const Duration(days: 30));
-        await for (final e in folder.list()) {
-          try {
-            if (e is File && (await e.lastModified()).isBefore(cutoff)) {
-              await e.delete();
-            }
-          } catch (_) {}
-        }
-      } catch (_) {}
+      final cutoff = DateTime.now().subtract(const Duration(days: 30));
+      for (final root in [_mirrorRoot, _legacyMirrorRoot]) {
+        try {
+          final folder = await root();
+          if (!await folder.exists()) continue;
+          await for (final e in folder.list()) {
+            try {
+              if (e is File && (await e.lastModified()).isBefore(cutoff)) {
+                await e.delete();
+              }
+            } catch (_) {}
+          }
+        } catch (_) {}
+      }
     });
+  }
+
+  static void _touch(File file) {
+    unawaited(() async {
+      try {
+        await file.setLastModified(DateTime.now());
+      } catch (_) {}
+    }());
   }
 
   @override
@@ -330,6 +372,7 @@ class _SecureImageState extends ConsumerState<SecureImage> {
           final diskBytes = await file.readAsBytes();
           if (diskBytes.isNotEmpty) {
             _cache[secureUrl] = diskBytes;
+            _touch(file);
             // Keep the version-free copy current for offline reads.
             unawaited(() async {
               try {
@@ -350,7 +393,24 @@ class _SecureImageState extends ConsumerState<SecureImage> {
           }
         }
       } catch (_) {}
-      // 2) Network (authenticated), then mirror to memory + disk.
+      // 2) The last version of this picture (another `?v=`): shown at once,
+      //    never a blank card while the network is tried; the answer only
+      //    replaces it.
+      try {
+        final latest = await _latestFile(secureUrl);
+        if (latest != null && await latest.exists()) {
+          final bytes = await latest.readAsBytes();
+          if (bytes.isNotEmpty && mounted && secureUrl == _secureUrl()) {
+            _touch(latest);
+            setState(() {
+              _bytes = bytes;
+              _error = null;
+              _loading = false;
+            });
+          }
+        }
+      } catch (_) {}
+      // 3) Network (authenticated), then mirror to memory + disk.
       final dio = ref.read(dioProvider);
       final resp = await dio.get<List<int>>(
         secureUrl,
@@ -374,11 +434,13 @@ class _SecureImageState extends ConsumerState<SecureImage> {
           if (latest != null) await latest.writeAsBytes(bytes, flush: true);
         } catch (_) {}
       }
-      setState(() {
-        _bytes = bytes;
-        _error = bytes == null ? Exception('empty response') : null;
-        _loading = false;
-      });
+      if (bytes != null || _bytes == null) {
+        setState(() {
+          _bytes = bytes;
+          _error = bytes == null ? Exception('empty response') : null;
+          _loading = false;
+        });
+      }
     } catch (e) {
       // Offline (or the server is down): the last copy of this picture.
       try {

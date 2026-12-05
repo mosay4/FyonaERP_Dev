@@ -1,4 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../../core/config/directory_pilot_build.dart';
+import '../../../../core/diagnostics/client_diagnostics.dart';
+import '../../../../core/network/api_client.dart' show serverBaseUrlProvider;
+import '../../../auth/presentation/providers/auth_provider.dart' show authProvider;
+import '../../../core_business/data/local_directory/directory_pilot.dart' show directoryPilotMissReason;
 import '../../../../core/network/dio_provider.dart';
 import '../../../branches/data/branch_epoch.dart';
 import '../../../business_banks/presentation/providers/local_business_banking.dart';
@@ -62,11 +69,25 @@ final businessAccountsProvider = FutureProvider<List<PersonalBankAccount>>((
   final all = ref.watch(allBranchesBankingProvider);
   final local = ref.watch(localBusinessBankingProvider);
   if (local != null) ref.watch(businessBankRevisionProvider);
+  if (all == null && local == null && DirectoryPilotBuild.enabled) {
+    // Business without the device ledger: say why (diagnostics, codes only).
+    final auth = ref.read(authProvider);
+    unawaited(ClientDiagnostics.record('biz_no_ledger', directoryPilotMissReason(
+      authenticated: auth.isAuthenticated,
+      hasPhone: auth.user?.hasPhone ?? false,
+      active: auth.user?.isActive ?? false,
+      server: ref.read(serverBaseUrlProvider),
+      organizationId: auth.user?.organizationId,
+    )));
+  }
   final raw = all != null
       ? await all.accounts(requireBalances: true)
       : local == null
       ? await ref.watch(businessFinanceApiProvider).listAccounts()
-      : await local.accounts(requireBalances: true);
+      : await local.accounts(requireBalances: true).catchError((Object e) {
+          unawaited(ClientDiagnostics.record('biz_ledger_error', '${e.runtimeType}'));
+          throw e;
+        });
   // All-branches returns aggregate cards with their ORIGINAL accounts nested.
   // The home cards need the real per-branch rows (real balances/currencies),
   // never the aggregate envelope whose own `balance` is absent (→ zero).

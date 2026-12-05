@@ -1,5 +1,7 @@
 import 'dart:async';
 import 'dart:io';
+
+import 'package:flutter/services.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:package_info_plus/package_info_plus.dart';
@@ -31,6 +33,7 @@ final fcmServiceProvider = Provider<FcmService>((ref) => FcmService(ref));
 /// - opens the right screen when a push is tapped
 class FcmService {
   final Ref _ref;
+  static const _apns = MethodChannel('com.fyona.erp/apns');
   bool _initialized = false;
 
   FcmService(this._ref);
@@ -286,15 +289,29 @@ class FcmService {
   /// (up to ~30 s) instead of failing silently on the first try.
   Future<String?> _tokenWhenReady(FirebaseMessaging fcm) async {
     if (Platform.isIOS) {
+      // Ask Apple from the app delegate too, and hand the APNs token to
+      // Firebase now that it is configured (the plugin alone missed it).
+      Map? native;
+      try {
+        native = await _apns.invokeMethod<Map>('register');
+      } catch (_) {}
       String? apns;
       for (var i = 0; i < 15; i++) {
         try {
           apns = await fcm.getAPNSToken();
         } catch (_) {}
         if (apns != null) break;
+        if (i % 3 == 2) {
+          try {
+            native = await _apns.invokeMethod<Map>('register');
+          } catch (_) {}
+        }
         await Future<void>.delayed(const Duration(seconds: 2));
       }
-      if (apns == null) _report('apns', 'no APNs token after 30 s');
+      if (apns == null) {
+        _report('apns', 'no APNs token after 30 s; native token=${native?['token']} '
+            'registered=${native?['registered']} error=${native?['error']}');
+      }
     }
     try {
       final token = await fcm.getToken();

@@ -12,6 +12,8 @@ class _Storage implements SecureStorageService {
   @override
   Future<String?> getRefreshToken() async => refresh;
   @override
+  Future<String?> getToken() async => token;
+  @override
   Future<void> saveToken(String t) async => token = t;
   @override
   Future<void> saveRefreshToken(String t) async => refresh = t;
@@ -82,6 +84,62 @@ void main() {
     expect(storage.refresh, isNull);
   });
 
+  test('two clients hit 401 together: ONE renewal, both use its token', () async {
+    var expired = false;
+    SessionNotifier.onExpired = () => expired = true;
+    final storage = _Storage();
+    var renewals = 0;
+    final seen = <String>[];
+    Future<ResponseBody> answer(RequestOptions o) async {
+      if (o.path.contains('/auth/refresh')) {
+        renewals++;
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        return ResponseBody.fromString('{"access_token":"new$renewals","refresh_token":"r${renewals + 1}"}', 200,
+            headers: {Headers.contentTypeHeader: ['application/json']});
+      }
+      final auth = '${o.headers['Authorization']}';
+      seen.add(auth);
+      return ResponseBody.fromString('{}', auth == 'Bearer new1' ? 200 : 401,
+          headers: {Headers.contentTypeHeader: ['application/json']});
+    }
+
+    Dio client() {
+      final d = Dio()..httpClientAdapter = _FnAdapter(answer);
+      d.interceptors.add(TokenRefreshInterceptor(
+          secureStorage: storage, dio: Dio()..httpClientAdapter = _FnAdapter(answer)));
+      return d;
+    }
+
+    final opts = Options(headers: {'Authorization': 'Bearer old'});
+    final results = await Future.wait([
+      client().get('/a', options: opts),
+      client().get('/b', options: opts),
+    ]);
+    expect(renewals, 1, reason: 'the second waits and reuses the new token');
+    expect(results.map((r) => r.statusCode), [200, 200]);
+    expect(storage.refresh, 'r2');
+    expect(expired, isFalse);
+  });
+
+  test('a 401 on the retried request never signs the user out', () async {
+    var expired = false;
+    SessionNotifier.onExpired = () => expired = true;
+    final storage = _Storage();
+    Future<ResponseBody> answer(RequestOptions o) async => o.path.contains('/auth/refresh')
+        ? ResponseBody.fromString('{"access_token":"new","refresh_token":"r2"}', 200,
+            headers: {Headers.contentTypeHeader: ['application/json']})
+        : ResponseBody.fromString('{}', 401,
+            headers: {Headers.contentTypeHeader: ['application/json']});
+    final api = Dio()..httpClientAdapter = _FnAdapter(answer);
+    api.interceptors.add(TokenRefreshInterceptor(
+        secureStorage: storage, dio: Dio()..httpClientAdapter = _FnAdapter(answer)));
+    await expectLater(
+        api.get('/x', options: Options(headers: {'Authorization': 'Bearer old'})),
+        throwsA(isA<DioException>()));
+    expect(expired, isFalse);
+    expect(storage.refresh, 'r2');
+  });
+
   test('rejection codes', () {
     expect(isDefinitiveRefreshRejection(401), isTrue);
     expect(isDefinitiveRefreshRejection(403), isTrue);
@@ -122,4 +180,13 @@ void lockMain() {
     expect(b.state.locked, isFalse);
     b.dispose();
   });
+}
+
+class _FnAdapter implements HttpClientAdapter {
+  _FnAdapter(this.answer);
+  final Future<ResponseBody> Function(RequestOptions) answer;
+  @override
+  Future<ResponseBody> fetch(RequestOptions o, Stream<List<int>>? _, Future<void>? __) => answer(o);
+  @override
+  void close({bool force = false}) {}
 }

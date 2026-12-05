@@ -45,6 +45,32 @@ final directoryPilotAccessProvider = Provider<DirectoryAccess?>((ref) {
   );
 });
 
+/// Why this device has no Business ledger context right now: short codes
+/// for the diagnostics report (owner 05-12, iPhone offline). No ids.
+String directoryPilotMissReason({
+  required bool authenticated,
+  required bool hasPhone,
+  required bool active,
+  required String server,
+  required String? organizationId,
+}) {
+  final token = BranchScope.token, held = BranchScope.heldToken;
+  final claims = _tokenClaims(token ?? held);
+  return [
+    'auth=${authenticated ? 1 : 0}${hasPhone ? 1 : 0}${active ? 1 : 0}',
+    'srv=${server == DirectoryPilotBuild.baseUrl ? 1 : 0}',
+    'tok=${token != null ? 1 : 0}held=${held != null ? 1 : 0}',
+    'ro=${BranchScope.readOnly ? 1 : 0}',
+    'org=${BranchScope.organizationId == null ? 'none' : (BranchScope.organizationId == organizationId ? 'own' : 'other')}',
+    'br=${BranchScope.branchId == null ? 0 : 1}',
+    'await=${BranchScope.awaitingServerSelection ? 1 : 0}',
+    if (claims != null)
+      'claims=${claims['typ'] == 'branch_scope' ? 1 : 0}${claims['mode'] == 'branch' ? 1 : 0}'
+          '${claims['qa_directory'] == true ? 1 : 0}${claims['qa_business_ledger'] == true ? 1 : 0}'
+          '${claims['branch'] == BranchScope.branchId ? 1 : 0}${claims['org'] == BranchScope.organizationId ? 1 : 0}',
+  ].join(' ');
+}
+
 /// The token is the existing app context received from /branches/select.
 /// Checking its claims here binds that context to our one lab account, not
 /// to arbitrary prefs or deep links. This does not replace API verification.

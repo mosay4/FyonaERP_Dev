@@ -12,6 +12,7 @@ import '../router/shell_keys.dart';
 import '../theme/app_colors.dart';
 import 'api_interceptors.dart';
 import 'network_quality_interceptor.dart';
+import 'offline_gate_interceptor.dart';
 import '../services/connectivity_service.dart';
 import 'retry_interceptor.dart';
 import 'token_refresh_interceptor.dart';
@@ -140,6 +141,9 @@ final dioProvider = Provider<Dio>((ref) {
     'sendTimeout=${dio.options.sendTimeout?.inSeconds}s',
   );
 
+  // First: offline, nothing leaves the device and nothing waits for a
+  // connect timeout (iPhone parity with Android, owner 05-12).
+  dio.interceptors.add(OfflineGateInterceptor(connectivity));
   if (DirectoryPilotBuild.enabled) {
     dio.options.followRedirects = false;
     dio.interceptors.add(InterceptorsWrapper(onRequest: (request, handler) {

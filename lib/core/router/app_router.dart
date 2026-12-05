@@ -7,6 +7,9 @@ import 'dart:convert';
 import 'dart:async';
 import '../services/section_scope.dart';
 import 'package:flutter/material.dart';
+import '../diagnostics/client_diagnostics.dart';
+import '../network/api_client.dart' show dioProvider;
+import '../network/api_endpoints.dart';
 import '../../shared/widgets/design_exit_guard.dart';
 import '../../shared/widgets/liquid_glass_nav_bar.dart';
 import 'package:flutter/services.dart';
@@ -2278,6 +2281,7 @@ class _MainShellState extends ConsumerState<MainShell>
         if (ref.read(connectivityServiceProvider).isOnline) {
           await refreshBranchAccessIfChanged(ref);
           if (!mounted) return;
+          unawaited(ClientDiagnostics.flush(ref.read(dioProvider), ApiEndpoints.pushDiagnostics));
         }
         final org = BranchScope.organizationId;
         final settings = await ref.read(projectSettingsApiProvider).load();
