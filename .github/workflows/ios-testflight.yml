@@ -34,10 +34,13 @@ env:
 
 jobs:
   testflight:
-    runs-on: macos-15
+    # Same image as CI's iOS job: Xcode 26 / iOS 26 SDK (workmanager uses
+    # BGContinuedProcessingTask).
+    runs-on: macos-latest
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
+      - run: xcodebuild -version
       - name: Check secrets are present (values never printed)
         env:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
