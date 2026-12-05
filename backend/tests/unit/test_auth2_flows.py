@@ -795,6 +795,17 @@ class TestGoogleOnIphone:
             await social_auth.verify_google(issuer.token(_google_claims(
                 sub="g-x", aud="999-other.apps.googleusercontent.com")))
 
+    async def test_ios_sdk_own_nonce_is_not_compared_with_ours(self, env, issuer):
+        """The iOS Google SDK (AppAuth) writes its own random nonce into the
+        ID token; that used to reject every iPhone sign-in."""
+        ios = social_auth.settings.GOOGLE_IOS_CLIENT_ID
+        tok = issuer.token(_google_claims(sub="g-ios2", aud=ios, nonce="sdk-random-nonce"))
+        ok = await social_auth.verify_google(tok, "our-server-nonce")
+        assert ok.subject == "g-ios2"
+        with pytest.raises(social_auth.SocialTokenError):
+            await social_auth.verify_google(issuer.token(_google_claims(
+                sub="g-old", aud=ios, iat=int(time.time()) - 7200, exp=int(time.time()) - 3600)))
+
 
 class TestSocialSameEmail:
     """Owner 05-12: account made with Apple (fyona.dev@…); Google with the SAME

@@ -695,6 +695,8 @@ async def _verify_social(provider: str, id_token: str, nonce: Optional[str]):
         if provider == "apple":
             return await social_auth.verify_apple(id_token, nonce)
     except social_auth.SocialTokenError as exc:
+        # Reason code only (never the token): diagnoses sign-in failures.
+        logger.warning("social_token_rejected", provider=provider, code=exc.code)
         raise AuthError(exc.code, 503 if exc.code == "jwks_unavailable" else 401)
     raise AuthError("provider_not_supported")
 

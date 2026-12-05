@@ -20,6 +20,33 @@ class _FakePathProvider extends PathProviderPlatform {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  test('another account on the same phone never adds its branches', () async {
+    SharedPreferences.setMockInitialValues({
+      // What the old shared key left behind from earlier accounts.
+      'branch_manage_cache_v1': '[{"id":"old-a","name":"محمد القرشي","is_default":true}]',
+    });
+    final a = _Server([
+      {'id': 'a-main', 'name': 'Account A', 'is_default': true},
+    ]);
+    final b = _Server([
+      {'id': 'b-main', 'name': 'Account B', 'is_default': true},
+    ]);
+    const base = 'http://127.0.0.1:1/api/v1';
+    final apiA = BranchApi(ApiClient(dio: a.dio(base)), account: 'ua', homeOrganization: 'oa');
+    final apiB = BranchApi(ApiClient(dio: b.dio(base)), account: 'ub', homeOrganization: 'ob');
+    expect((await apiA.list()).map((e) => e['id']), ['a-main']);
+    expect((await apiB.list()).map((e) => e['id']), ['b-main']);
+    expect((await apiB.savedList()).map((e) => e['id']), ['b-main']);
+    // A branch deleted on another device leaves this device's list too.
+    a.branches = [
+      {'id': 'a-main', 'name': 'Account A', 'is_default': true},
+      {'id': 'a-2', 'name': 'Second'},
+    ];
+    expect((await apiA.list()).map((e) => e['id']), ['a-main', 'a-2']);
+    a.branches = [a.branches.first];
+    expect((await apiA.list()).map((e) => e['id']), ['a-main']);
+  });
+
   test(
     'branches live on the device and the server only carries them to the rest',
     () async {
@@ -149,4 +176,24 @@ void main() {
       expect(BranchScope.token, 'saved-token');
     },
   );
+}
+
+/// Owner 05-12: Android listed the main branch of every account that had
+/// signed in on the phone (3 "main" branches), the iPhone only the account's
+/// own one. The saved copy now belongs to one account and the server's
+/// registry decides which branches exist.
+class _Server {
+  _Server(this.branches);
+  List<Map<String, dynamic>> branches;
+  Dio dio(String base) {
+    final d = Dio(BaseOptions(baseUrl: base));
+    d.interceptors.add(InterceptorsWrapper(onRequest: (r, h) {
+      h.resolve(Response(requestOptions: r, data: {
+        'data': r.path == '/business/media-transit'
+            ? {'items': <Map<String, dynamic>>[]}
+            : {'branches': branches},
+      }));
+    }));
+    return d;
+  }
 }

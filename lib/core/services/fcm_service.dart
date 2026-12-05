@@ -53,10 +53,15 @@ class FcmService {
       // Register the current token (a valid session may or may not exist yet;
       // the API call simply fails silently when there is no access token or
       // when the network is down).
+      // The refresh listener comes first: on iPhone the first getToken()
+      // can fail (the APNs token is not there yet) and the listener used to
+      // be skipped with it, so the phone was never registered (owner 05-12).
       try {
-        final token = await fcm.getToken();
-        if (token != null) await _registerToken(token);
         fcm.onTokenRefresh.listen((t) => _registerToken(t));
+      } catch (_) {}
+      try {
+        final token = await _tokenWhenReady(fcm);
+        if (token != null) await _registerToken(token);
       } catch (_) {
         /* offline-safe */
       }
@@ -127,7 +132,7 @@ class FcmService {
     var ok = false;
     try {
       final fcm = FirebaseMessaging.instance;
-      final token = await fcm.getToken();
+      final token = await _tokenWhenReady(fcm);
       if (token != null) {
         await _registerToken(token);
         ok = true;
@@ -194,6 +199,23 @@ class FcmService {
     try {
       await _ref.read(authStateProvider.notifier).refreshProfile();
     } catch (_) {}
+  }
+
+  /// iPhone: Firebase can only give its token once Apple delivered the APNs
+  /// token, which comes a moment after the permission answer. Wait for it
+  /// (up to ~30 s) instead of failing silently on the first try.
+  Future<String?> _tokenWhenReady(FirebaseMessaging fcm) async {
+    if (Platform.isIOS) {
+      for (var i = 0; i < 15; i++) {
+        String? apns;
+        try {
+          apns = await fcm.getAPNSToken();
+        } catch (_) {}
+        if (apns != null) break;
+        await Future<void>.delayed(const Duration(seconds: 2));
+      }
+    }
+    return fcm.getToken();
   }
 
   Future<void> _registerToken(String token) async {

@@ -145,10 +145,11 @@ async def verify_google(id_token: str, nonce: Optional[str] = None) -> SocialIde
             _aud_ok(claims, settings.GOOGLE_WEB_CLIENT_ID)
             or (settings.GOOGLE_IOS_CLIENT_ID and _aud_ok(claims, settings.GOOGLE_IOS_CLIENT_ID))):
         raise SocialTokenError()
-    # Google tokens carry a nonce only when the client requested one; the
-    # server nonce is then still consumed by the device proof.
-    if claims.get("nonce") and not _nonce_ok(claims, nonce):
-        raise SocialTokenError("social_nonce_mismatch")
+    # The app never hands our nonce to Google, but the iOS Google SDK
+    # (AppAuth) puts its OWN random nonce in the ID token: comparing it with
+    # ours rejected every iPhone sign-in (owner 05-12). Replay protection is
+    # the token's short expiry plus the device proof (one-time server nonce
+    # signed by the device key), checked by the caller.
     if not claims.get("sub"):
         raise SocialTokenError()
     return SocialIdentity(

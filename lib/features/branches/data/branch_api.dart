@@ -66,10 +66,10 @@ const _branchPendingKey = 'branch_pending_ops_v1';
 /// Edits made while offline. They are applied to the screen at once and
 /// pushed to the server when the connection is back; nothing is lost and no
 /// screen ever waits for the network.
-Future<Map<String, dynamic>> _pendingBranchOps() async {
+Future<Map<String, dynamic>> _pendingBranchOps(String scope) async {
   try {
     final sp = await SharedPreferences.getInstance();
-    final raw = sp.getString(_branchPendingKey);
+    final raw = sp.getString(_branchPendingKey + scope);
     if (raw == null) return {};
     return Map<String, dynamic>.from(jsonDecode(raw) as Map);
   } catch (_) {
@@ -77,17 +77,17 @@ Future<Map<String, dynamic>> _pendingBranchOps() async {
   }
 }
 
-Future<void> _putPending(String id, Map<String, Object?> op) async {
-  final ops = await _pendingBranchOps();
+Future<void> _putPending(String scope, String id, Map<String, Object?> op) async {
+  final ops = await _pendingBranchOps(scope);
   final row = Map<String, dynamic>.from(ops[id] as Map? ?? {});
   row.addAll(op);
   ops[id] = row;
   final sp = await SharedPreferences.getInstance();
-  await sp.setString(_branchPendingKey, jsonEncode(ops));
+  await sp.setString(_branchPendingKey + scope, jsonEncode(ops));
 }
 
-Future<void> _clearPending(String id, List<String> keys) async {
-  final ops = await _pendingBranchOps();
+Future<void> _clearPending(String scope, String id, List<String> keys) async {
+  final ops = await _pendingBranchOps(scope);
   final row = Map<String, dynamic>.from(ops[id] as Map? ?? {});
   for (final key in keys) {
     row.remove(key);
@@ -98,15 +98,15 @@ Future<void> _clearPending(String id, List<String> keys) async {
     ops[id] = row;
   }
   final sp = await SharedPreferences.getInstance();
-  await sp.setString(_branchPendingKey, jsonEncode(ops));
+  await sp.setString(_branchPendingKey + scope, jsonEncode(ops));
 }
 
 const _branchSentKey = 'branch_transit_sent_v1';
 
-Future<Map<String, dynamic>> _sentRevs() async {
+Future<Map<String, dynamic>> _sentRevs(String scope) async {
   try {
     final sp = await SharedPreferences.getInstance();
-    final raw = sp.getString(_branchSentKey);
+    final raw = sp.getString(_branchSentKey + scope);
     if (raw == null) return {};
     return Map<String, dynamic>.from(jsonDecode(raw) as Map);
   } catch (_) {
@@ -114,17 +114,18 @@ Future<Map<String, dynamic>> _sentRevs() async {
   }
 }
 
-Future<void> _saveSentRevs(Map<String, dynamic> sent) async {
+Future<void> _saveSentRevs(String scope, Map<String, dynamic> sent) async {
   final sp = await SharedPreferences.getInstance();
-  await sp.setString(_branchSentKey, jsonEncode(sent));
+  await sp.setString(_branchSentKey + scope, jsonEncode(sent));
 }
 
 /// The rows exactly as the user last left them: their own offline edits and
 /// the branches they created here, before any other copy is reached.
 Future<List<Map<String, dynamic>>> _withPending(
+  String scope,
   List<Map<String, dynamic>> rows,
 ) async {
-  final ops = await _pendingBranchOps();
+  final ops = await _pendingBranchOps(scope);
   final byId = {for (final row in rows) '${row['id']}': row};
   for (final entry in ops.entries) {
     final change = Map<String, dynamic>.from(entry.value as Map? ?? {});
@@ -232,6 +233,12 @@ class BranchApi {
 
   bool get _current => _isCurrent?.call() ?? true;
 
+  /// Every saved branch copy belongs to one account on one server. The old
+  /// shared keys mixed the main branch of every account that ever signed in
+  /// on the phone into the list (owner 05-12: Android showed 3 "main"
+  /// branches, iPhone 1). Those old keys are never read again.
+  String get _scope => _owner == null ? '' : '::$_owner';
+
   late final String? _owner = _account == null || _account.isEmpty
       ? null
       : jsonEncode([_client.dio.options.baseUrl, _account, _homeOrganization]);
@@ -270,7 +277,7 @@ class BranchApi {
     try {
       final sp = await SharedPreferences.getInstance();
       for (final k in sp.getKeys().toList()) {
-        if (k == _branchListCacheKey || k == '${_branchListCacheKey}_all' || k == _branchPendingKey) await sp.remove(k);
+        if (k.startsWith(_branchListCacheKey) || k.startsWith(_branchPendingKey)) await sp.remove(k);
       }
     } catch (_) {}
   }
@@ -284,36 +291,40 @@ class BranchApi {
       );
       final d = _data(r);
       final rows = (d is Map ? d['branches'] : null) as List? ?? const [];
-      final local = await _cachedJson(_branchListCacheKey) ?? [];
       final byId = {
         for (final row in rows)
           '${row['id']}': Map<String, dynamic>.from(row as Map),
       };
-      // The device's own store is the truth: branches born here and the rows
-      // it already holds are never dropped by another copy.
-      for (final row in local) {
-        byId.putIfAbsent('${row['id']}', () => Map<String, dynamic>.from(row));
-      }
-      final out = await _withPending(byId.values.toList());
-      await _cacheJson(archived ? '${_branchListCacheKey}_all' : _branchListCacheKey, out);
+      // The server's registry says WHICH branches the account has, so every
+      // device of the account lists the same branches. A branch born here and
+      // not registered yet stays (it is registered on the next flush); any
+      // other saved row the server does not know (deleted elsewhere) goes.
+      final pending = await _pendingBranchOps(_scope);
+      final out = [
+        for (final row in await _withPending(_scope, byId.values.toList()))
+          if (byId.containsKey('${row['id']}') ||
+              (pending['${row['id']}'] as Map?)?['registered'] == false)
+            row,
+      ];
+      await _cacheJson(archived ? '${_branchListCacheKey}_all$_scope' : _branchListCacheKey + _scope, out);
       return out;
     } catch (e) {
       // Without internet the branches page works exactly as online: the
       // branches the user has (and the ones born here) come from the device.
       if (isConnectionError(e)) {
-        final cached = (archived ? await _cachedJson('${_branchListCacheKey}_all') : null) ??
-            await _cachedJson(_branchListCacheKey) ??
+        final cached = (archived ? await _cachedJson('${_branchListCacheKey}_all$_scope') : null) ??
+            await _cachedJson(_branchListCacheKey + _scope) ??
             const <Map<String, dynamic>>[];
-        return _withPending(cached);
+        return _withPending(_scope, cached);
       }
       rethrow;
     }
   }
 
   /// The saved branch list (with the branches born here), never the network.
-  Future<List<Map<String, dynamic>>> savedList() async => _withPending(
-    await _cachedJson('${_branchListCacheKey}_all') ??
-        await _cachedJson(_branchListCacheKey) ??
+  Future<List<Map<String, dynamic>>> savedList() async => _withPending(_scope, 
+    await _cachedJson('${_branchListCacheKey}_all$_scope') ??
+        await _cachedJson(_branchListCacheKey + _scope) ??
         const <Map<String, dynamic>>[],
   );
 
@@ -329,10 +340,10 @@ class BranchApi {
         out['${row['id']}'] = '${row['name'] ?? ''}';
       }
     }
-    final saved = await _cachedJson('${_branchListCacheKey}_all') ??
-        await _cachedJson(_branchListCacheKey) ??
+    final saved = await _cachedJson('${_branchListCacheKey}_all$_scope') ??
+        await _cachedJson(_branchListCacheKey + _scope) ??
         const <Map<String, dynamic>>[];
-    for (final row in await _withPending(saved)) {
+    for (final row in await _withPending(_scope, saved)) {
       final id = '${row['id']}';
       if (row['is_archived'] == true) {
         out.remove(id);
@@ -352,7 +363,7 @@ class BranchApi {
   /// store what they sent. The server keeps nothing: every payload is dropped
   /// there once all destinations acknowledged it.
   Future<void> _flushPending() async {
-    for (final entry in (await _pendingBranchOps()).entries) {
+    for (final entry in (await _pendingBranchOps(_scope)).entries) {
       final row = Map<String, dynamic>.from(entry.value as Map? ?? {});
       if (row['registered'] != false) continue;
       try {
@@ -360,19 +371,19 @@ class BranchApi {
           '/branches',
           data: {'id': entry.key, 'name': row['name']},
         );
-        await _putPending(entry.key, {'registered': true});
+        await _putPending(_scope, entry.key, {'registered': true});
       } on DioException catch (e) {
         if (e.response?.statusCode == 400) {
           // Another device registered a branch with this name first: the
           // first one stays (same rule as every other duplicate).
-          await _clearPending(entry.key, row.keys.toList());
+          await _clearPending(_scope, entry.key, row.keys.toList());
         }
       } catch (_) {
         // Offline: it is registered when the connection is back.
       }
     }
-    final ops = await _pendingBranchOps();
-    final sent = await _sentRevs();
+    final ops = await _pendingBranchOps(_scope);
+    final sent = await _sentRevs(_scope);
     for (final entry in ops.entries.toList()) {
       final id = entry.key;
       final row = Map<String, dynamic>.from(entry.value as Map? ?? {});
@@ -407,7 +418,7 @@ class BranchApi {
           },
         );
         sent[id] = rev;
-        await _saveSentRevs(sent);
+        await _saveSentRevs(_scope, sent);
       } catch (_) {
         // The payload stays with this device until the road is open again.
       }
@@ -432,10 +443,10 @@ class BranchApi {
           await File(path).writeAsBytes(base64Decode(image), flush: true);
           row['image'] = 'local://$path';
         }
-        await _putPending(id, row);
-        final sentNow = await _sentRevs();
+        await _putPending(_scope, id, row);
+        final sentNow = await _sentRevs(_scope);
         sentNow[id] = 'remote-${item['id']}';
-        await _saveSentRevs(sentNow);
+        await _saveSentRevs(_scope, sentNow);
         await _client.post(
           '/business/media-transit/ack',
           data: {'id': item['id']},
@@ -450,7 +461,7 @@ class BranchApi {
     // A new branch is born on this device. The server only carries it to the
     // other devices of the account and keeps nothing.
     final id = const Uuid().v4();
-    await _putPending(id, {
+    await _putPending(_scope, id, {
       'id': id,
       'name': name,
       'is_archived': false,
@@ -468,7 +479,7 @@ class BranchApi {
   Future<Map<String, dynamic>> rename(String id, String name) async {
     // The name lives on the device. The server only carries it to the other
     // devices of this branch and drops it once they all stored it.
-    await _putPending(id, {
+    await _putPending(_scope, id, {
       'name': name,
       'rev': '${DateTime.now().microsecondsSinceEpoch}',
     });
@@ -478,7 +489,7 @@ class BranchApi {
   Future<Map<String, dynamic>> uploadImage(String id, Uint8List bytes) async {
     final path = await _localImagePath(id);
     await File(path).writeAsBytes(bytes, flush: true);
-    await _putPending(id, {
+    await _putPending(_scope, id, {
       'image': 'local://$path',
       'rev': '${DateTime.now().microsecondsSinceEpoch}',
     });
@@ -531,7 +542,7 @@ class BranchApi {
   /// Every management action is a local change first; the other devices pick
   /// it up through the transit and the server drops it once they all have it.
   Future<void> _localChange(String id, Map<String, Object?> change) async {
-    await _putPending(id, {
+    await _putPending(_scope, id, {
       ...change,
       'id': id,
       'rev': '${DateTime.now().microsecondsSinceEpoch}',
@@ -923,14 +934,14 @@ class BranchApi {
     if (rows == null || !_current) return _current ? rows : null;
     // Branches born on this device (or renamed/archived here) are selectable
     // offline like any other branch of the owner's own company.
-    final pending = await _pendingBranchOps();
+    final pending = await _pendingBranchOps(_scope);
     if (pending.isEmpty) return rows;
     return [
       for (final company in rows)
         if (company['organization_id'] == _homeOrganization && company['role'] != 'member')
           {
             ...company,
-            'branches': await _withPending([
+            'branches': await _withPending(_scope, [
               for (final b in (company['branches'] as List? ?? const []))
                 if (b is Map) Map<String, dynamic>.from(b),
             ]),

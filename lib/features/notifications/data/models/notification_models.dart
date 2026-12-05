@@ -39,8 +39,7 @@ class NotificationItem extends Equatable {
         title: json['title'] as String? ?? '',
         message: json['message'] as String?,
         isRead: json['is_read'] as bool? ?? false,
-        createdAt:
-            DateTime.tryParse(json['created_at'].toString()) ?? DateTime.now(),
+        createdAt: serverTime(json['created_at']),
         actionPayload: json['action_payload'] as String?,
         route: json['route'] as String?,
         sourceNotifId: json['source_notif_id']?.toString(),
@@ -54,7 +53,7 @@ class NotificationItem extends Equatable {
     'title': title,
     if (message != null) 'message': message,
     'is_read': isRead,
-    'created_at': createdAt.toIso8601String(),
+    'created_at': createdAt.toUtc().toIso8601String(),
     if (actionPayload != null) 'action_payload': actionPayload,
     if (route != null) 'route': route,
     if (sourceNotifId != null) 'source_notif_id': sourceNotifId,
@@ -277,4 +276,15 @@ class Reminder extends Equatable {
 
   @override
   List<Object?> get props => [id, title, message, remindAt, repeat, isActive];
+}
+
+/// The server's times are UTC. A time without a zone (older device copies,
+/// other services) is read as UTC too, never as the phone's local clock —
+/// that showed a notice sent just now as "3 hours ago" in UTC+3 (owner 05-12).
+DateTime serverTime(Object? raw) {
+  final text = '${raw ?? ''}'.trim();
+  if (text.isEmpty) return DateTime.now();
+  final zoned = RegExp(r'(Z|[+-]\d\d:?\d\d)$').hasMatch(text);
+  final parsed = DateTime.tryParse(zoned ? text : '${text}Z');
+  return (parsed ?? DateTime.now()).toLocal();
 }
