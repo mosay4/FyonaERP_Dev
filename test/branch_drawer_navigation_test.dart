@@ -480,10 +480,16 @@ void main() {
       // no data sent anywhere in between).
       expect(BranchScope.branchId, _hadda);
       expect(BranchScope.awaitingServerSelection, isTrue);
+      // Offline meanwhile, the retired context still reads this device's
+      // ledger (never sent, never a write) — owner, 05-12.
+      expect(BranchScope.heldToken, old);
+      await BranchScope.load();
+      expect(BranchScope.heldToken, old);
       expect(await api.resumeDrawerSelection(stillSelected: () => true), isTrue);
       expect(fx.server.selected, [_hadda]);
       expect(BranchScope.branchId, _hadda);
       expect(BranchScope.token, isNot(old));
+      expect(BranchScope.heldToken, isNull);
       expect(BranchScope.awaitingServerSelection, isFalse);
     },
   );

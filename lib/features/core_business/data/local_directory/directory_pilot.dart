@@ -37,7 +37,10 @@ final directoryPilotAccessProvider = Provider<DirectoryAccess?>((ref) {
     organizationId: user.organizationId,
     selectedOrganizationId: BranchScope.organizationId,
     selectedBranchId: BranchScope.branchId,
-    selectedToken: BranchScope.token,
+    // A context of an earlier session is kept only for reading this device's
+    // own ledger; its writer session no longer matches, so the store refuses
+    // every write with it (see DirectoryPilotStore._open).
+    selectedToken: BranchScope.token ?? BranchScope.heldToken,
     readOnly: BranchScope.readOnly,
   );
 });
@@ -337,7 +340,7 @@ final class DirectoryPilotStore {
     DirectoryPartyKind kind,
     String query,
   ) => _lock.synchronized(() async {
-    final db = await _open(scope);
+    final db = await _open(scope, write: false);
     return db.search(scope, kind, query);
   });
 
@@ -346,7 +349,7 @@ final class DirectoryPilotStore {
     DirectoryPartyKind kind,
     String id,
   ) => _lock.synchronized(() async {
-    final db = await _open(scope);
+    final db = await _open(scope, write: false);
     return db.find(scope, kind, id);
   });
 
@@ -354,8 +357,11 @@ final class DirectoryPilotStore {
   /// network round trips happen outside, between calls.
   Future<T> withSync<T>(
     DirectoryAccess scope,
-    Future<T> Function(DirectoryDatabase db) action,
-  ) => _lock.synchronized(() async => action(await _open(scope)));
+    Future<T> Function(DirectoryDatabase db) action, {
+    bool write = true,
+  }) => _lock.synchronized(
+    () async => action(await _open(scope, write: write)),
+  );
 
   Future<T> withLedger<T>(
     BusinessLedgerAccess access,
@@ -375,7 +381,7 @@ final class DirectoryPilotStore {
     }
 
     check();
-    final db = await _open(expected);
+    final db = await _open(expected, write: !access.onlyReads);
     check();
     return action(db.ledger);
   });
@@ -399,7 +405,7 @@ final class DirectoryPilotStore {
         )) {
       throw const DirectoryAccessDenied();
     }
-    final db = await _open(scopes.first);
+    final db = await _open(scopes.first, write: false);
     if (!current()) throw const DirectoryAccessDenied();
     return action(db.ledger);
   });
@@ -423,7 +429,7 @@ final class DirectoryPilotStore {
     DirectoryPartyReference party,
   ) => _lock.synchronized(() async {
     party.requireScope(scope);
-    final db = await _open(scope);
+    final db = await _open(scope, write: false);
     return db.groups(scope, party.kind, party.id);
   });
 
@@ -469,7 +475,16 @@ final class DirectoryPilotStore {
     return db.create(scope, kind, name: name, phone: phone, id: id);
   });
 
-  Future<DirectoryDatabase> _open(DirectoryAccess scope) async {
+  /// [write]: anything but a pure read. A context signed for an EARLIER
+  /// session of this same account (the account signed in again here) still
+  /// opens this device's ledger for reading — the data is the account's own,
+  /// on this device, and nothing leaves it — but no write is accepted with it:
+  /// a write waits for the context the server signs for the current session,
+  /// which the relay also requires before it delivers anything.
+  Future<DirectoryDatabase> _open(
+    DirectoryAccess scope, {
+    bool write = true,
+  }) async {
     if (!validDirectoryPilotScope(
       scope.workspace.server,
       scope.workspace.accountId,
@@ -483,10 +498,12 @@ final class DirectoryPilotStore {
     if (!scope.member && await entry(scope) == null) {
       throw const DirectoryAccessDenied();
     }
-    if (scope.writerSession != null &&
-        await _writerSession?.call(scope.workspace.accountId) !=
-            scope.writerSession) {
-      throw const DirectoryAccessDenied();
+    if (scope.writerSession != null) {
+      final live = await _writerSession?.call(scope.workspace.accountId);
+      // No current session at all is never a reader either.
+      if (live != scope.writerSession && (write || live == null)) {
+        throw const DirectoryAccessDenied();
+      }
     }
     if (_db?.workspace.storageId == scope.workspace.storageId) return _db!;
     await _db?.close();

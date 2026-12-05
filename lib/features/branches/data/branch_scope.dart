@@ -23,6 +23,14 @@ class BranchScope {
   static bool hasMembership = false;
   static String? selectionOwner;
 
+  /// The selected branch's context signed for an EARLIER session of this same
+  /// account (signed in again on this device). It is never sent anywhere and
+  /// never authorizes a write: it only lets this device keep READING its own
+  /// ledger of exactly this branch until the server signs a fresh context
+  /// (owner, 05-12: the iPhone, offline after a new sign-in, showed «no bank
+  /// accounts» and no reports although the data was on the device).
+  static String? heldToken;
+
   static bool get awaitingServerSelection =>
       selectionOwner != null &&
       (branchId != null || allMode) &&
@@ -77,6 +85,7 @@ class BranchScope {
       allMode = data['all'] == true;
       organizationId = data['org'] as String?;
       selectionOwner = data['owner'] as String?;
+      heldToken = data['held'] as String?;
       return;
     }
     // In-place upgrades still have the previous selection on the device.
@@ -86,6 +95,7 @@ class BranchScope {
     allMode = sp.getBool(_kAll) ?? false;
     organizationId = sp.getString(_kOrg);
     selectionOwner = null;
+    heldToken = null;
   });
 
   static Map<String, dynamic>? _selectionData(String saved) {
@@ -98,6 +108,7 @@ class BranchScope {
             'name',
             'org',
             'owner',
+            'held',
           ].any((key) => value[key] != null && value[key] is! String)) {
         return null;
       }
@@ -115,6 +126,9 @@ class BranchScope {
     String? organizationId,
     String? selectionOwner,
     bool Function()? stillSelected,
+    // Only [BranchApi] passes it, for the same selection whose signed context
+    // has just been retired; every other save forgets it.
+    String? heldToken,
   }) => _writes.synchronized(() async {
     final sp = await SharedPreferences.getInstance();
     if (stillSelected?.call() == false) {
@@ -136,6 +150,7 @@ class BranchScope {
         'all': allMode,
         'org': organizationId,
         'owner': owner,
+        if (heldToken != null) 'held': heldToken,
       }),
     )) {
       throw StateError('Could not save branch selection');
@@ -146,6 +161,7 @@ class BranchScope {
     BranchScope.allMode = allMode;
     BranchScope.organizationId = organizationId;
     BranchScope.selectionOwner = owner;
+    BranchScope.heldToken = heldToken;
     for (final legacy in [_kToken, _kId, _kName, _kAll, _kOrg]) {
       if (sp.containsKey(legacy)) await sp.remove(legacy);
     }

@@ -719,6 +719,12 @@ class BranchApi {
                 ))
         ? null
         : savedToken;
+    // Signed in again since this branch was last opened: its saved context
+    // belongs to the earlier session. It reads this device's ledger only
+    // (no write, nothing sent) until the server signs the fresh one.
+    final held = token == null && !all
+        ? await _earlierSessionToken(organizationId, branchId)
+        : null;
     await BranchScope.save(
       token: token,
       branchId: branchId,
@@ -727,6 +733,7 @@ class BranchApi {
       organizationId: organizationId,
       selectionOwner: _owner,
       stillSelected: () => _current && previous == BranchScope.selection,
+      heldToken: held,
     );
     await BranchScope.setHasMembership(company['role'] == 'member');
   }
@@ -738,6 +745,12 @@ class BranchApi {
   /// on the device (owner, 04-12) — and nothing asked for a new one, because
   /// a token was still there. Same branch, new signature: the selection is
   /// kept and only marked as waiting for the server.
+  ///
+  /// Offline the server cannot sign the new context (owner, 05-12: the iPhone
+  /// then showed «no bank accounts» and waited minutes for reports). The
+  /// retired context of the OWNER is kept as [BranchScope.heldToken]: never
+  /// sent, never a write — it only keeps this device's own ledger readable
+  /// until [resumeDrawerSelection] receives the fresh one.
   Future<bool> dropStaleSessionToken() async {
     final token = BranchScope.token;
     final writer = BranchScope.tokenClaims(token)?['qa_writer_session'];
@@ -757,6 +770,7 @@ class BranchApi {
         organizationId: BranchScope.organizationId,
         selectionOwner: _owner,
         stillSelected: () => _current && token == BranchScope.token,
+        heldToken: _holdable(token) ? token : null,
       );
       return true;
     } catch (_) {
@@ -808,6 +822,44 @@ class BranchApi {
         await _forgetOnDenial(error, org: org, branchId: id, all: all);
       }
       return false;
+    }
+  }
+
+  /// Only the owner's own single-branch device-ledger context of the signed-in
+  /// account is kept for reading. An employee's context is never held: the
+  /// employer may have changed or ended that access meanwhile.
+  bool _holdable(String? token) {
+    final claims = BranchScope.tokenClaims(token);
+    return claims != null &&
+        claims['typ'] == 'branch_scope' &&
+        claims['mode'] == 'branch' &&
+        claims['sub'] == _account &&
+        claims['qa_member'] != true &&
+        claims['qa_business_ledger'] == true &&
+        claims['qa_writer_session'] is String;
+  }
+
+  /// This branch's saved context from an EARLIER session of this account
+  /// (see [dropStaleSessionToken]), for reading the device ledger only.
+  Future<String?> _earlierSessionToken(String org, String? id) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_tokenKey(org, id, false));
+      if (raw == null) return null;
+      final encoded = jsonDecode(raw) as List;
+      final token = encoded[1] as String;
+      final sid = await _sessionId?.call();
+      return sid != null &&
+              encoded[0] != sid &&
+              BranchScope.tokenClaims(token)?['qa_writer_session'] ==
+                  encoded[0] &&
+              _current &&
+              _matchingToken(token, org, id, false) &&
+              _holdable(token)
+          ? token
+          : null;
+    } catch (_) {
+      return null;
     }
   }
 
@@ -902,6 +954,12 @@ class BranchApi {
       return;
     }
     if (code == 401 || org == null) {
+      // A 401 whose token refresh could not reach the server (weak link) is
+      // not a denial: the account still holds its session here, and wiping
+      // the saved branches left the header without its branch chip and the
+      // offline branch switch without its contexts. A session the server
+      // really ended is cleared by the refresh itself (no session id left).
+      if (code == 401 && await _sessionId?.call() != null) return;
       await BranchScope.forgetNavigationCache(owner);
       return;
     }

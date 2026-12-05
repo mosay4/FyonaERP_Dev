@@ -58,7 +58,15 @@ final _cashRelayRuntimeProvider = Provider.autoDispose<void>((ref) {
           secure,
           scope.workspace.accountId,
         );
-        if (session == null || !current()) return;
+        // A context signed for an earlier session (signed in again) only
+        // reads the device ledger; the relay accepts nothing with it. The
+        // outbox stays on the device until the fresh context arrives.
+        if (session == null ||
+            !current() ||
+            (scope.writerSession != null && scope.writerSession != session) ||
+            BranchScope.token == null) {
+          return;
+        }
         Future<Map<String, Object?>> send(
           String path,
           Map<String, Object?>? body,

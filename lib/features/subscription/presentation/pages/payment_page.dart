@@ -31,6 +31,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../providers/apple_iap_provider.dart';
 import '../../../../core/di/providers.dart' show apiClientProvider;
 import '../widgets/apple_store_section.dart';
+import '../../data/payment_methods_cache.dart';
 
 enum _PaymentMethod { bank, electronic, apple }
 
@@ -79,7 +80,10 @@ class _PaymentPageState extends ConsumerState<PaymentPage> {
 
   _PaymentMethod _method = _PaymentMethod.bank;
   bool _methodPicked = false;
-  bool _stripeEnabled = false;
+  /// From the last verified answer at once (owner 05-12: the methods show
+  /// immediately); [_stripeVerified] unlocks paying after this run's check.
+  bool _stripeEnabled = PaymentMethodsCache.memory?.stripeEnabled ?? false;
+  bool _stripeVerified = false;
   bool _stripePaying = false;
   StripePlan? _stripePlan;
   String? _stripeIdemKey;
@@ -94,6 +98,13 @@ class _PaymentPageState extends ConsumerState<PaymentPage> {
   @override
   void initState() {
     super.initState();
+    if (PaymentMethodsCache.memory == null) {
+      PaymentMethodsCache.read().then((saved) {
+        if (mounted && saved != null && !_stripeVerified) {
+          setState(() => _stripeEnabled = saved.stripeEnabled);
+        }
+      });
+    }
     _loadStripeState();
     // iOS: App Store products, storefront and server switch (no-op elsewhere).
     Future.microtask(() => ref.read(appleIapProvider.notifier).load());
@@ -145,8 +156,10 @@ class _PaymentPageState extends ConsumerState<PaymentPage> {
       final match = _matchStripePlan(state.plans);
       setState(() {
         _stripeEnabled = state.enabled;
+        _stripeVerified = true;
         _stripePlan = match;
       });
+      unawaited(PaymentMethodsCache.update((old) => old.copyWith(stripeEnabled: state.enabled)));
     } catch (_) {
       // Stripe state is non-blocking: keep default (disabled) on failure.
     }
@@ -225,9 +238,9 @@ class _PaymentPageState extends ConsumerState<PaymentPage> {
               SizedBox(height: R.spacing(context, AppSpacing.lg)),
               _buildUploadSection(),
               SizedBox(height: R.spacing(context, AppSpacing.xl)),
-              _buildSubmitButton(),
+              _buildSubmitButton(locked: !apple.externalVerified),
             ] else ...[
-              _buildStripeSection(context),
+              _buildStripeSection(context, locked: !_stripeVerified || !apple.externalVerified),
             ],
             SizedBox(height: R.spacing(context, AppSpacing.xl)),
           ],
@@ -644,7 +657,7 @@ class _PaymentPageState extends ConsumerState<PaymentPage> {
     );
   }
 
-  Widget _buildStripeSection(BuildContext context) {
+  Widget _buildStripeSection(BuildContext context, {bool locked = false}) {
     final amount = _displayAmount;
     final currency = _displayCurrency;
     final planColor = subscriptionIdentityColor(widget.planId);
@@ -771,12 +784,12 @@ class _PaymentPageState extends ConsumerState<PaymentPage> {
           ),
         ),
         SizedBox(height: R.spacing(context, AppSpacing.lg)),
-        _buildStripePayButton(),
+        _buildStripePayButton(locked: locked),
       ],
     );
   }
 
-  Widget _buildStripePayButton() {
+  Widget _buildStripePayButton({bool locked = false}) {
     final planColor = subscriptionIdentityColor(widget.planId);
     return SizedBox(
       width: double.infinity,
@@ -792,8 +805,8 @@ class _PaymentPageState extends ConsumerState<PaymentPage> {
           ),
           elevation: 0,
         ),
-        onPressed: _stripePaying ? null : _onStripePayPressed,
-        child: _stripePaying
+        onPressed: _stripePaying || locked ? null : _onStripePayPressed,
+        child: _stripePaying || locked
             ? SizedBox(
                 width: 20,
                 height: 20,
@@ -1731,7 +1744,8 @@ class _PaymentPageState extends ConsumerState<PaymentPage> {
     );
   }
 
-  Widget _buildSubmitButton() {
+  /// [locked]: shown from the saved state, waiting for this run's check.
+  Widget _buildSubmitButton({bool locked = false}) {
     final planColor = subscriptionIdentityColor(widget.planId);
     return SizedBox(
       width: double.infinity,
@@ -1747,8 +1761,8 @@ class _PaymentPageState extends ConsumerState<PaymentPage> {
           ),
           elevation: 0,
         ),
-        onPressed: _loading ? null : _submit,
-        child: _loading
+        onPressed: _loading || locked ? null : _submit,
+        child: _loading || locked
             ? SizedBox(
                 width: 20,
                 height: 20,

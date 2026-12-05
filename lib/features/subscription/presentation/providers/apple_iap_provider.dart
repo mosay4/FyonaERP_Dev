@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../core/di/providers.dart';
 import '../../../auth/di/auth_providers.dart';
 import '../../data/apple_iap/apple_store.dart';
+import '../../data/payment_methods_cache.dart';
 import 'subscription_providers.dart';
 
 /// Development builds show the Apple button even before Apple is ready
@@ -35,6 +36,11 @@ class AppleIapState {
   final bool busy;
   final AppleOutcome outcome;
   final String? message;
+  /// This run's check (server + App Store) has finished successfully.
+  final bool verified;
+  /// Apple could take payments at the last verified check (saved state):
+  /// the button shows at once, locked until [ready].
+  final bool cachedReady;
 
   const AppleIapState({
     this.supported = false,
@@ -48,17 +54,23 @@ class AppleIapState {
     this.busy = false,
     this.outcome = AppleOutcome.none,
     this.message,
+    this.verified = false,
+    this.cachedReady = false,
   });
 
   /// Apple can take the payment right now.
   bool get ready => supported && serverEnabled && storeAvailable && products.isNotEmpty;
 
   /// Show the Apple button (enabled when [ready]; disabled only in dev builds).
-  bool get showApple => supported && (ready || preview);
+  bool get showApple => supported && (ready || preview || (cachedReady && !verified));
 
   /// Methods other than Apple (Stripe link-out, bank transfer) on THIS device:
   /// always outside iOS; on iOS only in storefronts where Apple allows them.
   bool get externalAllowed => !supported || externalStorefronts.contains(storefront);
+
+  /// Bank transfer / card may be USED now: outside iOS always; on iOS only
+  /// once this run confirmed the storefront (a saved one only shows them).
+  bool get externalVerified => !supported || (verified && externalAllowed);
 
   AppleProduct? productFor(String plan) => products[applePlanProducts[plan]];
 
@@ -66,6 +78,7 @@ class AppleIapState {
     bool? loading, bool? serverEnabled, bool? storeAvailable, String? storefront,
     Set<String>? externalStorefronts, Map<String, AppleProduct>? products, bool? busy,
     AppleOutcome? outcome, String? message, bool clearMessage = false,
+    bool? verified, bool? cachedReady,
   }) => AppleIapState(
         supported: supported,
         preview: preview,
@@ -78,6 +91,8 @@ class AppleIapState {
         busy: busy ?? this.busy,
         outcome: outcome ?? this.outcome,
         message: clearMessage ? null : (message ?? this.message),
+        verified: verified ?? this.verified,
+        cachedReady: cachedReady ?? this.cachedReady,
       );
 }
 
@@ -93,7 +108,25 @@ final appleIapProvider = StateNotifierProvider<AppleIapController, AppleIapState
 
 class AppleIapController extends StateNotifier<AppleIapState> {
   AppleIapController(this._ref, this._store, {bool preview = kPaymentsPreview})
-      : super(AppleIapState(supported: _store.supported, preview: preview));
+      : super(_seed(AppleIapState(supported: _store.supported, preview: preview),
+            PaymentMethodsCache.memory)) {
+    if (state.supported && PaymentMethodsCache.memory == null) {
+      PaymentMethodsCache.read().then((saved) {
+        if (mounted && saved != null && !state.verified) state = _seed(state, saved);
+      });
+    }
+  }
+
+  /// The last verified answer, shown before this run's check finishes.
+  static AppleIapState _seed(AppleIapState s, PaymentMethodsSnapshot? saved) {
+    if (!s.supported || saved == null) return s;
+    return s.copyWith(
+      serverEnabled: saved.appleEnabled,
+      storefront: saved.storefront,
+      externalStorefronts: saved.externalStorefronts,
+      cachedReady: saved.appleReady,
+    );
+  }
 
   final Ref _ref;
   final AppleStore _store;
@@ -132,7 +165,14 @@ class AppleIapController extends StateNotifier<AppleIapState> {
       final products = available && ids.isNotEmpty ? await _store.products(ids) : const <String, AppleProduct>{};
       state = state.copyWith(
         loading: false, serverEnabled: enabled, storeAvailable: available, storefront: storefront,
-        externalStorefronts: external, products: products);
+        externalStorefronts: external, products: products, verified: true);
+      state = state.copyWith(cachedReady: state.ready);
+      unawaited(PaymentMethodsCache.update((old) => old.copyWith(
+            appleEnabled: enabled,
+            appleReady: state.ready,
+            storefront: storefront,
+            externalStorefronts: external,
+          )));
     } catch (_) {
       state = state.copyWith(loading: false);
     }

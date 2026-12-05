@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:io';
+import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -33,14 +35,86 @@ class FcmService {
 
   FcmService(this._ref);
 
+  /// iPhone push never reached the server (owner 05-12): Firebase starts in
+  /// the background with a short time limit, and this used to run before it
+  /// was ready, fail silently and never try again. Wait for Firebase (and
+  /// start it when the background start gave up), else retry later.
+  Future<bool> _firebaseReady() async {
+    try {
+      if (Firebase.apps.isNotEmpty) return true;
+    } catch (_) {}
+    // Only the iPhone is started here: Android keeps its own decision made
+    // in main() (the Android Directory Pilot build runs without Firebase).
+    try {
+      if (!Platform.isIOS) return false;
+    } catch (_) {
+      return false;
+    }
+    try {
+      await Firebase.initializeApp().timeout(const Duration(seconds: 20));
+      return true;
+    } catch (e) {
+      // Another start may have won meanwhile.
+      try {
+        if (Firebase.apps.isNotEmpty) return true;
+      } catch (_) {}
+      _report('firebase', e.runtimeType.toString());
+      return false;
+    }
+  }
+
+  String _permission = '';
+
+  /// Where the iPhone's registration stopped, told to the server (no token,
+  /// no personal data) so a failure can be seen and fixed. iPhone only.
+  void _report(String stage, [String detail = '']) {
+    bool ios;
+    try {
+      ios = Platform.isIOS;
+    } catch (_) {
+      ios = false;
+    }
+    if (!ios) return;
+    () async {
+      try {
+        var version = '';
+        try {
+          final info = await PackageInfo.fromPlatform();
+          version = '${info.version}+${info.buildNumber}';
+        } catch (_) {}
+        await _ref.read(apiClientProvider).post(
+          ApiEndpoints.pushDiagnostics,
+          data: {
+            'platform': 'ios',
+            'stage': stage,
+            'detail': detail.length > 120 ? detail.substring(0, 120) : detail,
+            'permission': _permission,
+            'app_version': version,
+          },
+        );
+      } catch (_) {}
+    }();
+  }
+
   Future<void> init() async {
     if (_initialized) return;
     _initialized = true;
+    if (!await _firebaseReady()) {
+      // Not ready (no network at first start…): try again in a while; the
+      // resume / sign-in syncToken() also retries.
+      _initialized = false;
+      Future.delayed(const Duration(seconds: 30), () {
+        if (!_initialized) unawaited(init());
+      });
+      return;
+    }
     try {
       final fcm = FirebaseMessaging.instance;
 
       try {
-        await fcm.requestPermission(alert: true, badge: true, sound: true);
+        final settings =
+            await fcm.requestPermission(alert: true, badge: true, sound: true);
+        _permission = settings.authorizationStatus.name;
       } catch (_) {}
       // Android: ask once to be exempt from battery optimisation so Doze /
       // OEM killers cannot delay or drop chat pushes while the app is swiped.
@@ -124,6 +198,12 @@ class FcmService {
   /// token may not have been registered yet). Retries once after a short
   /// delay because the API client / session may still be settling.
   Future<void> syncToken() async {
+    if (!await _firebaseReady()) return;
+    if (!_initialized) {
+      // init() gave up earlier (Firebase was not ready): run it now.
+      await init();
+      return;
+    }
     // Late-Firebase safety: a session that started before Firebase was
     // ready gets its message listeners here for sure.
     try {
@@ -206,16 +286,24 @@ class FcmService {
   /// (up to ~30 s) instead of failing silently on the first try.
   Future<String?> _tokenWhenReady(FirebaseMessaging fcm) async {
     if (Platform.isIOS) {
+      String? apns;
       for (var i = 0; i < 15; i++) {
-        String? apns;
         try {
           apns = await fcm.getAPNSToken();
         } catch (_) {}
         if (apns != null) break;
         await Future<void>.delayed(const Duration(seconds: 2));
       }
+      if (apns == null) _report('apns', 'no APNs token after 30 s');
     }
-    return fcm.getToken();
+    try {
+      final token = await fcm.getToken();
+      if (token == null) _report('fcm_token', 'null');
+      return token;
+    } catch (e) {
+      _report('fcm_token', '${e.runtimeType}: $e');
+      rethrow;
+    }
   }
 
   Future<void> _registerToken(String token) async {
@@ -236,7 +324,10 @@ class FcmService {
         ApiEndpoints.pushDevices,
         data: {'token': token, 'platform': platform},
       );
-    } catch (_) {}
+      _report('ok');
+    } catch (e) {
+      _report('server', e.runtimeType.toString());
+    }
   }
 
   /// Applies a silent `avatar_updated` data event for the signed-in

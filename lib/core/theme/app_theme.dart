@@ -1,12 +1,14 @@
 import 'package:flutter/material.dart';
 import 'app_colors.dart';
 import 'app_radius.dart';
+import 'opaque_page_transitions.dart';
 
 class AppTheme {
   AppTheme._();
 
   static ThemeData get darkTheme {
     return ThemeData(
+      pageTransitionsTheme: fyonaPageTransitions(),
       useMaterial3: true,
       brightness: Brightness.dark,
       fontFamily: 'Cairo',
@@ -266,6 +268,7 @@ class AppTheme {
 
   static ThemeData get lightTheme {
     return ThemeData(
+      pageTransitionsTheme: fyonaPageTransitions(),
       useMaterial3: true,
       brightness: Brightness.light,
       fontFamily: 'Cairo',

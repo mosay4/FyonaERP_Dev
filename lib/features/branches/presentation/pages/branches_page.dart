@@ -1,7 +1,7 @@
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:file_picker/file_picker.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import '../../../employees/presentation/providers/employee_providers.dart';
@@ -996,22 +996,34 @@ class _BranchEditDialogState extends State<_BranchEditDialog> {
 
   String _serverUrl(String raw) => serverImageUrl(raw) ?? '';
 
+  /// iPhone (owner 05-12): the file picker handed over the original photo
+  /// (HEIC, often 2–5 MB) and anything above 2 MB was dropped without a
+  /// word, so the branch picture «did not get added» on iPhone only. The
+  /// photo picker resizes and re-encodes on both platforms (HEIC → JPEG;
+  /// PNG keeps its transparency for round logos).
   Future<void> _pick() async {
     try {
-      final r = await FilePicker.pickFiles(
-        type: FileType.image,
-        withData: true,
+      final file = await ImagePicker().pickImage(
+        source: ImageSource.gallery,
+        maxWidth: 1024,
+        maxHeight: 1024,
+        imageQuality: 85,
       );
-      if (r == null || r.files.isEmpty) return;
-      final file = r.files.single;
-      Uint8List? raw = file.bytes;
-      if (raw == null && file.path != null) {
-        raw = await File(file.path!).readAsBytes();
+      if (file == null) return;
+      final raw = await file.readAsBytes();
+      if (raw.isEmpty) return;
+      if (raw.length > 4 * 1024 * 1024) {
+        if (mounted) {
+          showFyonaSnack(context, widget.l10n.translate('invImageFail'), success: false);
+        }
+        return;
       }
-      if (raw == null) return;
-      if (raw.length > 2 * 1024 * 1024) return;
       if (mounted) setState(() => _picked = raw);
-    } catch (_) {}
+    } catch (_) {
+      if (mounted) {
+        showFyonaSnack(context, widget.l10n.translate('invImageFail'), success: false);
+      }
+    }
   }
 }
 

@@ -685,3 +685,17 @@ async def test_notify_all_users_routes_through_visible_split():
 
     assert split_called.get("tokens") == ["tok-android-0001"], split_called
     assert (split_called.get("log_ctx") or {}).get("type") == "push_all"
+
+
+async def test_push_diagnostic_is_bounded_and_logged_only():
+    """Owner 05-12: the phone reports where push registration stopped."""
+    import uuid as _uuid
+    import pydantic
+    from app.api.v1 import push as push_api
+
+    p = push_api.PushDiagnostic(platform="ios", stage="apns", detail="no token after 30s",
+                                permission="authorized", app_version="1.4.133+6201")
+    out = await push_api.push_diagnostic(p, user_id=_uuid.uuid4())
+    assert out is not None
+    with pytest.raises(pydantic.ValidationError):
+        push_api.PushDiagnostic(stage="x" * 25)

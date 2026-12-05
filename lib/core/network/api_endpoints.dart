@@ -120,6 +120,7 @@ class ApiEndpoints {
 
   // Push device registration
   static const String pushDevices = '$basePath/push/devices';
+  static const String pushDiagnostics = '$basePath/push/diagnostics';
   static String pushDevice(String token) => '$basePath/push/devices/$token';
 
   // Notification Preferences

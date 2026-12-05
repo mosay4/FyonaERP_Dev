@@ -17,6 +17,9 @@ import '../../../business_banks/presentation/providers/business_banks_providers.
 import '../../../reports/data/business_report_rates.dart';
 import 'package:fyona_flutter/shared/widgets/fyona_refresh.dart';
 import 'package:fyona_flutter/core/tour/fyona_tour.dart';
+import 'package:fyona_flutter/core/localization/app_localizations.dart';
+import 'package:fyona_flutter/core/responsive/r_api.dart';
+import 'package:fyona_flutter/core/theme/app_colors.dart';
 import 'package:fyona_flutter/features/onboarding/fyona_tours.dart';
 
 /// Business section home: bank cards + promo banners, mirroring the personal
@@ -75,6 +78,8 @@ class BusinessDashboardPage extends ConsumerWidget {
                   accountsAsync.when(
                     skipLoadingOnRefresh: true,
                     skipLoadingOnReload: false,
+                    // A failed reload keeps the cards it already had.
+                    skipError: accountsAsync.hasValue,
                     data: (accounts) => HomeAccountCard(
                       accounts: accounts,
                       distinctAccountTypes: true,
@@ -100,8 +105,14 @@ class BusinessDashboardPage extends ConsumerWidget {
                         );
                       },
                     ),
-                    loading: () => const HomeAccountCard(accounts: []),
-                    error: (_, _) => const HomeAccountCard(accounts: []),
+                    // Never «no bank accounts / 0» for data that is not here
+                    // yet, or whose source is briefly closed (owner, 05-12).
+                    loading: () => const BusinessAccountsPendingCard(),
+                    error: (_, _) => BusinessAccountsPendingCard(
+                      unavailable: true,
+                      onRetry: () =>
+                          ref.invalidate(businessAccountsProvider),
+                    ),
                   ),
                 if (accountsAsync != null) const SizedBox(height: 12),
                 const HomePromoBanners(section: 'business'),
@@ -117,5 +128,67 @@ class BusinessDashboardPage extends ConsumerWidget {
         ],
       ),
     ));
+  }
+}
+
+/// The home bank card while the accounts are on their way (or their source is
+/// briefly closed): the card's place and shape, without claiming that the
+/// business has no bank accounts. Unavailable: a tap reads them again.
+class BusinessAccountsPendingCard extends StatelessWidget {
+  const BusinessAccountsPendingCard({
+    super.key,
+    this.unavailable = false,
+    this.onRetry,
+  });
+
+  final bool unavailable;
+  final VoidCallback? onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    return GestureDetector(
+      key: const ValueKey('business-accounts-pending'),
+      onTap: unavailable ? onRetry : null,
+      child: Container(
+        width: double.infinity,
+        height: 175,
+        margin: const EdgeInsets.symmetric(horizontal: 20),
+        decoration: BoxDecoration(
+          gradient: const LinearGradient(
+            begin: Alignment(-1.0, -1.0),
+            end: Alignment(1.5, 1.5),
+            colors: [Color(0xFFC01838), AppColors.primary, Color(0xFF7A1020)],
+          ),
+          borderRadius: BorderRadius.circular(20),
+        ),
+        child: Center(
+          child: unavailable
+              ? Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.refresh_rounded,
+                        color: Colors.white.withAlpha(200), size: 22),
+                    const SizedBox(height: 6),
+                    Text(
+                      l10n.translate('retry'),
+                      style: TextStyle(
+                        fontFamily: 'Cairo',
+                        fontSize: R.fontSize(context, 13),
+                        fontWeight: FontWeight.w600,
+                        color: Colors.white.withAlpha(200),
+                      ),
+                    ),
+                  ],
+                )
+              // The card's place only (this home draws no spinner): the
+              // device ledger answers within moments.
+              : Semantics(
+                  label: l10n.translate('loading'),
+                  child: const SizedBox.shrink(),
+                ),
+        ),
+      ),
+    );
   }
 }

@@ -31,7 +31,7 @@ final businessSyncNoticesProvider =
       final scope = ref.watch(businessLocalLedgerScopeProvider);
       if (scope == null) return const [];
       final store = ref.watch(directoryPilotStoreProvider);
-      return store.withSync(scope, (db) => db.syncNotices());
+      return store.withSync(scope, (db) => db.syncNotices(), write: false);
     });
 
 Future<void> markBusinessSyncNoticesRead(Ref ref) async {
@@ -57,6 +57,10 @@ final _businessSyncRuntimeProvider = Provider.autoDispose<void>((ref) {
   if (scope == null || scope.workspace.server != DirectoryPilotBuild.baseUrl) {
     return;
   }
+  // A context of an earlier session (BranchScope.heldToken) only reads the
+  // device ledger: nothing is exchanged with the relay until the server signs
+  // the fresh one (a branch switch rebuilds this runtime).
+  if (BranchScope.token == null) return;
   final network = ref.watch(connectivityServiceProvider);
   final http = ref.watch(businessRelayHttpProvider);
   final store = ref.watch(directoryPilotStoreProvider);
@@ -84,7 +88,10 @@ final _businessSyncRuntimeProvider = Provider.autoDispose<void>((ref) {
       secure,
       scope.workspace.accountId,
     );
-    if (auth == null || !current() || !network.isOnline) {
+    if (auth == null ||
+        !current() ||
+        !network.isOnline ||
+        BranchScope.token == null) {
       throw const DirectoryAccessDenied();
     }
     final response = await http.post<Map<String, dynamic>>(

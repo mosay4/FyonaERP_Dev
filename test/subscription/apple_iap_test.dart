@@ -8,8 +8,10 @@ import 'package:fyona_flutter/core/di/providers.dart';
 import 'package:fyona_flutter/core/localization/app_localizations.dart';
 import 'package:fyona_flutter/core/network/api_client.dart';
 import 'package:fyona_flutter/features/subscription/data/apple_iap/apple_store.dart';
+import 'package:fyona_flutter/features/subscription/data/payment_methods_cache.dart';
 import 'package:fyona_flutter/features/subscription/presentation/pages/payment_page.dart';
 import 'package:fyona_flutter/features/subscription/presentation/providers/apple_iap_provider.dart';
+import 'package:fyona_flutter/features/subscription/presentation/widgets/apple_store_section.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// StoreKit stand-in: what Apple would return, plus what the app told it.
@@ -58,14 +60,18 @@ AppleTxn txn(String jws, [AppleTxnStatus s = AppleTxnStatus.purchased]) =>
 
 /// Server stand-in: config + transaction answers by JWS.
 class FakeServer extends Interceptor {
-  FakeServer({this.enabled = true, this.external = const ['USA']});
+  FakeServer({this.enabled = true, this.external = const ['USA'], this.stripe = true, this.hold});
   final bool enabled;
   final List<String> external;
+  final bool stripe;
+  /// The network answers only once this completes (a slow / offline start).
+  final Completer<void>? hold;
   final submitted = <Map>[];
   final answers = <String, (int, Map)>{};
 
   @override
-  void onRequest(RequestOptions o, RequestInterceptorHandler h) {
+  void onRequest(RequestOptions o, RequestInterceptorHandler h) async {
+    if (hold != null) await hold!.future;
     if (o.path == '/payments/apple/config') {
       return h.resolve(Response(requestOptions: o, statusCode: 200, data: {
         'data': {
@@ -88,7 +94,7 @@ class FakeServer extends Interceptor {
       return h.reject(DioException(requestOptions: o, response: res, type: DioExceptionType.badResponse));
     }
     if (o.path == '/payments/stripe/plans') {
-      return h.resolve(Response(requestOptions: o, statusCode: 200, data: {'data': {'enabled': true, 'plans': []}}));
+      return h.resolve(Response(requestOptions: o, statusCode: 200, data: {'data': {'enabled': stripe, 'stripe_enabled': stripe, 'plans': []}}));
     }
     h.resolve(Response(requestOptions: o, statusCode: 200, data: {'data': {}}));
   }
@@ -106,7 +112,10 @@ ProviderContainer container(FakeAppleStore store, FakeServer server, {bool previ
 Future<void> settle() => Future<void>.delayed(const Duration(milliseconds: 30));
 
 void main() {
-  setUp(() => SharedPreferences.setMockInitialValues({}));
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+    PaymentMethodsCache.memory = null;
+  });
 
   test('purchase: server verifies the JWS first, then the transaction is finished', () async {
     final store = FakeAppleStore();
@@ -255,6 +264,78 @@ void main() {
       await pump(tester, FakeAppleStore(), FakeServer(enabled: false), preview: false);
       expect(find.byKey(const Key('apple-buy-button')), findsNothing);
       expect(find.byKey(const Key('payment-ios-unavailable')), findsOneWidget);
+    });
+
+    // Owner 05-12: the methods show at once from the last verified state;
+    // the network refreshes in the background and a method stays locked
+    // until this run confirms it.
+    Future<void> saveVerified(String storefront) => PaymentMethodsCache.update((_) =>
+        PaymentMethodsSnapshot(
+          appleEnabled: true,
+          appleReady: true,
+          storefront: storefront,
+          externalStorefronts: const {'USA'},
+          stripeEnabled: true,
+        ));
+
+    ElevatedButton submit(WidgetTester tester) => tester.widget<ElevatedButton>(find
+        .ancestor(of: find.byType(CircularProgressIndicator), matching: find.byType(ElevatedButton))
+        .first);
+
+    testWidgets('saved state: all three methods at once, locked until verified', (tester) async {
+      await tester.runAsync(() => saveVerified('USA'));
+      final gate = Completer<void>();
+      await pump(tester, FakeAppleStore(storefrontCode: 'USA'), FakeServer(hold: gate));
+      expect(find.byKey(const Key('pay-method-bank')), findsOneWidget);
+      expect(find.byKey(const Key('pay-method-intl')), findsOneWidget);
+      expect(find.byKey(const Key('pay-method-apple')), findsOneWidget);
+      // Bank transfer (default) is shown but cannot be sent yet.
+      await tester.drag(find.byType(ListView), const Offset(0, -4000));
+      await tester.pump();
+      expect(submit(tester).onPressed, isNull);
+      await tester.drag(find.byType(ListView), const Offset(0, 4000));
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('pay-method-apple')));
+      await tester.pump();
+      final buy = tester.widget<AppleBuyButton>(find.byType(AppleBuyButton));
+      expect(buy.enabled, isFalse, reason: 'no App Store product verified yet');
+      gate.complete();
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      expect(tester.widget<AppleBuyButton>(find.byType(AppleBuyButton)).enabled, isTrue);
+      await tester.tap(find.byKey(const Key('pay-method-bank')));
+      await tester.pump();
+      await tester.drag(find.byType(ListView), const Offset(0, -4000));
+      await tester.pump();
+      expect(find.byType(CircularProgressIndicator), findsNothing, reason: 'unlocked');
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('the live check wins: a storefront that no longer allows other methods hides them',
+        (tester) async {
+      await tester.runAsync(() => saveVerified('USA'));
+      await pump(tester, FakeAppleStore(storefrontCode: 'SAU'), FakeServer());
+      expect(find.byKey(const Key('pay-method-bank')), findsNothing);
+      expect(find.byKey(const Key('apple-store-section')), findsOneWidget);
+      final saved = await tester.runAsync(PaymentMethodsCache.read);
+      expect(saved!.storefront, 'SAU');
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('first run without a saved state: nothing unverified is offered', (tester) async {
+      final gate = Completer<void>();
+      await pump(tester, FakeAppleStore(storefrontCode: 'USA'), FakeServer(hold: gate),
+          preview: false);
+      expect(find.byKey(const Key('pay-method-bank')), findsNothing);
+      expect(find.byKey(const Key('pay-method-intl')), findsNothing);
+      gate.complete();
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      expect(find.byKey(const Key('pay-method-bank')), findsOneWidget);
+      final saved = await tester.runAsync(PaymentMethodsCache.read);
+      expect(saved!.appleReady && saved.stripeEnabled, isTrue);
     });
   });
 }

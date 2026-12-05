@@ -2247,11 +2247,12 @@ class _MainShellState extends ConsumerState<MainShell>
       if (path.startsWith('/personal') || checking) return;
       checking = true;
       try {
-        await refreshBranchAccessIfChanged(ref);
-        if (!mounted) return;
         // A context signed for an earlier session (signed in again): ask the
         // server for this same branch now instead of leaving the device
-        // ledger closed (owner, 04-12).
+        // ledger closed (owner, 04-12). First, before any request: on a weak
+        // link the access refresh below can take a whole timeout, and the
+        // new context must not wait for it (owner, 05-12). Offline the old
+        // context keeps reading the device ledger (BranchScope.heldToken).
         if (await ref.read(branchApiProvider).dropStaleSessionToken()) {
           if (!mounted) return;
           ref.read(branchEpochProvider.notifier).state++;
@@ -2272,6 +2273,11 @@ class _MainShellState extends ConsumerState<MainShell>
             await ref.read(branchApiProvider).ensureSelected()) {
           if (!mounted) return;
           ref.read(branchEpochProvider.notifier).state++;
+        }
+        // Offline the saved access list is already what the screens show.
+        if (ref.read(connectivityServiceProvider).isOnline) {
+          await refreshBranchAccessIfChanged(ref);
+          if (!mounted) return;
         }
         final org = BranchScope.organizationId;
         final settings = await ref.read(projectSettingsApiProvider).load();
