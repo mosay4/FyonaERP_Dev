@@ -38,7 +38,7 @@ DEVICE_READ_TOOLS = {
     "get_bank_accounts", "get_savings_goals", "get_debts", "get_budgets",
     "get_recurring", "search_entity", "get_entity_detail", "get_debt_payments",
     "get_currencies", "get_categories", "get_balance", "get_transactions",
-    "get_operation_status",
+    "get_operation_status", "get_gold_wallet",
 }
 # Reads whose window is a period (resolved here, in the user's timezone).
 PERIOD_TOOLS = {"get_financial_summary", "get_sales_data", "get_expenses_data",

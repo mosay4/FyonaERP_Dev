@@ -418,6 +418,8 @@ app.include_router(admin_exchange_rates_router, prefix=settings.API_PREFIX, tags
 app.include_router(admin_personal_router, prefix=settings.API_PREFIX, tags=["Admin"])
 app.include_router(personal_finance_router, prefix=settings.API_PREFIX, tags=["Personal Finance"], dependencies=_personal_maint)
 app.include_router(backups_router, prefix=settings.API_PREFIX, tags=["Backups"], dependencies=_personal_maint)
+from .api.v1.gold import router as gold_router  # noqa: E402 - Gold Wallet (local gold service proxy)
+app.include_router(gold_router, prefix=settings.API_PREFIX, dependencies=_personal_maint)
 app.include_router(admin_center_router, prefix=settings.API_PREFIX, tags=["Admin"])
 app.include_router(admin_otp_delivery_router, prefix=settings.API_PREFIX, tags=["Admin"])
 app.include_router(app_updates_router, prefix=settings.API_PREFIX, tags=["Updates"])

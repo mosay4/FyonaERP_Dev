@@ -943,6 +943,45 @@
       "optional": [],
       "result_keys": ["message"],
       "reason": "Knowledge-base lookup (no executor needed by design)."
+    },
+    {
+      "tool_id": "get_gold_wallet",
+      "owner": "flutter",
+      "category": "read",
+      "confirm": "none",
+      "verification": "none",
+      "idempotency": "none",
+      "offline": "supported",
+      "required": [],
+      "optional": [],
+      "result_keys": ["tool", "success", "data", "verificationStatus"],
+      "reason": "Gold Wallet (Personal): holdings from the device file, value at the shown price with its status and time (a saved price is marked not live)."
+    },
+    {
+      "tool_id": "add_gold",
+      "owner": "flutter",
+      "category": "write",
+      "confirm": "financial_write",
+      "verification": "gateway",
+      "idempotency": "opkey",
+      "offline": "supported",
+      "required": ["karat", "grams"],
+      "optional": ["price_per_gram", "making_per_gram", "currency"],
+      "result_keys": ["tool", "success", "entityId", "entityType", "verificationStatus", "verified", "retryable", "errorCode"],
+      "reason": "Gold Wallet «إضافة ذهب»: encrypted device file, confirmation card, re-read after write. Making charge kept apart (a cost, not profit)."
+    },
+    {
+      "tool_id": "sell_gold",
+      "owner": "flutter",
+      "category": "write",
+      "confirm": "financial_write",
+      "verification": "gateway",
+      "idempotency": "opkey",
+      "offline": "supported",
+      "required": ["karat", "grams"],
+      "optional": ["price_per_gram", "currency"],
+      "result_keys": ["tool", "success", "entityId", "entityType", "verificationStatus", "verified", "retryable", "errorCode"],
+      "reason": "Gold Wallet «بيع»: refused above the grams held in that karat (same rule as the button); confirmation card; re-read after write."
     }
   ]
 }

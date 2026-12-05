@@ -771,6 +771,48 @@ class AgentToolRegistry {
     //  WRITE TOOLS — CATEGORIES / FINANCIAL TREE / MERCHANT LINKS
     //  (by name; the device resolves and lists choices when unclear)
     // ═══════════════════════════════════════════════════════════════
+    // ═══════ GOLD WALLET (device file; buy/sell behind the card) ═══════
+    ToolDefinition(
+      name: 'get_gold_wallet',
+      nameAr: 'محفظة الذهب',
+      descriptionAr: 'عرض ذهب المستخدم وقيمته وسعر الجرام (مع حالة السعر ووقته)',
+      descriptionEn: "Show the user's gold, its value and the gram price (with the price status and time)",
+      category: ToolCategory.read,
+      params: [],
+    ),
+    ToolDefinition(
+      name: 'add_gold',
+      nameAr: 'إضافة ذهب',
+      descriptionAr: 'تسجيل ذهب اشتراه المستخدم (العيار والوزن وسعر الجرام والمصنعية إن وجدت)',
+      descriptionEn: 'Record gold the user bought (karat, grams, gram price, making charge if any)',
+      category: ToolCategory.write,
+      riskLevel: RiskLevel.medium,
+      requiresConfirmation: true,
+      entityType: 'gold',
+      params: [
+        ParamSchema(name: 'karat', type: ParamType.number, required: true, descriptionAr: 'العيار', descriptionEn: 'Karat'),
+        ParamSchema(name: 'grams', type: ParamType.number, required: true, descriptionAr: 'الوزن بالجرام', descriptionEn: 'Weight in grams'),
+        ParamSchema(name: 'price_per_gram', type: ParamType.number, required: false, descriptionAr: 'سعر الجرام بدون مصنعية', descriptionEn: 'Gram price without making'),
+        ParamSchema(name: 'making_per_gram', type: ParamType.number, required: false, descriptionAr: 'المصنعية للجرام', descriptionEn: 'Making charge per gram'),
+        ParamSchema(name: 'currency', type: ParamType.string, required: false, descriptionAr: 'العملة', descriptionEn: 'Currency'),
+      ],
+    ),
+    ToolDefinition(
+      name: 'sell_gold',
+      nameAr: 'بيع ذهب',
+      descriptionAr: 'تسجيل بيع جزء من ذهب المستخدم (لا يتجاوز ما يملكه من العيار)',
+      descriptionEn: "Record selling part of the user's gold (never above what they hold in that karat)",
+      category: ToolCategory.write,
+      riskLevel: RiskLevel.medium,
+      requiresConfirmation: true,
+      entityType: 'gold',
+      params: [
+        ParamSchema(name: 'karat', type: ParamType.number, required: true, descriptionAr: 'العيار', descriptionEn: 'Karat'),
+        ParamSchema(name: 'grams', type: ParamType.number, required: true, descriptionAr: 'الوزن بالجرام', descriptionEn: 'Weight in grams'),
+        ParamSchema(name: 'price_per_gram', type: ParamType.number, required: false, descriptionAr: 'سعر بيع الجرام', descriptionEn: 'Sale price per gram'),
+        ParamSchema(name: 'currency', type: ParamType.string, required: false, descriptionAr: 'العملة', descriptionEn: 'Currency'),
+      ],
+    ),
     ToolDefinition(
       name: 'add_category',
       nameAr: 'إضافة تصنيف',

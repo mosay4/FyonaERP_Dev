@@ -107,6 +107,30 @@ abstract final class FyonaTours {
     ]);
   }
 
+  /// Personal side menu, first open: the Gold Wallet button (once).
+  static Future<void> gold(BuildContext context) {
+    final ar = _ar(context);
+    return FyonaTour.maybeRun(context, 'gold_wallet_v1',
+        delay: const Duration(milliseconds: 650), requireAnchor: 'drawer.gold', [
+      TourStep(
+        anchor: 'drawer.gold',
+        art: (loop) => _Badge(loop, child: const Icon(Icons.workspace_premium_rounded, color: Color(0xFFF4E3A1), size: 26)),
+        title: ar ? 'محفظة الذهب' : 'Gold Wallet',
+        points: ar
+            ? const [
+                'سعر الذهب مباشر بكل العيارات وبعملتك',
+                'سجّل ذهبك واعرف قيمته وربحك',
+                'اسأل سارة: أبيع؟ أشتري؟',
+              ]
+            : const [
+                'Live gold prices in every karat, in your currency',
+                'Record your gold and see its value and gain',
+                'Ask Sara: sell? buy?',
+              ],
+      ),
+    ]);
+  }
+
   static TourStep _sara(bool ar, String anchor, {required bool business, int? skipTo}) => TourStep(
         anchor: anchor,
         skipTo: skipTo,

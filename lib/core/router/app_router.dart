@@ -144,6 +144,7 @@ import '../../features/personal/presentation/pages/personal_debts_page.dart';
 import '../../features/personal/presentation/pages/personal_transactions_page.dart';
 import '../../features/personal/presentation/pages/sara_quick_add_page.dart';
 import '../../features/personal/presentation/pages/reports/personal_reports_page.dart';
+import '../../features/gold/presentation/gold_wallet_page.dart';
 import '../../features/personal/presentation/pages/reports/personal_report_view_page.dart';
 import '../../features/personal/presentation/pages/personal_ai_page.dart';
 import '../../features/personal/presentation/pages/widgets/home_header.dart';
@@ -1576,6 +1577,11 @@ final goRouterProvider = Provider<GoRouter>((ref) {
             path: RouteNames.personalReports,
             name: 'personalReports',
             builder: (_, _) => const PersonalReportsPage(),
+          ),
+          GoRoute(
+            path: RouteNames.personalGold,
+            name: 'personalGold',
+            builder: (_, _) => const GoldWalletPage(),
           ),
           GoRoute(
             path: RouteNames.personalReportsView,

@@ -17,6 +17,10 @@
 		F1A0C0DE00000000000A0002 /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = F1A0C0DE00000000000A0001 /* InfoPlist.strings */; };
 		F1A0C0DE00000000000A0006 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = F1A0C0DE00000000000A0005 /* PrivacyInfo.xcprivacy */; };
 		F1A0C0DE00000000000A0008 /* GoogleService-Info.plist in Resources */ = {isa = PBXBuildFile; fileRef = F1A0C0DE00000000000A0007 /* GoogleService-Info.plist */; };
+		F1A0C0DE00000000000B0011 /* gold_up.wav in Resources */ = {isa = PBXBuildFile; fileRef = F1A0C0DE00000000000B0010 /* gold_up.wav */; };
+		F1A0C0DE00000000000B0013 /* gold_down.wav in Resources */ = {isa = PBXBuildFile; fileRef = F1A0C0DE00000000000B0012 /* gold_down.wav */; };
+		F1A0C0DE00000000000B0015 /* gold_opportunity.wav in Resources */ = {isa = PBXBuildFile; fileRef = F1A0C0DE00000000000B0014 /* gold_opportunity.wav */; };
+		F1A0C0DE00000000000B0017 /* gold_alert.wav in Resources */ = {isa = PBXBuildFile; fileRef = F1A0C0DE00000000000B0016 /* gold_alert.wav */; };
 		97C146FE1CF9000F007C117D /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FD1CF9000F007C117D /* Assets.xcassets */; };
 		97C147011CF9000F007C117D /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FF1CF9000F007C117D /* LaunchScreen.storyboard */; };
 /* End PBXBuildFile section */
@@ -63,6 +67,10 @@
 		F1A0C0DE00000000000A0004 /* ar */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = ar; path = ar.lproj/InfoPlist.strings; sourceTree = "<group>"; };
 		F1A0C0DE00000000000A0005 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		F1A0C0DE00000000000A0007 /* GoogleService-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "GoogleService-Info.plist"; sourceTree = "<group>"; };
+		F1A0C0DE00000000000B0010 /* gold_up.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = gold_up.wav; sourceTree = "<group>"; };
+		F1A0C0DE00000000000B0012 /* gold_down.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = gold_down.wav; sourceTree = "<group>"; };
+		F1A0C0DE00000000000B0014 /* gold_opportunity.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = gold_opportunity.wav; sourceTree = "<group>"; };
+		F1A0C0DE00000000000B0016 /* gold_alert.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = gold_alert.wav; sourceTree = "<group>"; };
 		97C146FD1CF9000F007C117D /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		97C147001CF9000F007C117D /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; name = Base; path = Base.lproj/LaunchScreen.storyboard; sourceTree = "<group>"; };
 		97C147021CF9000F007C117D /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
@@ -127,6 +135,10 @@
 				F1A0C0DE00000000000A0001 /* InfoPlist.strings */,
 				F1A0C0DE00000000000A0005 /* PrivacyInfo.xcprivacy */,
 				F1A0C0DE00000000000A0007 /* GoogleService-Info.plist */,
+				F1A0C0DE00000000000B0010 /* gold_up.wav */,
+				F1A0C0DE00000000000B0012 /* gold_down.wav */,
+				F1A0C0DE00000000000B0014 /* gold_opportunity.wav */,
+				F1A0C0DE00000000000B0016 /* gold_alert.wav */,
 				97C146FD1CF9000F007C117D /* Assets.xcassets */,
 				97C146FF1CF9000F007C117D /* LaunchScreen.storyboard */,
 				97C147021CF9000F007C117D /* Info.plist */,
@@ -245,6 +257,10 @@
 				F1A0C0DE00000000000A0002 /* InfoPlist.strings in Resources */,
 				F1A0C0DE00000000000A0006 /* PrivacyInfo.xcprivacy in Resources */,
 				F1A0C0DE00000000000A0008 /* GoogleService-Info.plist in Resources */,
+				F1A0C0DE00000000000B0011 /* gold_up.wav in Resources */,
+				F1A0C0DE00000000000B0013 /* gold_down.wav in Resources */,
+				F1A0C0DE00000000000B0015 /* gold_opportunity.wav in Resources */,
+				F1A0C0DE00000000000B0017 /* gold_alert.wav in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

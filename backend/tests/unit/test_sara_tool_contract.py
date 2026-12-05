@@ -73,6 +73,8 @@ def test_pending_set_is_single_sourced_and_stable():
         "create_financial_tree", "update_financial_tree", "delete_financial_tree",
         "add_tree_node", "update_tree_node", "delete_tree_node",
         "accept_merchant_invite", "reject_merchant_invite", "unlink_merchant",
+        # Gold Wallet (Personal; device file, confirmation card).
+        "add_gold", "sell_gold",
     }
     assert cmod.PENDING_MUTATION_TOOLS == expected
     # And the agent loop consumes the contract set (no second hardcoded list).

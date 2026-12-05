@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'features/gold/presentation/gold_alerts.dart';
 import 'core/router/shell_keys.dart';
 import 'core/update/update_gate.dart';
 import 'features/auth/auth2/security/approval_coordinator.dart';
@@ -362,6 +363,8 @@ class _AppLockOverlayState extends ConsumerState<_AppLockOverlay>
 
     if (ref.watch(authProvider.select((state) => state.isAuthenticated))) {
       ref.watch(currencyEngineProvider);
+      // Gold Wallet alerts the user turned on (nothing runs while all off).
+      ref.watch(goldAlertRuntimeProvider);
     }
 
     // Preferences that are stored per section must re-apply when the usage

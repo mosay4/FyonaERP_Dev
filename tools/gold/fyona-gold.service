@@ -1,0 +1,28 @@
+[Unit]
+Description=FYONA GOLD price/analysis service (localhost only; read by the FYONA API)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+DynamicUser=yes
+StateDirectory=fyona-gold
+WorkingDirectory=/opt/fyona-gold/current
+ExecStart=/opt/fyona-gold/venv/bin/python -m gold.service --state ${STATE_DIRECTORY} --host 127.0.0.1 --port 18995
+Environment=PYTHONDONTWRITEBYTECODE=1 OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MALLOC_ARENA_MAX=2
+Nice=10
+CPUWeight=20
+CPUQuota=60%
+MemoryMax=900M
+TasksMax=64
+Restart=always
+RestartSec=10
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

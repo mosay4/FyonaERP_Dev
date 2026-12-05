@@ -530,6 +530,40 @@ class NotificationService {
     _ref.read(saraBadgeCountProvider.notifier).state++;
   }
 
+  /// Gold Wallet alert (owner, 05-12 e): its own channel and sound per kind
+  /// (`up`, `down`, `opportunity`, `alert`), so the user hears what happened.
+  /// Opt-in only; the caller de-duplicates.
+  Future<void> showGoldAlert(String kind, String title, String body) async {
+    if (!_initialized) await init();
+    const sounds = {'up': 'gold_up', 'down': 'gold_down', 'opportunity': 'gold_opportunity'};
+    final sound = sounds[kind] ?? 'gold_alert';
+    final id = _nextId++;
+    final androidDetails = AndroidNotificationDetails(
+      'gold_${sound}_channel',
+      'FYONA Gold',
+      channelDescription: 'Gold Wallet alerts',
+      importance: Importance.high,
+      priority: Priority.high,
+      autoCancel: true,
+      icon: 'ic_launcher',
+      color: const Color(0xFF000000),
+      sound: RawResourceAndroidNotificationSound(sound),
+    );
+    final iosDetails = DarwinNotificationDetails(
+      presentAlert: true,
+      presentBadge: true,
+      presentSound: true,
+      sound: '$sound.wav',
+    );
+    await _plugin.show(
+      id: id,
+      title: title,
+      body: body,
+      notificationDetails: NotificationDetails(android: androidDetails, iOS: iosDetails),
+      payload: '/personal/gold',
+    );
+  }
+
   /// Inventory expiry alert (Business). Dedup is enforced by the caller via
   /// [tryClaimTrayKey], so the same product never alerts twice the same day.
   Future<void> showInventoryExpiry(String title, String body) async {

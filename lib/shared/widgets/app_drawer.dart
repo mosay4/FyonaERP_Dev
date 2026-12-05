@@ -66,6 +66,12 @@ class _AppDrawerState extends ConsumerState<AppDrawer> {
         if (mounted) FyonaTours.branches(context);
       });
     }
+    // First time the side menu opens in Personal: the Gold Wallet button.
+    if (widget.currentRoute.startsWith('/personal')) {
+      afterFirstFrame(() {
+        if (mounted) FyonaTours.gold(context);
+      });
+    }
   }
   final GlobalKey _branchSwitchKey = GlobalKey();
   final Set<String> _precachedBranches = <String>{};
@@ -109,6 +115,8 @@ class _AppDrawerState extends ConsumerState<AppDrawer> {
                 children: [
                   // First action in BOTH sections: switch account/section.
                   _buildModeToggle(),
+                  if (widget.currentRoute.startsWith('/personal'))
+                    TourAnchor(id: 'drawer.gold', child: _buildGoldWalletItem()),
 
                   if (_shouldShowEmployment()) _buildJobRequestsItem(),
                   if (!_isEmployeeWorkspace())
@@ -807,6 +815,28 @@ class _AppDrawerState extends ConsumerState<AppDrawer> {
       onTap: () {
         Navigator.pop(context);
         GoRouter.of(context).push('/branches');
+      },
+    );
+  }
+
+  /// محفظة الذهب: Personal section only. The page itself asks to turn the
+  /// feature on (it is off by default).
+  Widget _buildGoldWalletItem() {
+    final ar = Localizations.localeOf(context).languageCode == 'ar';
+    return _drawerItem(
+      icon: TwoToneIcons.coins,
+      label: ar ? 'محفظة الذهب' : 'Gold Wallet',
+      subtitle: ar ? 'أسعار الذهب ومحفظتك وتحليل سارة' : 'Gold prices, your holdings, Sara\'s analysis',
+      accentColor: const Color(0xFFD4AF37),
+      active: widget.currentRoute.startsWith(RouteNames.personalGold),
+      trailing: Icon(
+        Icons.chevron_left_rounded,
+        size: 18,
+        color: AppColors.textSecondary,
+      ),
+      onTap: () {
+        Navigator.pop(context);
+        GoRouter.of(context).push(RouteNames.personalGold);
       },
     );
   }

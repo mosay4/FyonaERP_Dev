@@ -131,6 +131,8 @@ void main() {
         'create_transaction', 'create_transfer',
         'contribute_to_goal', 'pay_debt',
         'execute_recurring_now',
+        // Gold Wallet buy / sell (money, confirmation card).
+        'add_gold', 'sell_gold',
       };
       final tools = contractTools();
       for (final def in AgentToolRegistry.tools) {

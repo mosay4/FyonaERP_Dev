@@ -12,6 +12,6 @@
   strippable — nothing references them.
 -->
 <resources xmlns:tools="http://schemas.android.com/tools"
-    tools:keep="@drawable/ic_launcher,@drawable/sara_avatar_notif,@raw/sound_1,@raw/sound_2" />
+    tools:keep="@drawable/ic_launcher,@drawable/sara_avatar_notif,@raw/sound_1,@raw/sound_2,@raw/gold_up,@raw/gold_down,@raw/gold_opportunity,@raw/gold_alert" />
 
 

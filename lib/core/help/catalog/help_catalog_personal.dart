@@ -48,6 +48,7 @@ const _kSavingsDetail = ['/personal/savings-detail'];
 const _kAllBanks = ['/personal/all-banks-report'];
 const _kOverview = ['/personal/finance-overview'];
 const _kTree = ['/personal/financial-tree'];
+const _kGold = ['/personal/gold'];
 
 const List<HelpEntry> kHelpPersonal = [
   // ───────────────────────── Bottom bar & home ─────────────────────────
@@ -2623,5 +2624,65 @@ const List<HelpEntry> kHelpPersonal = [
     icon: Icons.auto_mode_rounded,
     ar: 'تخلي سارة تختار أنسب وقت لك.',
     en: 'Let Sara pick the best time for you.',
+  ),
+  // ───────────────────────── Gold Wallet ─────────────────────────
+  HelpEntry(
+    id: 'p.gold.drawer',
+    texts: ['محفظة الذهب', 'Gold Wallet'],
+    icon: Icons.workspace_premium_rounded,
+    ar: 'يفتح محفظة الذهب: سعر الذهب مباشر، ذهبك وقيمته، وتحليل سارة.',
+    en: 'Opens the Gold Wallet: live gold price, your gold and its value, Sara\'s analysis.',
+    arHow: ['أول مرة تشغّلها من داخلها', 'تقدر توقفها من القائمة ⋮'],
+    enHow: ['Turn it on inside the first time', 'Turn it off from the ⋮ menu'],
+  ),
+  HelpEntry(
+    id: 'p.gold.add',
+    texts: ['إضافة ذهب', 'Add gold'],
+    scopes: _kGold,
+    icon: Icons.add_rounded,
+    ar: 'تسجّل ذهب اشتريته: الوزن والعيار وسعر الجرام، والمصنعية لو فيه.',
+    en: 'Record gold you bought: weight, karat, gram price, and making if any.',
+    arHow: ['المصنعية تنحسب تكلفة مو ربح', '«تقدير» يقترح مصنعية بلدك وتقدر تعدّلها'],
+    enHow: ['Making counts as a cost, not profit', '«Estimate» suggests your country\'s charge; edit it'],
+  ),
+  HelpEntry(
+    id: 'p.gold.sell',
+    texts: ['بيع', 'Sell'],
+    scopes: _kGold,
+    icon: Icons.sell_rounded,
+    ar: 'تسجّل بيع جزء من ذهبك. ما يقبل أكثر من اللي عندك.',
+    en: 'Record selling part of your gold. Never more than you hold.',
+  ),
+  HelpEntry(
+    id: 'p.gold.analysis',
+    texts: ['التحليل', 'Analysis'],
+    scopes: _kGold,
+    icon: Icons.insights_rounded,
+    ar: 'اتجاه السعر ليوم وأسبوع وشهر، مع الثقة الفعلية والمخاطرة. لو الأدلة ما تكفي يقول «لا توصية».',
+    en: 'Price direction for a day, week and month with measured confidence and risk. «No call» when evidence is thin.',
+  ),
+  HelpEntry(
+    id: 'p.gold.alerts',
+    texts: ['التنبيهات', 'Alerts'],
+    scopes: _kGold,
+    icon: Icons.notifications_active_rounded,
+    ar: 'تختار متى ينبّهك: ارتفاع، انخفاض، فرصة، أو سعر تحدده. كلها مطفأة حتى تشغّلها.',
+    en: 'Choose when to be told: rise, fall, opportunity, or a price you set. All off until you turn them on.',
+  ),
+  HelpEntry(
+    id: 'p.gold.history',
+    texts: ['السجل', 'History'],
+    scopes: _kGold,
+    icon: Icons.receipt_long_rounded,
+    ar: 'كل عمليات الشراء والبيع، من الأحدث.',
+    en: 'Every buy and sell, newest first.',
+  ),
+  HelpEntry(
+    id: 'p.gold.sara',
+    texts: ['هل أبيع؟', 'هل أشتري؟', 'ماذا أفعل الآن؟', 'Should I sell?', 'Should I buy?', 'What now?'],
+    scopes: _kGold,
+    icon: Icons.support_agent_rounded,
+    ar: 'سارة تجاوبك بثلاث أسطر: الاتجاه والثقة والمخاطرة والسبب، من محرك التحليل.',
+    en: 'Sara answers in three lines: trend, confidence, risk and reason, from the analysis engine.',
   ),
 ];

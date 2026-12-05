@@ -102,6 +102,11 @@ class SaraScreenCatalog {
 
   static const List<Map<String, String>> _extrasAr = [
     {
+      'route': '/personal/gold',
+      'title': 'محفظة الذهب',
+      'summary': 'سعر الذهب مباشر بكل العيارات والعملات، ذهب المستخدم وقيمته وأرباحه، التحليل والتنبيهات (القسم الشخصي فقط).',
+    },
+    {
       'route': '/business/workspace',
       'title': 'تخصيص الأعمال',
       'summary': 'إظهار وإخفاء مميزات قسم الأعمال حسب نشاطك (المخزون، المبيعات، الموظفين...).',
@@ -251,6 +256,11 @@ class SaraScreenCatalog {
   ];
 
   static const List<Map<String, String>> _extrasEn = [
+    {
+      'route': '/personal/gold',
+      'title': 'Gold Wallet',
+      'summary': "Live gold prices in every karat and currency, the user's gold, its value and gains, analysis and alerts (Personal only).",
+    },
     {
       'route': '/business/workspace',
       'title': 'Business customization',

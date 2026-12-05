@@ -30,7 +30,7 @@ class PersonalDeviceRouter {
   /// Reads answered by [ToolExecutor]'s own read cases.
   static const executorReads = {
     'get_balance', 'get_transactions', 'get_categories', 'get_currencies',
-    'get_debt_payments', 'get_operation_status',
+    'get_debt_payments', 'get_operation_status', 'get_gold_wallet',
   };
 
   /// Every Personal read this phone answers (mirrors the server's

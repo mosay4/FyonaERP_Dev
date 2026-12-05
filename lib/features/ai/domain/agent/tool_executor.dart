@@ -10,6 +10,7 @@ import 'agent_trace.dart';
 import 'sara_currency_names.dart';
 import 'param_normalizer.dart';
 import 'sara_money.dart';
+import '../../../gold/data/gold_sara_tools.dart';
 import 'verification_gateway.dart';
 import 'sara_personal_extra_tools.dart';
 import '../../../personal/data/merchant_api.dart';
@@ -136,6 +137,9 @@ class ToolExecutor {
   /// Categories, financial tree and merchant links (by name, screen rules).
   final SaraPersonalExtraTools _extra;
 
+  /// The Gold Wallet (device file, button rules); null where not wired.
+  final GoldSaraTools? _gold;
+
   ToolExecutor(
     PersonalFinanceService service, {
     SaraVerificationGateway? verify,
@@ -146,6 +150,7 @@ class ToolExecutor {
     FinancialTreeStorage? treeStorage,
     MerchantApi? merchantApi,
     Future<void> Function()? onTreesChanged,
+    GoldSaraTools? goldTools,
   }) : this._(
           service,
           verify ?? SaraVerificationGateway.forService(service, apiClient: apiClient),
@@ -155,6 +160,7 @@ class ToolExecutor {
           treeStorage: treeStorage,
           merchantApi: merchantApi,
           onTreesChanged: onTreesChanged,
+          goldTools: goldTools,
         );
 
   ToolExecutor._(
@@ -166,7 +172,9 @@ class ToolExecutor {
     FinancialTreeStorage? treeStorage,
     MerchantApi? merchantApi,
     Future<void> Function()? onTreesChanged,
+    GoldSaraTools? goldTools,
   })  : _fxEngine = fxEngine,
+        _gold = goldTools,
         _maintenanceBlocked = maintenanceBlocked,
         _identityGate = identityGate,
         _extra = SaraPersonalExtraTools(_service, _verify,
@@ -390,6 +398,18 @@ class ToolExecutor {
   }
 
   Future<ToolExecutionResult> _executeTool(String name, Map<String, dynamic> p) async {
+    if (GoldSaraTools.all.contains(name)) {
+      final gold = _gold;
+      if (gold == null) {
+        return ToolExecutionResult(tool: name, success: false,
+            messageAr: 'افتح محفظة الذهب من القائمة الجانبية.', messageEn: 'Open the Gold Wallet from the side menu.',
+            route: GoldSaraTools.route, errorCode: 'GOLD_UNAVAILABLE', verified: false);
+      }
+      final r = await gold.run(name, p);
+      return ToolExecutionResult(tool: name, success: r.success, messageAr: r.ar, messageEn: r.en,
+          entityId: r.entityId, entityType: 'gold', route: GoldSaraTools.route, data: r.data,
+          errorCode: r.code, verified: r.success);
+    }
     if (SaraPersonalExtraTools.all.contains(name)) {
       final v = await _extra.run(name, p);
       return _adapt(v, tool: name, entityType: _extraEntityType(name),

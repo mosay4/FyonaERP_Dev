@@ -1,4 +1,7 @@
 import '../../features/workspace/domain/workspace_sara.dart';
+import '../../features/gold/data/gold_sara_tools.dart';
+import '../../features/gold/domain/gold_models.dart';
+import '../../features/gold/presentation/gold_providers.dart';
 import '../../features/workspace/presentation/workspace_providers.dart';
 import '../../features/workspace/presentation/workspace_strings.dart';
 import '../../features/ai/domain/agent/business_device_router.dart';
@@ -491,8 +494,31 @@ class _SaraChatPageState extends ConsumerState<SaraChatPage> with TickerProvider
     try {
       merchants = ref.read(merchantApiProvider);
     } catch (_) {}
+    // Gold Wallet (Personal): same device file and rules as its buttons.
+    final goldContainer = container;
+    final gold = goldContainer == null
+        ? null
+        : GoldSaraTools(
+            enabled: () => goldContainer.read(goldEnabledProvider),
+            store: () => goldContainer.read(goldStoreProvider.future),
+            quote: () async {
+              final store = await goldContainer.read(goldStoreProvider.future);
+              final cur = goldContainer.read(goldCurrencyProvider);
+              try {
+                final live = await goldContainer.read(goldApiProvider).price(cur);
+                if (live != null) {
+                  await store.setJson('last_quote_$cur', live.toJson());
+                  return live;
+                }
+              } catch (_) {}
+              return GoldQuote.fromJson(await store.getJson('last_quote_$cur'))?.asSaved();
+            },
+            currency: () => goldContainer.read(goldCurrencyProvider),
+            onChanged: () => goldContainer.read(goldRevisionProvider.notifier).state++,
+          );
     return ToolExecutor(financeService, apiClient: api, fxEngine: fx,
         merchantApi: merchants,
+        goldTools: gold,
         // The tree screens hold their nodes in memory: reload after Sara.
         onTreesChanged: () async {
           final trees = container?.read(financialTreeProvider.notifier);

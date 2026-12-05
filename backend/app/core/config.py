@@ -272,6 +272,11 @@ class Settings(BaseSettings):
     APPLE_BUNDLE_ID: str = "com.fyona.erp.fyonaFlutter"
     APPLE_PRIVATE_KEY_PATH: Optional[str] = None
 
+    # ── Gold Wallet service (localhost, standalone process: backend/gold) ──
+    GOLD_SERVICE_URL: str = "http://127.0.0.1:18995"
+    GOLD_SERVICE_TIMEOUT_S: float = 8.0
+    GOLD_RATE_LIMIT_PER_MIN: int = 60
+
     # ── Logging ──
     LOG_LEVEL: str = "INFO"
     SENTRY_DSN: Optional[str] = None
