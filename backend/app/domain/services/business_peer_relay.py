@@ -6,11 +6,19 @@ device first. The device hands it here; the relay carries it to the other
 side's devices (and the author's other devices), sends the usual
 notification, and deletes the payload once every destination stored it (or
 after RETENTION). Nothing is kept.
+
+Security round 06-12: debt copies are end-to-end encrypted. Each receiving
+device registers an X25519 public key; the merchant's phone seals the copy
+for exactly those devices (see lib/core/security/peer_sealed_box.dart). The
+relay only checks the envelope's shape and carries ciphertext it cannot read.
+A debt copy goes to the linked customer's/supplier's devices only — never to
+the merchant's employees (who may lack the permission to see debts).
 """
 
 from __future__ import annotations
 
 import base64
+import binascii
 from datetime import datetime, timedelta, timezone
 import json
 from typing import Iterable
@@ -31,7 +39,10 @@ devices = Table(
     Column("device_id", Uuid, primary_key=True),
     Column("user_id", Uuid, nullable=False, index=True),
     Column("last_seen_us", BigInteger, nullable=False),
+    Column("public_key", String(64), nullable=True),
 )
+
+ENVELOPE_ALG = "X25519-HKDF-SHA256-A256GCM"
 
 transit = Table(
     "business_peer_transit", metadata,
@@ -57,18 +68,85 @@ def _now_us(now: datetime | None = None) -> int:
 
 async def install(conn: AsyncConnection) -> None:
     await conn.run_sync(metadata.create_all)
+    if conn.dialect.name == "postgresql":
+        await conn.execute(text(
+            "ALTER TABLE business_peer_devices ADD COLUMN IF NOT EXISTS public_key VARCHAR(64)"))
 
 
-async def register(conn: AsyncConnection, *, user: UUID, device: UUID) -> None:
+def _b64(value, size: int | None = None) -> bytes:
+    if not isinstance(value, str) or len(value) > 4096:
+        raise ValueError("Invalid envelope")
+    try:
+        raw = base64.b64decode(value, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise ValueError("Invalid envelope") from exc
+    if size is not None and len(raw) != size:
+        raise ValueError("Invalid envelope")
+    return raw
+
+
+def public_key_or_none(value) -> str | None:
+    if value is None:
+        return None
+    _b64(value, 32)
+    return value
+
+
+async def register(conn: AsyncConnection, *, user: UUID, device: UUID,
+                   public_key: str | None = None) -> None:
     owner = await conn.scalar(select(devices.c.user_id).where(devices.c.device_id == device))
     if owner is not None and owner != user:
         raise PeerDenied
+    values = {"last_seen_us": _now_us()}
+    if public_key is not None:
+        values["public_key"] = public_key_or_none(public_key)
     if owner is None:
-        await conn.execute(devices.insert().values(
-            device_id=device, user_id=user, last_seen_us=_now_us()))
+        await conn.execute(devices.insert().values(device_id=device, user_id=user, **values))
     else:
-        await conn.execute(update(devices).where(devices.c.device_id == device)
-                           .values(last_seen_us=_now_us()))
+        await conn.execute(update(devices).where(devices.c.device_id == device).values(**values))
+
+
+async def recipient_keys(conn: AsyncConnection, *, user: UUID, device: UUID,
+                         link_id: UUID) -> list[dict]:
+    """The linked party's devices that can open a sealed debt copy. Only the
+    merchant side may ask (only it publishes debts)."""
+    owner = await conn.scalar(select(devices.c.user_id).where(devices.c.device_id == device))
+    if owner != user:
+        raise PeerDenied
+    merchants, party, _ = await _sides(conn, link_id)
+    if user not in merchants:
+        raise PeerDenied
+    rows = (await conn.execute(select(devices.c.device_id, devices.c.public_key).where(
+        devices.c.user_id.in_(party), devices.c.public_key.is_not(None),
+    ).order_by(devices.c.device_id))).all()
+    return [{"device_id": str(d), "public_key": k} for d, k in rows]
+
+
+def sealed_destinations(payload, allowed: set[str]) -> list[str]:
+    """Validates a sealed envelope (shape only — the relay cannot read it) and
+    returns the devices it is sealed for that may receive it."""
+    if not isinstance(payload, dict) or payload.get("v") != 1 \
+            or payload.get("alg") != ENVELOPE_ALG \
+            or set(payload) != {"v", "alg", "n", "c", "k"}:
+        raise ValueError("Invalid envelope")
+    _b64(payload["n"], 12)
+    if not isinstance(payload["c"], str) or len(payload["c"]) > MAX_PAYLOAD * 2:
+        raise ValueError("Invalid envelope")
+    try:
+        base64.b64decode(payload["c"], validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise ValueError("Invalid envelope") from exc
+    keys = payload["k"]
+    if not isinstance(keys, dict) or not keys or len(keys) > 64:
+        raise ValueError("Invalid envelope")
+    for device_id, wrap in keys.items():
+        if not isinstance(wrap, dict) or set(wrap) != {"e", "n", "w"}:
+            raise ValueError("Invalid envelope")
+        UUID(device_id)
+        _b64(wrap["e"], 32)
+        _b64(wrap["n"], 12)
+        _b64(wrap["w"], 48)
+    return sorted(d for d in keys if d in allowed)
 
 
 async def _sides(conn: AsyncConnection, link_id: UUID) -> tuple[list[UUID], list[UUID], dict]:
@@ -101,10 +179,17 @@ async def push(conn: AsyncConnection, *, user: UUID, device: UUID, link_id: UUID
         raise PeerDenied  # only the merchant publishes debts
     if await conn.scalar(select(transit.c.id).where(transit.c.id == op_id)):
         return {"id": str(op_id), "duplicate": True, "link": link}
-    users = merchants + party
-    audience = [str(d) for d in (await conn.execute(select(devices.c.device_id).where(
-        devices.c.user_id.in_(users), devices.c.device_id != device,
-    ))).scalars().all()]
+    if kind == "debt_snapshot":
+        # Sealed for the party's own devices only; never stored readable.
+        keyed = {str(d) for d in (await conn.execute(select(devices.c.device_id).where(
+            devices.c.user_id.in_(party), devices.c.public_key.is_not(None),
+        ))).scalars().all()}
+        audience = sealed_destinations(payload, keyed)
+    else:
+        users = merchants + party
+        audience = [str(d) for d in (await conn.execute(select(devices.c.device_id).where(
+            devices.c.user_id.in_(users), devices.c.device_id != device,
+        ))).scalars().all()]
     if audience:
         await conn.execute(transit.insert().values(
             id=op_id, link_id=link_id, kind=kind, from_user=user, from_device=device,

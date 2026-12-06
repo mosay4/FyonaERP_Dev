@@ -27,6 +27,16 @@ class _Device(BaseModel):
     device_id: UUID
 
 
+class _Register(_Device):
+    # X25519 public key (base64, 32 bytes) of a device that receives sealed
+    # debt copies (security round 06-12). Older builds send none.
+    public_key: Optional[str] = Field(default=None, max_length=64)
+
+
+class _Keys(_Device):
+    link_id: UUID
+
+
 class Notify(BaseModel):
     model_config = ConfigDict(extra="forbid")
     title: str = Field(max_length=300)
@@ -61,14 +71,28 @@ async def _conn(db: AsyncSession):
 
 
 @router.post("/register", summary="تسجيل الجهاز لاستلام عمليات الأطراف المرتبطة")
-async def register(body: _Device, user_id: UUID = Depends(get_current_user_uuid),
+async def register(body: _Register, user_id: UUID = Depends(get_current_user_uuid),
                    db: AsyncSession = Depends(get_db)):
     try:
-        await peer.register(await _conn(db), user=user_id, device=body.device_id)
+        await peer.register(await _conn(db), user=user_id, device=body.device_id,
+                            public_key=body.public_key)
     except peer.PeerDenied as exc:
         raise HTTPException(403, "غير مصرح") from exc
+    except ValueError as exc:
+        raise HTTPException(422, "مفتاح غير صالح") from exc
     await db.commit()
     return ok({})
+
+
+@router.post("/keys", summary="مفاتيح أجهزة الطرف المرتبط (للتشفير من طرف إلى طرف)")
+async def keys(body: _Keys, user_id: UUID = Depends(get_current_user_uuid),
+               db: AsyncSession = Depends(get_db)):
+    try:
+        found = await peer.recipient_keys(await _conn(db), user=user_id,
+                                          device=body.device_id, link_id=body.link_id)
+    except peer.PeerDenied as exc:
+        raise HTTPException(403, "غير مصرح") from exc
+    return ok({"devices": found})
 
 
 @router.post("/push", summary="تسليم عملية لطرف مرتبط")

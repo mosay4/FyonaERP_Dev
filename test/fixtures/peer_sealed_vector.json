@@ -1,0 +1,21 @@
+{
+ "device_seed": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=",
+ "public_key": "B6N8vBQgk8i3VdwbEOhstCY3StFqqFPtC9/AsrhtHHw=",
+ "device_id": "6f1b2c3d-0000-4000-8000-000000000001",
+ "link_id": "6f1b2c3d-0000-4000-8000-0000000000aa",
+ "op_id": "6f1b2c3d-0000-4000-8000-0000000000bb",
+ "plain": "{\"link_id\":\"6f1b2c3d-0000-4000-8000-0000000000aa\",\"kind\":\"customer\",\"debts\":[{\"currency\":\"SAR\",\"remaining_minor\":2600,\"paid_minor\":1400}]}",
+ "envelope": {
+  "v": 1,
+  "alg": "X25519-HKDF-SHA256-A256GCM",
+  "n": "lBaMcekbrT+75NvL",
+  "c": "aGTiT1n0xoSXsEQegSQqVKPYOM4xjqkYpn1t9DqmnYjyAjTf8yix4fwRKW5SSFyNIkg9t1/trvbe2BP0KWxGPgAc5Fm/BKbocSLyjaYnGp8nGzN/gfcaijfrrib9PSfoq1zcrK9N1ZUfcRmW0kv3JzrqYcwykHzuC7rKX6ry8s0UTSZRgfOHMoHPMJk31gZ/nUUhkCEe+haeag==",
+  "k": {
+   "6f1b2c3d-0000-4000-8000-000000000001": {
+    "e": "7PJrOnffZmHhY9UxUYqE79AcGHJxEKCPcVuZfe6JGnk=",
+    "n": "pIXFH319kiRgHffq",
+    "w": "RjUl6tx2xoVCJPEqWYHJ6XIfRtwEBfGwSgLM3s7fODkjPGG5IsyBqh3LCIaziMxJ"
+   }
+  }
+ }
+}

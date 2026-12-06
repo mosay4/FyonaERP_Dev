@@ -1,5 +1,5 @@
 import pytest
-from jose import jwt
+from app.core.jwt_compat import jwt
 from pydantic import ValidationError
 from unittest.mock import AsyncMock, patch
 from app.core import otp_service

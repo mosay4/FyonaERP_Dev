@@ -270,6 +270,11 @@ async def push(conn: AsyncConnection, *, org: UUID, user: UUID,
             raise RelayInvalid("Unknown operation kind")
         payload = _payload(item.get("payload"), MAX_PAYLOAD)
         branch = UUID(str(item["branch_id"])) if item.get("branch_id") else None
+        # Red team 06-12: the same operation pushed by two concurrent requests
+        # (network retries) got two sequence numbers. One at a time per id.
+        if conn.dialect.name == "postgresql":
+            await conn.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 6193))"),
+                               {"k": f"relay-op:{op_id}"})
         # A retry: still waiting (any account: refused if not this one), or
         # already delivered (this account) — one look instead of two.
         seen = (await conn.execute(text(
@@ -386,12 +391,35 @@ async def ack(conn: AsyncConnection, *, org: UUID, user: UUID,
     return purged
 
 
+async def _owner_side(conn: AsyncConnection, org: UUID, user: UUID) -> bool:
+    """The organization's own accounts (not employees joined from their own
+    accounts through branch membership)."""
+    return bool(await conn.scalar(text("""
+        SELECT 1 FROM public.users
+        WHERE id = :user AND organization_id = :org AND status = 'active'
+    """), {"user": user, "org": org}))
+
+
+async def _may_serve(conn: AsyncConnection, org: UUID, server_user: UUID,
+                     target_user: UUID) -> bool:
+    """Security round 06-12: a full copy is trusted data for the device that
+    receives it. Only the owner side serves copies — or a user's own other
+    device. An employee's copy (their branches only, and possibly from a
+    modified app) never becomes another account's data."""
+    return server_user == target_user or await _owner_side(conn, org, server_user)
+
+
 async def request_snapshot(conn: AsyncConnection, *, org: UUID, user: UUID,
                            replica_id: UUID, now: datetime | None = None) -> dict:
-    """Ask the organization's other live replicas for a full copy. Whoever
-    answers first serves it; the request itself is a control message."""
+    """Ask the organization's other live replicas that may serve this one
+    (see _may_serve) for a full copy. Whoever answers first serves it; the
+    request itself is a control message."""
     source = await _replica(conn, org, user, replica_id)
-    audience = await _destinations(conn, org, None, source["id"])
+    candidates = await _destinations(conn, org, None, source["id"])
+    owners = dict((await conn.execute(select(replicas.c.id, replicas.c.user_id).where(
+        replicas.c.id.in_(candidates)))).all()) if candidates else {}
+    audience = [r for r in candidates
+                if await _may_serve(conn, org, owners[r], user)]
     if not audience:
         # Nobody else holds data: this replica is the only copy.
         await conn.execute(update(replicas).where(replicas.c.id == source["id"])
@@ -437,6 +465,8 @@ async def serve_snapshot(conn: AsyncConnection, *, org: UUID, user: UUID,
     ))).mappings().one_or_none()
     if waiting is None:
         return False
+    if not await _may_serve(conn, org, user, waiting["user_id"]):
+        raise RelayAccessDenied
     # One snapshot per waiting replica: a second answer is not needed.
     pending = await conn.scalar(
         select(func.count()).select_from(ops).join(inbox, inbox.c.op_id == ops.c.id)

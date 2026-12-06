@@ -72,7 +72,7 @@ jobs:
         run: >-
           flutter build ios --release --no-codesign
           --build-number=${{ inputs.build_number }}
-          --split-debug-info=build/ios-symbols
+          --obfuscate --split-debug-info=build/ios-symbols
           --dart-define=FYONA_DIRECTORY_PILOT=true
           --dart-define=FYONA_DIRECTORY_PILOT_SIGNUP=true
           --dart-define=FYONA_DIRECTORY_SETUP_URL=https://qa.fyonacompany.com:18443/api/v1
@@ -83,6 +83,12 @@ jobs:
           --dart-define=FYONA_DIRECTORY_ORG=0f683120-9e30-4876-ac15-6dd2decafaa6
           --dart-define=FYONA_DIRECTORY_BRANCH=da2e39ff-3990-4c16-863d-293fb902b93d
           --dart-define=FYONA_PAYMENTS_PREVIEW=true
+      - name: Keep the Dart symbols (obfuscated build; needed to read crash stacks)
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-dart-symbols-${{ inputs.build_number }}
+          path: build/ios-symbols
+          retention-days: 90
       - name: Install the distribution certificate and profile (this run only)
         env:
           IOS_DIST_P12: ${{ secrets.IOS_DIST_P12 }}

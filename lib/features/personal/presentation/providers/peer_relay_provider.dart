@@ -5,6 +5,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../../../core/security/peer_sealed_box.dart';
 import '../../../../core/di/providers.dart' show apiClientProvider;
 import 'package:dio/dio.dart';
 import '../../../../core/services/connectivity_service.dart';
@@ -20,6 +21,9 @@ import 'personal_providers.dart' show personalFinanceProvider;
 /// device, so open screens re-read the device copy.
 final peerRevisionProvider = StateProvider<int>((ref) => 0);
 
+/// This device's keys for sealed debt copies (tests use an in-memory store).
+final peerSealedBoxProvider = Provider<PeerSealedBox>((ref) => PeerSealedBox());
+
 /// Receives what linked merchants/parties sent through the peer relay, keeps
 /// it on this device, acknowledges it (the relay then deletes it), and sends
 /// chat written offline as soon as the connection is back.
@@ -29,18 +33,25 @@ final _peerRelayRuntimeProvider = Provider.autoDispose<void>((ref) {
   final network = ref.watch(connectivityServiceProvider);
   final client = ref.watch(apiClientProvider);
   final store = PeerStore.of(user.id);
+  final sealedBox = ref.read(peerSealedBoxProvider);
   var running = false, alive = true, registered = false;
 
   Future<void> cycle() async {
     var device = await PeerStore.deviceId(user.id);
     if (!registered) {
+      // Security round 06-12: this device's public key, so merchants can
+      // seal debt copies for it (the private key never leaves the phone).
+      Future<void> register(String id) async => client.post(
+        '/peer-relay/register',
+        data: {'device_id': id, 'public_key': await sealedBox.publicKey(id)},
+      );
       try {
-        await client.post('/peer-relay/register', data: {'device_id': device});
+        await register(device);
       } on DioException catch (e) {
         if (e.response?.statusCode != 403) rethrow;
         // Another account registered this phone's relay id first.
         device = await PeerStore.renewDeviceId(user.id);
-        await client.post('/peer-relay/register', data: {'device_id': device});
+        await register(device);
       }
       registered = true;
     }
@@ -58,7 +69,18 @@ final _peerRelayRuntimeProvider = Provider.autoDispose<void>((ref) {
         final link = '${raw['link_id']}';
         switch (raw['kind']) {
           case 'debt_snapshot':
-            await store.saveDebtSnapshot(link, Map<String, dynamic>.from(payload as Map));
+            // Only a copy sealed for this device is accepted (a readable or
+            // altered one is acknowledged and dropped).
+            if (!PeerSealedBox.isSealed(payload)) break;
+            final opened = await sealedBox.open(
+              payload as Map,
+              deviceId: device,
+              linkId: link,
+              opId: '${raw['id']}',
+            );
+            final copy = jsonDecode(utf8.decode(opened));
+            if (copy is! Map || '${copy['link_id']}' != link) break;
+            await store.saveDebtSnapshot(link, Map<String, dynamic>.from(copy));
           case 'chat':
             await store.mergeChat(link, [Map<String, dynamic>.from(payload as Map)]);
           case 'account_types':

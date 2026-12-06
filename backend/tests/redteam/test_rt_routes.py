@@ -110,7 +110,7 @@ async def test_anonymous_gets_nothing_protected(world):
 async def test_forged_and_foreign_credentials(world):
     """A token signed with another key, an algorithm «none» token, and the
     merchant's own branch token presented by a rival merchant."""
-    from jose import jwt
+    from app.core.jwt_compat import jwt
     http, p = world["http"], world["p"]
     claims = {"sub": str(p["merchant"].user_id), "org": str(p["merchant"].org_id),
               "role": "owner", "type": "access", "exp": 4102444800}

@@ -1,3 +1,4 @@
+import '../../../../core/security/peer_sealed_box.dart';
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
@@ -277,7 +278,7 @@ final class BusinessPartySharing {
     // deletes it once delivered; the server keeps nothing.
     final now = DateTime.now().toUtc();
     final linkId = '${status['id']}';
-    await _peerPush(
+    final delivered = await _peerPush(
       linkId: linkId,
       opId: const Uuid().v5(linkId, 'fyona.debt-copy.v1:$hash'),
       payload: {
@@ -290,6 +291,9 @@ final class BusinessPartySharing {
       notify: _debtNotice(cached['shared_totals'], totals, linkId, hash),
       allowed: canPublish,
     );
+    // No device of the customer can open a sealed copy yet (older build):
+    // nothing was sent, so the next run tries again.
+    if (!delivered) return;
     await _cache(
       key,
       {
@@ -337,7 +341,8 @@ final class BusinessPartySharing {
     return null;
   }
 
-  Future<void> _peerPush({
+  /// Returns whether the copy was handed to the relay.
+  Future<bool> _peerPush({
     required String linkId,
     required String opId,
     required Map<String, Object?> payload,
@@ -369,14 +374,40 @@ final class BusinessPartySharing {
       // A convenience copy only; sharing never depends on it.
     }
     await post('/register', {'device_id': device});
+    // Security round 06-12: sealed on this phone for the customer's own
+    // devices; the relay carries ciphertext only.
+    final keys = await _http.post<Map<String, dynamic>>(
+      '${scope.workspace.server}/peer-relay/keys',
+      data: {'device_id': device, 'link_id': linkId},
+      cancelToken: _cancel,
+      options: Options(
+        followRedirects: false,
+        headers: {'Authorization': 'Bearer ${auth.accessToken}'},
+      ),
+    );
+    final data = keys.data?['data'];
+    final recipients = <String, String>{
+      for (final d in ((data is Map ? data['devices'] : null) as List? ?? const [])
+          .whereType<Map>())
+        '${d['device_id']}': '${d['public_key']}',
+    };
+    if (recipients.isEmpty) return false;
+    if (!_current || !allowed()) throw const DirectoryAccessDenied();
+    final sealed = await PeerSealedBox.seal(
+      utf8.encode(jsonEncode(payload)),
+      recipients: recipients,
+      linkId: linkId,
+      opId: opId,
+    );
     await post('/push', {
       'device_id': device,
       'id': opId,
       'link_id': linkId,
       'kind': 'debt_snapshot',
-      'payload': payload,
+      'payload': sealed,
       'notify': ?notify,
     });
+    return true;
   }
 
   static Future<String> _peerDevice() async {

@@ -94,6 +94,17 @@ SKIP_SUFFIX = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".ttf", ".otf", ".jar",
                ".ico", ".mp3", ".wav", ".mp4", ".pdf", ".zip", ".keystore", ".jks", ".p12")
 
 
+def obfuscation_hazards():
+    """Release builds are obfuscated: comparing class names read at run time
+    silently stops matching. Test-only binding checks are tolerated."""
+    pat = re.compile(r"runtimeType\.toString\(\)\s*(==|\.contains|\.startsWith|\.endsWith)")
+    for p in (ROOT / "lib").rglob("*.dart"):
+        for no, line in enumerate(p.read_text(encoding="utf-8", errors="ignore").splitlines(), 1):
+            if pat.search(line) and "Test" not in line:
+                add("high", "obfuscation", f"{p.relative_to(ROOT)}:{no}",
+                    "logic depends on a class name; breaks in the obfuscated release")
+
+
 def secrets():
     for p in tracked():
         rel = str(p.relative_to(ROOT))
@@ -117,7 +128,7 @@ def secrets():
 
 
 def main():
-    android(); ios(); release_obfuscation(); secrets()
+    android(); ios(); release_obfuscation(); obfuscation_hazards(); secrets()
     # Known and scheduled (each with its reason) — tools/redteam/accepted.json.
     accepted = json.loads((ROOT / "tools/redteam/accepted.json").read_text(encoding="utf-8"))
     def known(f):

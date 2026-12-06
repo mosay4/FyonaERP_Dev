@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 from uuid import UUID
 
-from jose import ExpiredSignatureError, jwt
+from app.core.jwt_compat import ExpiredSignatureError, jwt
 
 from app.core.config import settings
 

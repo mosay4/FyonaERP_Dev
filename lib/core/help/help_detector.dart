@@ -358,10 +358,29 @@ class HelpDetector {
       final p = o.properties;
       return p.toggled != null || p.checked != null;
     }
-    // Switch/Checkbox paint through their own render objects; their
-    // semantics wrapper is the target.
-    final n = o.runtimeType.toString();
-    return n.contains('Switch') || n.contains('Checkbox') || n.contains('Radio');
+    // Switch/Checkbox/Radio are recognised through their semantics wrapper
+    // above. (A class-name check used to sit here; no render object in the
+    // framework or the app is named that way, and release builds are
+    // obfuscated, so names cannot be relied on — security round 06-12.)
+    return false;
+  }
+
+  /// The invisible 48dp tap-target wrapper Material buttons put around the
+  /// visible button (`_RenderInputPadding` in the framework). Recognised by
+  /// type, not by class name, so it keeps working in obfuscated builds: it is
+  /// a private shifted box (none of the public layouts) placed directly
+  /// under the button's own `Semantics(container: true)`.
+  @visibleForTesting
+  static bool isTapTargetPadding(RenderObject node) {
+    if (node is! RenderShiftedBox ||
+        node is RenderPadding ||
+        node is RenderAligningShiftedBox ||
+        node is RenderBaseline ||
+        node is RenderCustomSingleChildLayoutBox) {
+      return false;
+    }
+    final parent = node.parent;
+    return parent is RenderSemanticsAnnotations && parent.container;
   }
 
   /// Texts of the nearest row-sized ancestor of a bare control, skipping
@@ -441,7 +460,7 @@ class HelpDetector {
   static RenderBox _visualBox(RenderBox target) {
     RenderObject? node = target;
     for (var i = 0; i < 8 && node != null; i++) {
-      if (node.runtimeType.toString() == '_RenderInputPadding') {
+      if (isTapTargetPadding(node)) {
         RenderBox? child;
         node.visitChildren((c) {
           if (c is RenderBox) child = c;

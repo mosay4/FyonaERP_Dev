@@ -25,6 +25,11 @@ async def purge_business_relay_once() -> int:
         if not await conn.scalar(text("SELECT to_regclass('business_relay_ops') IS NOT NULL")):
             return 0
         purged = await business_relay.purge_expired(conn)
+        # Security round 06-12: the peer relay's 90-day retention was defined
+        # but never scheduled; undelivered (sealed) copies now expire too.
+        if await conn.scalar(text("SELECT to_regclass('business_peer_transit') IS NOT NULL")):
+            from app.domain.services import business_peer_relay
+            purged += await business_peer_relay.purge_expired(conn)
         await db.commit()
         return purged
 

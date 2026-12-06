@@ -10,7 +10,7 @@ from uuid import UUID, uuid4
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, File, Form, UploadFile
-from jose import jwt
+from app.core.jwt_compat import jwt
 from pydantic import BaseModel
 from sqlalchemy import select
 

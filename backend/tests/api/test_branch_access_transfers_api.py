@@ -458,7 +458,7 @@ async def test_debt_fx_partial_full_overpay_and_salary_base_currency(client, _se
 
 
 async def test_expired_workspace_never_falls_back_to_own_company_settings(client, _session_factory):
-    from jose import jwt
+    from app.core.jwt_compat import jwt
     from app.domain.services.branch_service import decode_scope_token
     from app.domain.entities.business_settings_entities import BusinessProjectSettings
     scenario = await _employee_access_scenario(_session_factory, full=True, own_branches=1)

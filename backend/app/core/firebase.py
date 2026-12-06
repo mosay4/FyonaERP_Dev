@@ -81,6 +81,18 @@ def _verify_via_google_tokeninfo(id_token: str) -> Optional[Dict[str, Any]]:
         email = (data.get("email") or "").lower()
         sub = data.get("sub", "")
 
+        # Security round 06-12: tokeninfo accepts ANY valid Google ID token —
+        # including one Google issued to another app the same person signed
+        # into. Only tokens issued to FYONA's own OAuth clients, by Google,
+        # for a verified email, may sign in here (same rule as auth2).
+        allowed = {c for c in (settings.GOOGLE_WEB_CLIENT_ID,
+                               settings.GOOGLE_IOS_CLIENT_ID) if c}
+        if aud not in allowed or data.get("iss") not in (
+                "accounts.google.com", "https://accounts.google.com") \
+                or str(data.get("email_verified", "")).lower() != "true":
+            logger.warning("google_tokeninfo_foreign_token", aud_ok=aud in allowed)
+            return None
+
         if not email or not sub:
             logger.warning("google_tokeninfo_missing_fields", data=data)
             return None

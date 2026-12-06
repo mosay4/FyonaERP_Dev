@@ -1,6 +1,1 @@
-[
- {"kind": "obfuscation", "where": "tools/claude/fyona-6193-release-candidate.sh",
-  "reason": "QA test builds keep Dart names: lib/core/help/help_detector.dart reads runtimeType names (Switch/Checkbox, _RenderInputPadding). Replace those checks, then add --obfuscate --split-debug-info before the store release (owner report 06-12)."},
- {"kind": "obfuscation", "where": ".github/workflows/ios-testflight.yml",
-  "reason": "Same as the Android test build: --split-debug-info is on, --obfuscate waits for the help detector change."}
-]
+[]

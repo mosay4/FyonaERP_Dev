@@ -42,6 +42,12 @@ async def install(conn):
     await conn.execute(text(f"""
         ALTER TABLE {_SHARES} ADD COLUMN IF NOT EXISTS publisher_session_id UUID
     """))
+    # Security round 06-12: readable debt copies are no longer kept on the
+    # server (they travel sealed through the peer relay); erase old ones.
+    await conn.execute(text(f"""
+        UPDATE {_SHARES} SET snapshot = NULL, published_at = NULL
+        WHERE snapshot IS NOT NULL OR published_at IS NOT NULL
+    """))
 
 
 async def _installed(db):
@@ -243,24 +249,8 @@ class StalePublication(ValueError):
 
 
 async def publish(db, org, branch, session_id, kind, key, data):
-    share, link = await _locked_party(db, org, branch, kind, key)
-    if not link or link.status != "accepted" or link.id != data.link_id \
-            or _generation(link) != data.generation:
-        raise StalePublication("الربط غير صالح أو لم يُقبل بعد")
-    share = await _require_publisher(db, share, session_id)
-    if len({op.id for op in data.operations}) != len(data.operations) or \
-            len({row.currency for row in data.debts}) != len(data.debts):
-        raise ValueError("بيانات المشاركة مكررة")
-    snapshot = data.model_dump(mode="json", include={"operations", "debts"})
-    if snapshot == share["snapshot"]:
-        return _info(share, link)
-    if data.revision != share["revision"]:
-        raise StalePublication("تغيّرت بيانات المشاركة؛ أعد المحاولة")
-    await db.execute(text(f"""
-        UPDATE {_SHARES} SET snapshot = CAST(:snapshot AS jsonb), published_at = now(),
-          revision = revision + 1 WHERE id = :id
-    """), {"id": share["id"], "snapshot": json.dumps(snapshot)})
-    return _info(await _party(db, org, branch, kind, key), link)
+    """Retired (security round 06-12): see the API route."""
+    raise StalePublication("تُرسل نسخة الديون مشفّرة بين الأجهزة مباشرة")
 
 
 async def is_share(db, link):

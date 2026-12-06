@@ -111,16 +111,10 @@ async def status(kind: PartyKind, party_key: UUID,
 @router.put("/{kind}/{party_key}/snapshot")
 async def publish(kind: PartyKind, party_key: UUID, data: shares.ShareSnapshot,
                   scope=Depends(writer), db: AsyncSession = Depends(get_db)):
-    org, branch, actor, session_id = scope
-    await _need_party_perm(db, actor, kind, "update")
-    try:
-        result = await shares.publish(db, org, branch, session_id, kind, party_key, data)
-    except (shares.StalePublication, shares.PublisherChanged) as exc:
-        raise HTTPException(409, str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(400, str(exc)) from exc
-    await db.commit()
-    return ok(result)
+    # Security round 06-12: retired. Debt copies are sealed on the merchant's
+    # phone for the customer's devices and carried by the peer relay, which
+    # deletes them after delivery; the server keeps no readable copy.
+    raise HTTPException(410, "تُرسل نسخة الديون مشفّرة بين الأجهزة مباشرة")
 
 
 @router.delete("/{kind}/{party_key}")

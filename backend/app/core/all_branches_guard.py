@@ -25,7 +25,7 @@ def token_is_all(token: str | None) -> bool:
     if not token:
         return False
     try:
-        from jose import jwt
+        from app.core.jwt_compat import jwt
         from app.core.config import settings
         payload = jwt.decode(token, settings.JWT_SECRET_KEY,
                              algorithms=[settings.JWT_ALGORITHM])

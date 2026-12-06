@@ -112,6 +112,9 @@ class Settings(BaseSettings):
     # legacy routes that stay enabled: "" (none), "login" (QA scripts with
     # seeded fake users) or "all" (old unit tests).
     AUTH_LEGACY_EMAIL_ROUTES: str = ""
+    # When only "login" is enabled (QA scripts), it accepts these reserved
+    # synthetic domains only — never a real person's email (security 06-12).
+    AUTH_LEGACY_LOGIN_DOMAINS: str = "example.test"
     # OTP engine timings / limits.
     AUTH_OTP_TTL_SECONDS: int = 300
     # Verification after payment (owner, 04-12): accounts created from this

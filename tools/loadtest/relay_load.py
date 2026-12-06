@@ -21,7 +21,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 
 import httpx
-from jose import jwt
+import jwt  # PyJWT
 
 BASE, FIXTURE, PGSOCK, PGPORT = sys.argv[1:5]
 ORGS, PER_ORG, SECONDS, RATE = int(sys.argv[5]), int(sys.argv[6]), float(sys.argv[7]), float(sys.argv[8])

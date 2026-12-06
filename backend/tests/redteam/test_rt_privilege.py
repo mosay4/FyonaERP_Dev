@@ -96,7 +96,7 @@ async def test_rival_company_sees_nothing(world):
 async def test_reset_needs_a_real_grant(world):
     """The whole account can only be wiped with a fresh grant of the SAME
     owner (primary device or a code) — owner 06-12."""
-    from jose import jwt
+    from app.core.jwt_compat import jwt
     from app.core.config import settings
     from app.domain.services import business_reset_events as resets
     http, p = world["http"], world["p"]

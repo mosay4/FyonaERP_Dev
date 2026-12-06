@@ -194,3 +194,43 @@ async def test_a_reset_account_drops_what_is_on_its_way_and_tells_every_other_de
             got = await relay.pull(conn, org=org, user=owner, replica_id=rid)
             await relay.ack(conn, org=org, user=owner, replica_id=rid, op_ids=[UUID(got["items"][0]["id"])])
         assert await _org_ops(conn, org) == 0 and await _org_inbox(conn, org) == 0
+
+
+@pytest.mark.asyncio
+async def test_only_the_owner_side_or_the_same_user_serves_a_full_copy(engine):
+    """Security round 06-12: an employee's copy (their branches only, perhaps
+    from a modified app) never becomes another account's data. The owner side
+    serves employees; an employee may serve only their own other device."""
+    import json
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+    from app.domain.entities.branch_entities import BranchMember
+
+    org, owner, branch, _ = await _seed(engine, f"relay-{uuid4().hex[:20]}@example.test")
+    _, worker, _, _ = await _seed(engine, f"relay-w-{uuid4().hex[:18]}@example.test")
+    async with async_sessionmaker(engine, expire_on_commit=False).begin() as db:
+        db.add(BranchMember(organization_id=org, user_id=worker, status="active",
+                            all_branches=False, branch_ids=json.dumps([str(branch)])))
+    await _ready(engine)
+    shop, staff, staff2, owner_new = uuid4(), uuid4(), uuid4(), uuid4()
+    async with engine.begin() as conn:
+        await relay.register(conn, org=org, user=owner, session=None, replica_id=shop)
+        await relay.register(conn, org=org, user=worker, session=None, replica_id=staff)
+        await relay.snapshot_applied(conn, org=org, user=worker, replica_id=staff)
+        # The owner's new phone: only the owner's devices are asked.
+        await relay.register(conn, org=org, user=owner, session=None, replica_id=owner_new)
+        await relay.request_snapshot(conn, org=org, user=owner, replica_id=owner_new)
+        asked = (await relay.pull(conn, org=org, user=worker, replica_id=staff))["items"]
+        assert "snapshot_request" not in [i["kind"] for i in asked]
+        with pytest.raises(relay.RelayAccessDenied):
+            await relay.serve_snapshot(conn, org=org, user=worker, replica_id=staff,
+                                       target=owner_new, payload={"rows": ["forged"]})
+        assert await relay.serve_snapshot(conn, org=org, user=owner, replica_id=shop,
+                                          target=owner_new, payload={"rows": []})
+        # The employee's second phone: the owner and the employee's own phone may serve.
+        await relay.register(conn, org=org, user=worker, session=None, replica_id=staff2)
+        await relay.request_snapshot(conn, org=org, user=worker, replica_id=staff2)
+        kinds = [i["kind"] for i in (await relay.pull(conn, org=org, user=worker,
+                                                      replica_id=staff))["items"]]
+        assert "snapshot_request" in kinds
+        assert await relay.serve_snapshot(conn, org=org, user=worker, replica_id=staff,
+                                          target=staff2, payload={"rows": []})

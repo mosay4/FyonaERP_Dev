@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fyona_flutter/core/security/peer_sealed_box.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fyona_flutter/core/config/directory_pilot_build.dart';
@@ -62,6 +64,10 @@ void main() {
       final published = <Map<String, dynamic>>[];
       final linkId = id();
       final publisherSession = id();
+      FlutterSecureStorage.setMockInitialValues({});
+      final customerBox = PeerSealedBox();
+      final customerDevice = id();
+      final customerKey = customerBox.publicKey(customerDevice);
       const generation = '2026-11-21T00:00:00+00:00';
       String status = 'none';
       String? opaque;
@@ -73,14 +79,32 @@ void main() {
               calls.add(options);
               expect(options.uri.host, Uri.parse(base).host);
               if (options.uri.path.startsWith('/api/v1/peer-relay/')) {
-                // The debt copy now travels through the peer relay.
+                // The debt copy now travels through the peer relay, sealed
+                // for the customer's device (security round 06-12).
                 expect(options.headers['Authorization'], 'Bearer fixture-access');
+                if (options.uri.pathSegments.last == 'keys') {
+                  expect((options.data as Map)['link_id'], linkId);
+                  customerKey.then((pk) => handler.resolve(Response(
+                    requestOptions: options,
+                    data: {'data': {'devices': [{'device_id': customerDevice, 'public_key': pk}]}},
+                  )));
+                  return;
+                }
                 if (options.uri.pathSegments.last == 'push') {
                   final body = Map<String, dynamic>.from(options.data as Map);
                   expect(status, 'accepted');
                   expect(body['link_id'], linkId);
                   expect(body['kind'], 'debt_snapshot');
-                  published.add(Map<String, dynamic>.from(body['payload'] as Map));
+                  final sealed = Map<String, dynamic>.from(body['payload'] as Map);
+                  expect(PeerSealedBox.isSealed(sealed), isTrue);
+                  expect(jsonEncode(sealed), isNot(contains('remaining_minor')));
+                  customerBox
+                      .open(sealed, deviceId: customerDevice, linkId: linkId, opId: '${body['id']}')
+                      .then((plain) {
+                    published.add(Map<String, dynamic>.from(jsonDecode(utf8.decode(plain)) as Map));
+                    handler.resolve(Response(requestOptions: options, data: {'data': {}}));
+                  });
+                  return;
                 }
                 handler.resolve(Response(requestOptions: options, data: {'data': {}}));
                 return;

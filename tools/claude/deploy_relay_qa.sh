@@ -18,7 +18,12 @@ cp -a backend/app "$release/backend/app"
 find "$release/backend" -name '__pycache__' -type d -prune -exec rm -r {} +
 find "$release/backend" -type d -exec chmod 0755 {} +
 find "$release/backend" -type f -exec chmod 0644 {} +
-ln -s "$base/python" "$release/python"
+# Python packages: the previous release's set unless FYONA_QA_PYTHON_DIR names
+# another (security round 06-12 moved to python-sec-20261206; rollback keeps
+# the old set because every release links its own).
+pydir="${FYONA_QA_PYTHON_DIR:-$(readlink "$previous/python" || echo "$base/python")}"
+test -x "$pydir/python3" && test -d "$pydir/site-packages"
+ln -s "$pydir" "$release/python"
 install -m 0600 "$previous/rollback/ledger-continuity" "$release/rollback/ledger-continuity"
 install -m 0600 "$drop" "$release/rollback/60-business-6193.previous.conf"
 sed "s#$previous#$release#g" "$release/rollback/60-business-6193.previous.conf" > "$drop"

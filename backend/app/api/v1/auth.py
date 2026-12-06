@@ -213,6 +213,18 @@ async def login(
     http_request: Request,
     db: AsyncSession = Depends(get_db),
 ):
+    # Security round 06-12: the legacy email login stays open on QA only for
+    # the seeded synthetic accounts (reserved test domains). A real account
+    # signs in through /auth2, whose new-device approval this path would skip.
+    allowed = {x.strip() for x in (settings.AUTH_LEGACY_EMAIL_ROUTES or "").split(",")}
+    if "all" not in allowed:
+        domain = request.email.lower().rsplit("@", 1)[-1]
+        if domain not in {d.strip().lower() for d in settings.AUTH_LEGACY_LOGIN_DOMAINS.split(",") if d.strip()}:
+            raise HTTPException(status_code=status.HTTP_410_GONE, detail={
+                "code": "gone",
+                "message_ar": "هذه الطريقة لم تعد مدعومة. حدّث التطبيق",
+                "message_en": "This method is no longer supported. Update the app.",
+            })
     service = _get_auth_service(db)
     info = _client_info(http_request)
     try:

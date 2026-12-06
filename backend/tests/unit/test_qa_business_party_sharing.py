@@ -185,13 +185,13 @@ async def test_invite_consent_publish_update_and_revoke(engine, monkeypatch, kin
                     "number": "APP-SHARE-1", "date": date.today().isoformat()}]}
 
         path = f"{party}/snapshot"
-        await request("PUT", path, merchant, 409, json=snapshot(first))
+        await request("PUT", path, merchant, 410, json=snapshot(first))
         await request("GET", overview, partner, 400)
         await request("GET", overview, other_partner, 400)
         await request("POST", f"{inbox}/{link}/accept", unrelated, 400)
         assert (await request("POST", f"{inbox}/{link}/reject", partner))["status"] == "rejected"
         assert (await request("GET", party, merchant))["status"] == "rejected"
-        await request("PUT", path, merchant, 409, json=snapshot(first))
+        await request("PUT", path, merchant, 410, json=snapshot(first))
         await request("GET", overview, partner, 400)
         assert (await request("POST", f"{inbox}/{link}/accept", partner))["status"] == "rejected"
         second = await request("POST", f"{party}/invite", merchant, json=contact)
@@ -204,35 +204,16 @@ async def test_invite_consent_publish_update_and_revoke(engine, monkeypatch, kin
         await request("GET", overview, partner, 400)
         assert (await request("POST", f"{inbox}/{link}/accept", partner))["status"] == "accepted"
         assert (await request("GET", overview, partner))["published_at"] is None
-        await request("PUT", path, other_merchant, 409, json=snapshot(second))
-        await request("PUT", path, merchant, 409, json=snapshot(first))
-        published = await request("PUT", path, merchant, json=snapshot(second))
-        assert published["revision"] == second["revision"] + 1
-        assert await request("PUT", path, merchant, json=snapshot(second)) == published
+        await request("PUT", path, other_merchant, 410, json=snapshot(second))
+        await request("PUT", path, merchant, 410, json=snapshot(first))
+        # Security round 06-12: debt copies travel end-to-end encrypted through
+        # the peer relay (deleted after delivery); the server neither accepts
+        # nor keeps a readable copy any more.
+        for who in (merchant, other_merchant):
+            await request("PUT", path, who, 410, json=snapshot(second))
         result = await request("GET", overview, partner)
-        assert result["remaining_total"] == "26.00"
-        assert result["published_at"] is not None
-        assert result["operations"][0]["id"] == str(op_id)
-        assert await request("GET", overview, other_partner) == result
-        await request("GET", overview, unrelated, 400)
-        await request("PUT", path, merchant, 409, json=snapshot(second, 2000))
-        await request("PUT", path, merchant, json=snapshot(published, 1700))
+        assert result["published_at"] is None and result["remaining_total"] is None
         latest = await request("GET", party, other_merchant)
-        await request("PUT", path, other_merchant, 409, json=snapshot(latest))
-        assert (await request("GET", overview, partner))["remaining_total"] == "17.00"
-        # Integration review 06-12: the publishing session ends (sign-out,
-        # reinstall, new phone) — the owner's live session takes over instead
-        # of the customer's view freezing forever; the dead one never returns.
-        async with maker.begin() as db:
-            (await db.get(UserSession, sessions[owner])).is_active = False
-        latest = await request("GET", party, other_merchant)
-        taken = await request("PUT", path, other_merchant, json=snapshot(latest, 1500))
-        assert (await request("GET", overview, partner))["remaining_total"] == "15.00"
-        async with maker.begin() as db:
-            (await db.get(UserSession, sessions[owner])).is_active = True
-        await request("PUT", path, merchant, 409, json=snapshot(taken, 1400))
-        merchant, other_merchant = other_merchant, merchant
-        published = taken
         async with maker.begin() as db:
             (await db.get(User, target)).status = "inactive"
         await request("GET", overview, partner, 400)
@@ -278,7 +259,7 @@ async def test_invite_consent_publish_update_and_revoke(engine, monkeypatch, kin
         await request("GET", overview, partner, 400)
         await request("GET", overview, other_partner, 400)
         assert (await request("GET", party, merchant))["status"] == "revoked"
-        await request("PUT", path, merchant, 409, json=snapshot(latest))
+        await request("PUT", path, merchant, 410, json=snapshot(latest))
         async with maker() as db:
             row = await db.get(MerchantLink, UUID(link))
             assert not await db.scalar(text(

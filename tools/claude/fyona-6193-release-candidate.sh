@@ -55,7 +55,10 @@ PY
 }
 fingerprint > "$proof/source-$arch.before"
 sha256sum "$proof/source-$arch.before"
+# Security round 06-12: Dart code is obfuscated; the symbols needed to read
+# crash stacks stay in the proof folder (never shipped, never committed).
 flutter build apk --release --no-pub --target-platform "android-$arch" \
+  --obfuscate --split-debug-info="$proof/symbols-$arch" \
   --dart-define=FYONA_DIRECTORY_PILOT=true --dart-define=FYONA_DIRECTORY_PILOT_SIGNUP=true \
   --dart-define="FYONA_DIRECTORY_SETUP_URL=$base" \
   --dart-define=FYONA_BUSINESS_LEDGER_QA=true --dart-define=FYONA_BUSINESS_CASH_RELAY_QA=true \

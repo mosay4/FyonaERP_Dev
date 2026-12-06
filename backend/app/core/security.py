@@ -1,7 +1,7 @@
 import hashlib
 from datetime import datetime, timedelta, timezone
 from typing import Optional
-from jose import jwt, JWTError, ExpiredSignatureError
+from app.core.jwt_compat import jwt, JWTError, ExpiredSignatureError
 from uuid import uuid4
 import bcrypt
 from .config import settings

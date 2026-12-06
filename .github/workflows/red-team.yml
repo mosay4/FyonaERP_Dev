@@ -11,11 +11,6 @@ name: FYONA Red Team
 # Nothing here deploys or touches a real server or database.
 on:
   workflow_dispatch:
-    inputs:
-      build_apk:
-        description: 'Also build the release APK and inspect the binary'
-        type: boolean
-        default: false
   schedule:
     - cron: '30 0 * * *'   # every night (03:30 Yemen / Saudi time)
   pull_request:
@@ -71,6 +66,10 @@ jobs:
           backend/tests/unit/test_qa_business_party_sharing.py
           backend/tests/unit/test_business_relay.py
           backend/tests/unit/test_business_local_guard.py
+          backend/tests/unit/test_business_peer_relay.py
+          backend/tests/unit/test_firebase_tokeninfo_audience.py
+          backend/tests/unit/test_auth.py
+          backend/tests/unit/test_security.py
       - if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -123,16 +122,99 @@ jobs:
           test "${{ steps.deps.outcome }}" = success
           test "${{ steps.code.outcome }}" = success
 
-  app-attack:
-    name: Reverse engineering surface + integrity tests (app)
+  osv-attack:
+    name: Known-vulnerable app packages (Dart + Python lockfiles)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: OSV scan
+        run: |
+          curl -sSfL -o osv https://github.com/google/osv-scanner/releases/download/v1.9.2/osv-scanner_linux_amd64
+          chmod +x osv
+          ./osv --format json --lockfile=pubspec.lock --lockfile=requirements.txt:backend/requirements.txt \
+            > "$RUNNER_TEMP/osv.json" || code=$?
+          python3 - "$RUNNER_TEMP/osv.json" <<'PY'
+          import json, sys
+          d = json.load(open(sys.argv[1]))
+          hits = [(p["package"]["name"], p["package"]["version"], v["id"])
+                  for r in d.get("results", []) for p in r.get("packages", [])
+                  for v in p.get("vulnerabilities", [])]
+          for h in hits: print("VULN", *h)
+          sys.exit(1 if hits else 0)
+          PY
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: osv-findings
+          path: ${{ runner.temp }}/osv.json
+          if-no-files-found: ignore
+
+  firebase-exposure:
+    name: Firebase from the outside (storage, databases, keys in the app)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Anonymous probes with the public app configuration
+        run: python3 tools/redteam/firebase_probe.py | tee "$RUNNER_TEMP/firebase.json"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: firebase-findings
+          path: ${{ runner.temp }}/firebase.json
+          if-no-files-found: ignore
+
+  app-integrity:
+    name: App integrity (security, sync, permissions, offline, accounting)
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - name: What a reverse engineer gets (manifest, backups, cleartext, keys, obfuscation)
         run: python3 tools/redteam/app_surface_audit.py | tee "$RUNNER_TEMP/app-surface.json"
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - name: Analyze (errors fail)
+        run: flutter analyze --no-fatal-infos --no-fatal-warnings lib
+      - name: Integrity — tampering, sealed debts, obfuscation-safe help, reset, devices, linking, employees, sync, offline
+        run: >-
+          flutter test --no-pub $QA_DEFINES
+          test/security/
+          test/business_reset_remote_test.dart
+          test/auth2/approval_devices_test.dart
+          test/auth2/account_verification_test.dart
+          test/auth2/device_identity_test.dart
+          test/auth2/otp_view_test.dart
+          test/party_tracking_test.dart
+          test/business_party_sharing_test.dart
+          test/employee_link_settings_test.dart
+          test/business_sync_engine_test.dart
+          test/business_employee_device_access_test.dart
+          test/business_employee_delegation_test.dart
+          test/business_offline_session_context_test.dart
+          test/debt_offline_divergence_test.dart
+          test/branch_offline_cache_test.dart
+          test/help/
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-findings
+          path: ${{ runner.temp }}/app-surface.json
+          if-no-files-found: ignore
+
+  android-attack:
+    name: Android release — reverse engineering, tampering, crash storm (emulator)
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
-        if: inputs.build_apk
         with:
           distribution: temurin
           java-version: '17'
@@ -142,43 +224,96 @@ jobs:
           channel: stable
           cache: true
       - run: flutter pub get
-      - name: Analyze (errors fail)
-        run: flutter analyze --no-fatal-infos --no-fatal-warnings lib
-      - name: Integrity — reset reaches every device, devices, linking, employees, sync
+      - name: Obfuscated release build (the store configuration), unreachable server
+        # The servers point nowhere: the crash storm can never send an SMS,
+        # create an account or touch real data.
         run: >-
-          flutter test --no-pub $QA_DEFINES
-          test/business_reset_remote_test.dart
-          test/auth2/approval_devices_test.dart
-          test/auth2/account_verification_test.dart
-          test/auth2/device_identity_test.dart
-          test/auth2/otp_view_test.dart
-          test/party_tracking_test.dart
-          test/employee_link_settings_test.dart
-          test/business_sync_engine_test.dart
-          test/business_employee_device_access_test.dart
-      - name: Release APK binary inspection
-        if: inputs.build_apk
+          flutter build apk --release --target-platform android-arm64,android-x64
+          --obfuscate --split-debug-info=build/symbols $QA_DEFINES
+          --dart-define=FYONA_DIRECTORY_SETUP_URL=https://127.0.0.1:9/api/v1
+          --dart-define=API_BASE_URL=https://127.0.0.1:9/api/v1
+      - name: Reverse-engineer the APK
+        run: python3 tools/redteam/binary_audit.py android build/app/outputs/flutter-apk/app-release.apk | tee "$RUNNER_TEMP/android-binary.json"
+      - name: Enable KVM
         run: |
-          flutter build apk --release --target-platform android-arm64 $QA_DEFINES
-          apk=build/app/outputs/flutter-apk/app-release.apk
-          mkdir -p "$RUNNER_TEMP/apk" && cd "$RUNNER_TEMP/apk" && unzip -q "$GITHUB_WORKSPACE/$apk"
-          # No private keys, service accounts or server secrets inside the binary.
-          # Real values only (Stripe's SDK holds the bare prefixes, Tika the PEM
-          # headers it recognises — not keys).
-          ! grep -RIa -oE "-----BEGIN (RSA |EC )?PRIVATE KEY-----[A-Za-z0-9+/=]{40}|\"type\": *\"service_account\"|sk_live_[0-9A-Za-z]{16,}|JWT_SECRET_KEY=[^ ]{8,}" . | tee "$RUNNER_TEMP/apk-secrets.txt" | grep .
-          ! grep -q 'android:debuggable="true"' AndroidManifest.xml
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: Crash storm, offline, and backup/debug tampering on a real Android
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          script: bash tools/redteam/android_device_attack.sh build/app/outputs/flutter-apk/app-release.apk "$RUNNER_TEMP/android-device.txt"
       - if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: app-findings
+          name: android-findings
           path: |
-            ${{ runner.temp }}/app-surface.json
-            ${{ runner.temp }}/apk-secrets.txt
+            ${{ runner.temp }}/android-binary.json
+            ${{ runner.temp }}/android-device.txt
+          if-no-files-found: ignore
+
+  ios-attack:
+    name: iOS release — reverse engineering, transport security, secrets
+    if: github.event_name != 'pull_request'
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - name: Obfuscated release build (unsigned)
+        run: flutter build ios --release --no-codesign --obfuscate --split-debug-info=build/ios-symbols $QA_DEFINES
+      - name: Reverse-engineer the app bundle
+        run: python3 tools/redteam/binary_audit.py ios build/ios/iphoneos/Runner.app | tee "$RUNNER_TEMP/ios-binary.json"
+      - name: Security tests on macOS
+        run: flutter test --no-pub $QA_DEFINES test/security/
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-findings
+          path: ${{ runner.temp }}/ios-binary.json
+          if-no-files-found: ignore
+
+  windows-attack:
+    name: Windows release — reverse engineering, secrets, security tests
+    if: github.event_name != 'pull_request'
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - name: Obfuscated release build
+        shell: bash
+        run: flutter build windows --release --obfuscate --split-debug-info=build/windows-symbols $QA_DEFINES
+      - name: Reverse-engineer the Windows build
+        shell: bash
+        run: python tools/redteam/binary_audit.py windows build/windows/x64/runner/Release | tee "$RUNNER_TEMP/windows-binary.json"
+      - name: Security + sync tests on Windows
+        shell: bash
+        run: flutter test --no-pub $QA_DEFINES test/security/ test/business_sync_engine_test.dart
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-findings
+          path: ${{ runner.temp }}/windows-binary.json
           if-no-files-found: ignore
 
   report:
     name: Red team report
-    needs: [server-attack, static-attack, app-attack]
+    needs: [server-attack, static-attack, osv-attack, firebase-exposure, app-integrity,
+            android-attack, ios-attack, windows-attack]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -191,7 +326,12 @@ jobs:
           python3 tools/redteam/report.py findings \
             "server=${{ needs.server-attack.result }}" \
             "static=${{ needs.static-attack.result }}" \
-            "app=${{ needs.app-attack.result }}" > redteam-report.md
+            "osv=${{ needs.osv-attack.result }}" \
+            "firebase=${{ needs.firebase-exposure.result }}" \
+            "app=${{ needs.app-integrity.result }}" \
+            "android=${{ needs.android-attack.result }}" \
+            "ios=${{ needs.ios-attack.result }}" \
+            "windows=${{ needs.windows-attack.result }}" > redteam-report.md
           cat redteam-report.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:

@@ -43,7 +43,7 @@ def test_invalid_token():
 
 def test_expired_token():
     # Token with immediate expiry
-    from jose import jwt
+    from app.core.jwt_compat import jwt
     from app.core.config import settings
 
     expired = jwt.encode(
