@@ -6,6 +6,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fyona_flutter/core/network/api_client.dart';
 import 'package:fyona_flutter/core/services/currency/business_currency_scope.dart';
 import 'package:fyona_flutter/features/branches/data/branch_api.dart';
+import 'package:fyona_flutter/features/branches/data/branch_scope.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:fyona_flutter/features/employees/data/employee_api.dart';
 import 'package:fyona_flutter/features/employees/presentation/pages/employee_form_page.dart';
 import 'package:fyona_flutter/features/employees/presentation/pages/employee_detail_page.dart';
@@ -15,11 +17,13 @@ import 'package:fyona_flutter/features/employees/presentation/providers/employee
 import 'package:fyona_flutter/features/employees/presentation/widgets/employee_link_settings.dart';
 
 class TestBranches extends BranchApi {
-  TestBranches([this.count = 2]) : super(ApiClient(dio: Dio()));
+  TestBranches([this.count = 2, this.mainIndex]) : super(ApiClient(dio: Dio()));
   final int count;
+  final int? mainIndex;
   @override
   Future<List<Map<String, dynamic>>> list({bool archived = false}) async => [
-    for (var i = 1; i <= count; i++) {'id': 'b$i', 'name': 'فرع $i'},
+    for (var i = 1; i <= count; i++)
+      {'id': 'b$i', 'name': 'فرع $i', if (mainIndex == i) 'is_default': true},
   ];
 }
 
@@ -39,11 +43,11 @@ class TestEmployees extends EmployeeApi {
   }
 }
 
-Widget host(Widget child, TestEmployees api, {int branchCount = 2}) =>
+Widget host(Widget child, TestEmployees api, {int branchCount = 2, int? mainIndex}) =>
     ProviderScope(
       overrides: [
         employeeApiProvider.overrideWithValue(api),
-        branchApiProvider.overrideWithValue(TestBranches(branchCount)),
+        branchApiProvider.overrideWithValue(TestBranches(branchCount, mainIndex)),
         bizEnabledCurrenciesProvider.overrideWith(
           (ref) async => {'EUR', 'AED'},
         ),
@@ -254,4 +258,33 @@ void main() {
       expect(find.text('دولار أمريكي'), findsNothing);
     },
   );
+
+  // Owner 06-12: «إذا ما عندي فرع … ينضاف للفرع الرئيسي». The phone still
+  // pointed at a branch removed by the reset: the only branch is used anyway,
+  // and with several the main one is suggested.
+  for (final count in [1, 3]) {
+    testWidgets('stale branch selection falls back to the main branch ($count)', (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      await BranchScope.save(
+        token: 'stale',
+        branchId: 'gone',
+        branchName: 'قديم',
+        allMode: false,
+        organizationId: 'org',
+      );
+      EmployeeLinkDraft? draft;
+      await tester.pumpWidget(host(
+        Scaffold(body: SingleChildScrollView(
+          child: EmployeeLinkSettings(linked: true, onChanged: (v) => draft = v),
+        )),
+        TestEmployees(),
+        branchCount: count,
+        mainIndex: count == 1 ? 1 : 2,
+      ));
+      await tester.pumpAndSettle();
+      expect(draft!.ready, isTrue);
+      expect(draft!.branchIds, [count == 1 ? 'b1' : 'b2']);
+      await BranchScope.save(token: null, branchId: null, branchName: null, allMode: false);
+    });
+  }
 }

@@ -822,6 +822,19 @@ async def get_branch_scope(
         branch = await resolve_branch_for_context(
             db, UUID(org_id), UUID(raw) if raw else None)
     except ValueError as exc:
+        try:
+            gone_id = UUID(str(raw)) if raw else None
+        except ValueError:
+            gone_id = None
+        if gone_id is not None:
+            exists = (await db.execute(_select(Branch.id).where(
+                Branch.id == gone_id))).scalar_one_or_none()
+            if exists is None:
+                from ..domain.services import business_reset_events as _resets
+                detail = await _resets.gone_branch_detail(db, UUID(org_id), payload)
+                raise HTTPException(
+                    status_code=409 if detail["code"] == "business_reset" else 403,
+                    detail=detail) from exc
         raise HTTPException(status_code=400, detail={
             "code": "branch_scope_invalid", "message": str(exc)})
     if not await _access.can_access_branch(db, UUID(org_id), user_id,

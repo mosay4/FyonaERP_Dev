@@ -1508,59 +1508,72 @@ class _AppDrawerState extends ConsumerState<AppDrawer> {
           alignment: Alignment.topCenter,
           child: _contactExpanded
               ? Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 24),
-                  child: Row(
-                    children: [
-                      // WhatsApp
-                      _contactOption(
-                        iconPath: 'assets/images/connect/WhatsApp.png',
-                        label: l10n.translate('contactSupportWhatsApp'),
-                        number: '+967775977597',
-                        bgColor: const Color(0xFF25D366).withAlpha(15),
-                        borderColor: const Color(0xFF25D366).withAlpha(50),
-                        onTap: () async {
-                          Navigator.pop(context);
-                          final uri = Uri.parse('https://wa.me/967775977597');
-                          try {
-                            await launchUrl(
-                              uri,
-                              mode: LaunchMode.externalApplication,
-                            );
-                          } catch (_) {
-                            if (context.mounted) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(
-                                  content: Text(
-                                    l10n.translate('whatsappNotInstalled'),
-                                    style: TextStyle(fontFamily: 'Cairo'),
-                                  ),
-                                  backgroundColor: AppColors.warning,
-                                ),
+                  padding: const EdgeInsets.fromLTRB(20, 4, 20, 8),
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: AppColors.surface,
+                      borderRadius: BorderRadius.circular(18),
+                      border: Border.all(color: AppColors.border),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withAlpha(12),
+                          blurRadius: 12,
+                          offset: const Offset(0, 4),
+                        ),
+                      ],
+                    ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        // WhatsApp
+                        _contactOption(
+                          iconPath: 'assets/images/connect/WhatsApp.png',
+                          label: l10n.translate('contactSupportWhatsApp'),
+                          number: _supportNumber,
+                          accent: const Color(0xFF25D366),
+                          onTap: () async {
+                            Navigator.pop(context);
+                            final uri = Uri.parse('https://wa.me/${_supportNumber.substring(1)}');
+                            try {
+                              await launchUrl(
+                                uri,
+                                mode: LaunchMode.externalApplication,
                               );
+                            } catch (_) {
+                              if (context.mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: Text(
+                                      l10n.translate('whatsappNotInstalled'),
+                                      style: TextStyle(fontFamily: 'Cairo'),
+                                    ),
+                                    backgroundColor: AppColors.warning,
+                                  ),
+                                );
+                              }
                             }
-                          }
-                        },
-                      ),
-                      const SizedBox(width: 10),
-                      // Phone call
-                      _contactOption(
-                        iconPath: 'assets/images/connect/Call.png',
-                        label: l10n.translate('contactSupportCall'),
-                        number: '+967775977597',
-                        bgColor: AppColors.primary.withAlpha(15),
-                        borderColor: AppColors.primary.withAlpha(50),
-                        onTap: () async {
-                          Navigator.pop(context);
-                          final uri = Uri.parse('tel:+967775977597');
-                          try {
-                            await launchUrl(
-                              uri,
-                              mode: LaunchMode.externalApplication,
-                            );
-                          } catch (_) {}
-                        },
-                      ),
-                    ],
+                          },
+                        ),
+                        Divider(height: 1, indent: 16, endIndent: 16, color: AppColors.border),
+                        // Phone call
+                        _contactOption(
+                          iconPath: 'assets/images/connect/Call.png',
+                          label: l10n.translate('contactSupportCall'),
+                          number: _supportNumber,
+                          accent: AppColors.primary,
+                          onTap: () async {
+                            Navigator.pop(context);
+                            final uri = Uri.parse('tel:$_supportNumber');
+                            try {
+                              await launchUrl(
+                                uri,
+                                mode: LaunchMode.externalApplication,
+                              );
+                            } catch (_) {}
+                          },
+                        ),
+                      ],
+                    ),
                   ),
                 )
               : const SizedBox.shrink(),
@@ -1569,58 +1582,79 @@ class _AppDrawerState extends ConsumerState<AppDrawer> {
     );
   }
 
-  // ── Contact Option (professional card style) ──
+  // Owner 06-12: the administration's number (WhatsApp and calls).
+  static const String _supportNumber = '+967780141191';
+
+  // ── Contact Option (one row of the contact card) ──
   Widget _contactOption({
     required String iconPath,
     required String label,
     required String number,
     required VoidCallback onTap,
-    required Color bgColor,
-    required Color borderColor,
+    required Color accent,
   }) {
-    return Expanded(
+    return Material(
+      color: Colors.transparent,
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(14),
-        child: Container(
-          padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 8),
-          decoration: BoxDecoration(
-            color: bgColor,
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: borderColor, width: 1.2),
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
+        borderRadius: BorderRadius.circular(18),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 14),
+          child: Row(
             children: [
-              ClipRRect(
-                borderRadius: BorderRadius.circular(10),
-                child: Image.asset(
-                  iconPath,
-                  width: 32,
-                  height: 32,
-                  fit: BoxFit.cover,
+              Container(
+                width: 42,
+                height: 42,
+                padding: const EdgeInsets.all(5),
+                decoration: BoxDecoration(
+                  color: accent.withAlpha(22),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(8),
+                  child: Image.asset(iconPath, fit: BoxFit.cover),
                 ),
               ),
-              const SizedBox(height: 8),
-              Text(
-                label,
-                style: TextStyle(
-                  fontFamily: 'Cairo',
-                  fontSize: R.fontSize(context, 11),
-                  fontWeight: FontWeight.w700,
-                  color: AppColors.textPrimary,
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      label,
+                      style: TextStyle(
+                        fontFamily: 'Cairo',
+                        fontSize: R.fontSize(context, 13),
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.textPrimary,
+                      ),
+                    ),
+                    // Always «+967…» left to right: the + before the 9.
+                    Directionality(
+                      textDirection: TextDirection.ltr,
+                      child: Text(
+                        number,
+                        style: TextStyle(
+                          fontFamily: 'Cairo',
+                          fontSize: R.fontSize(context, 12),
+                          fontWeight: FontWeight.w600,
+                          letterSpacing: 0.4,
+                          color: AppColors.textSecondary,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
-                textAlign: TextAlign.center,
               ),
-              const SizedBox(height: 2),
-              Text(
-                number,
-                style: TextStyle(
-                  fontFamily: 'Cairo',
-                  fontSize: R.fontSize(context, 9),
-                  color: AppColors.textSecondary,
+              Container(
+                width: 30,
+                height: 30,
+                decoration: BoxDecoration(
+                  color: accent.withAlpha(22),
+                  shape: BoxShape.circle,
                 ),
-                textAlign: TextAlign.center,
+                child: Icon(Icons.arrow_outward_rounded, size: 16, color: accent),
               ),
             ],
           ),

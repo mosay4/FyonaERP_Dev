@@ -127,6 +127,20 @@ class _EmployeeLinkSettingsState extends ConsumerState<EmployeeLinkSettings> {
             _selected.add(id);
           }
         }
+        // Owner 06-12: the account always has its MAIN branch. With only
+        // that one the employee joins it (no list is shown to pick from);
+        // with several and nothing matching, the main branch is suggested.
+        if (_branches.length == 1) {
+          _selected
+            ..clear()
+            ..add('${_branches.single['id']}');
+        } else if (_selected.isEmpty && _branches.isNotEmpty && initial == null) {
+          final main = _branches.firstWhere(
+            (b) => b['is_default'] == true,
+            orElse: () => _branches.first,
+          );
+          _selected.add('${main['id']}');
+        }
         _loading = false;
         _branchError = false;
       });

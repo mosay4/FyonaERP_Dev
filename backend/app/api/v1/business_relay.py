@@ -8,6 +8,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import (
@@ -84,9 +85,21 @@ async def register(body: _Body, org_id: str = Depends(get_current_org_id),
 async def push(body: PushBody, org_id: str = Depends(get_current_org_id),
                user_id: UUID = Depends(get_current_user_uuid),
                db: AsyncSession = Depends(get_db)):
+    conn = await _ready(db)
+    # Owner 06-12: a device that has not taken the account's reset yet never
+    # sends its old operations back; its next pull brings the reset.
+    waiting = (await conn.execute(text(
+        "SELECT o.payload FROM business_relay_inbox i JOIN business_relay_ops o "
+        "ON o.id = i.op_id WHERE i.replica_id = :r AND o.kind = 'reset' LIMIT 1"),
+        {"r": body.replica_id})).scalar()
+    if waiting is not None:
+        from app.domain.services import business_reset_events as resets
+
+        event = await resets.latest(db, org_id) or {}
+        raise HTTPException(409, detail=resets.error_detail(event))
     try:
         data = await relay.push(
-            await _ready(db), org=UUID(org_id), user=user_id,
+            conn, org=UUID(org_id), user=user_id,
             replica_id=body.replica_id,
             items=[item.model_dump() for item in body.items],
         )

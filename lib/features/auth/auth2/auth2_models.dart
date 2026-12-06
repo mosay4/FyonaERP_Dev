@@ -209,6 +209,10 @@ class PendingApproval {
   final String kind;
 
   bool get isPasswordChange => kind == 'password_change';
+  bool get isBusinessReset => kind == 'business_reset';
+
+  /// Suffix of this request's dialog texts ('' = sign-in).
+  String get textSuffix => isBusinessReset ? 'Reset' : isPasswordChange ? 'Pw' : '';
 
   const PendingApproval({
     this.kind = 'new_device',
@@ -353,6 +357,39 @@ class PasswordChangeOptions {
       isPrimary: j['is_primary'] == true,
       canCode: j['can_code'] == true,
       hasPassword: j['has_password'] != false,
+      primaryName: text(j['primary_name']),
+      phoneHint: text(j['phone_hint']),
+    );
+  }
+}
+
+
+/// Who may reset the Business account from this device (owner 06-12).
+class BusinessResetOptions {
+  final bool isPrimary;
+  final bool canDevice;
+  final bool canWhatsapp;
+  final String? primaryName;
+  final String? phoneHint;
+
+  const BusinessResetOptions({
+    required this.isPrimary,
+    required this.canDevice,
+    required this.canWhatsapp,
+    this.primaryName,
+    this.phoneHint,
+  });
+
+  factory BusinessResetOptions.fromJson(Map<String, dynamic> j) {
+    String? text(Object? v) {
+      final t = v?.toString().trim() ?? '';
+      return t.isEmpty ? null : t;
+    }
+
+    return BusinessResetOptions(
+      isPrimary: j['is_primary'] == true,
+      canDevice: j['can_device'] == true,
+      canWhatsapp: j['can_whatsapp'] == true,
       primaryName: text(j['primary_name']),
       phoneHint: text(j['phone_hint']),
     );

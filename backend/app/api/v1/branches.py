@@ -175,6 +175,12 @@ async def list_branches(
 ):
     await _require_owner(db, user_id, org_id)
     rows = await svc.list_branches(db, UUID(org_id), include_archived)
+    if not any(b.is_default for b in rows):
+        # Owner 06-12: a Business account always has its MAIN branch (named
+        # after the account; renamed and given a picture in branch settings).
+        await svc.main_branch(db, UUID(org_id))
+        await db.commit()
+        rows = await svc.list_branches(db, UUID(org_id), include_archived)
     return ok({"branches": [svc.branch_dict(b) for b in rows]})
 
 
@@ -319,8 +325,48 @@ async def select_branch(
 
 class ResetAllIn(BaseModel):
     """The device that asked (it empties itself; every other device of the
-    account is told to)."""
+    account is told to). `grant`: from /auth2/business-reset/authorize — the
+    primary device itself, or a code from it / by WhatsApp (owner 06-12)."""
     replica_id: Optional[UUID] = None
+    grant: Optional[str] = None
+
+
+async def _reset_device(db: AsyncSession, user_id: UUID, body: Optional[ResetAllIn]):
+    """The device allowed to reset (its grant), or 403 `reset_not_verified`."""
+    from app.domain.services import business_reset_events as resets
+    from app.domain.services import auth2_service as a2
+
+    claims = resets.check_grant(body.grant if body else None, user_id)
+    if claims is None:
+        raise HTTPException(403, detail={
+            "code": "reset_not_verified",
+            "message_ar": "التصفير يحتاج تأكيداً من جهازك الرئيسي أو برمز واتساب",
+            "message_en": "Resetting needs your primary device or a WhatsApp code"})
+    return await a2.get_device(db, user_id, claims.get("dev") or "")
+
+
+async def _tell_other_devices(db: AsyncSession, user_id: UUID, event: dict) -> None:
+    """The owner's other phones hear of the reset at once, open or closed: a
+    visible notice carrying the reset (the phone that did it recognises its
+    own device id and ignores it)."""
+    from app.domain.services import push_service
+
+    try:
+        tokens = await push_service.tokens_for_users(db, [user_id])
+        if not tokens:
+            return
+        who = event.get("device_name") or event.get("device_model") or ""
+        await push_service._push_and_cleanup(
+            db, tokens,
+            title="تم تصفير حساب الأعمال",
+            body=f"صُفّر حساب الأعمال من جهاز آخر{(' (' + who + ')') if who else ''}. افتح التطبيق لإعادة تشغيله.",
+            data={"type": "business_reset", "reset_id": event["reset_id"],
+                  "at": event.get("at") or "", "device_id": event.get("device_id") or "",
+                  "device_name": who, "device_model": event.get("device_model") or "",
+                  "device_os": event.get("device_os") or ""},
+            log_ctx={"type": "business_reset"})
+    except Exception:
+        pass
 
 
 @router.post("/reset-all", summary="تصفير حساب الأعمال بالكامل")
@@ -330,7 +376,10 @@ async def reset_all_business(
     user_id: UUID = Depends(get_current_user_uuid),
     db: AsyncSession = Depends(get_db),
 ):
+    from app.domain.services import business_reset_events as resets
+
     actor = await _require_owner(db, user_id, org_id)
+    device = await _reset_device(db, user_id, body)
     if await qa_business_ledger.contains_registered_ledger(db, UUID(org_id)):
         # The data lives on the devices: drop what is still on its way and
         # tell every other device of the account (the owner's other phones,
@@ -351,9 +400,10 @@ async def reset_all_business(
                                  {"o": UUID(org_id), "b": row.branch_id})
         conn = await db.connection()
         await relay.install(conn)
+        event = await resets.record(db, UUID(org_id), user_id, device)
         told = await relay.reset_organization(
             conn, org=UUID(org_id), user=user_id,
-            replica_id=body.replica_id if body else None)
+            replica_id=body.replica_id if body else None, event=event)
         try:
             branch = await lifecycle.reset_business_around_device_ledgers(db, UUID(org_id), keep)
         except ValueError as e:
@@ -366,7 +416,9 @@ async def reset_all_business(
         from app.core import relay_wake
         await relay_wake.notify(relay_wake.business_key(org_id))
         await _push_reset_notices(db, notices)
-        return ok({**svc.branch_dict(branch), "devices_told": told}, "تم تصفير حساب الأعمال بالكامل")
+        await _tell_other_devices(db, user_id, event)
+        return ok({**svc.branch_dict(branch), "devices_told": told, "reset": event},
+                  "تم تصفير حساب الأعمال بالكامل")
     org = (await db.execute(select(Organization).where(
         Organization.id == UUID(org_id)))).scalar_one_or_none()
     try:
@@ -376,9 +428,11 @@ async def reset_all_business(
         await db.rollback()
         raise HTTPException(status_code=400, detail=str(e))
     notices = await rejoin.remove_all_employees(db, UUID(org_id), user_id)
+    event = await resets.record(db, UUID(org_id), user_id, device)
     await db.commit()
     await _push_reset_notices(db, notices)
-    return ok(svc.branch_dict(branch), "تم تصفير حساب الأعمال بالكامل")
+    await _tell_other_devices(db, user_id, event)
+    return ok({**svc.branch_dict(branch), "reset": event}, "تم تصفير حساب الأعمال بالكامل")
 
 
 async def _push_reset_notices(db: AsyncSession, notices: list) -> None:

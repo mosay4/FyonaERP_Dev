@@ -390,8 +390,11 @@ async def lookup(
         u = await svc.lookup_user(db, data.phone, data.code, data.country)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
-    if not u:
-        return ok({"found": False})
+    if not u or u.id == user_id:
+        return ok({"found": False, "message": svc.TARGET_MISSING})
+    if await svc.target_subscription_expired(db, u):
+        raise HTTPException(status_code=409, detail={
+            "code": svc.TARGET_EXPIRED_CODE, "message": svc.TARGET_EXPIRED})
     via = "phone" if (data.phone or "").strip() else "code"
     identifier = (data.phone if via == "phone" else data.code).strip()
     return ok({"found": True, "name": u.full_name, "matched_by": via,

@@ -31,6 +31,10 @@ const _outOfScope = [
 /// section `row:` help, or deliberately silent. Keyed by file + widget (no
 /// line numbers, so edits elsewhere in the file don't break the list).
 const Map<String, String> _reviewed = {
+  'shared/widgets/app_drawer.dart|InkWell':
+      'contact rows: label comes from a parameter (contactSupportWhatsApp / contactSupportCall are covered)',
+  'core_business/presentation/providers/remote_business_reset.dart|FilledButton.icon':
+      'restart button of the blocking reset notice: the notice itself explains it',
   'gold/presentation/gold_wallet_page.dart|GestureDetector':
       'karat / range chips: label is the karat or period itself',
   'gold/presentation/gold_entry_sheet.dart|ChoiceChip':

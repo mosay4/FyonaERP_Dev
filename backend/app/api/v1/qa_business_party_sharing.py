@@ -71,7 +71,10 @@ async def lookup(data: Lookup, scope=Depends(writer), db: AsyncSession = Depends
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     if target is None or target.id == actor or target.status != "active":
-        return ok({"found": False})
+        return ok({"found": False, "message": links.TARGET_MISSING})
+    if await links.target_subscription_expired(db, target):
+        raise HTTPException(409, detail={"code": links.TARGET_EXPIRED_CODE,
+                                         "message": links.TARGET_EXPIRED})
     via = "phone" if (data.phone or "").strip() else "code"
     value = (data.phone if via == "phone" else data.code).strip()
     return ok({"found": True, "name": target.full_name,

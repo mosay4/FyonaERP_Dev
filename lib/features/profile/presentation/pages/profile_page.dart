@@ -41,6 +41,8 @@ import '../../../../shared/providers/locale_provider.dart';
 import '../../../../shared/widgets/language_transition_overlay.dart';
 import '../../../../shared/providers/current_user_provider.dart';
 import '../../../core_business/presentation/providers/business_account_reset.dart';
+import '../../../core_business/presentation/providers/remote_business_reset.dart';
+import '../../../auth/auth2/security/business_reset_verify_page.dart';
 import '../../../core_business/presentation/widgets/business_online_gate.dart';
 import '../../../core_business/presentation/providers/biz_payment_pref.dart';
 import '../../../../core/services/currency/business_currency_scope.dart'
@@ -1668,66 +1670,6 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
                 .read(helpClickerProvider.notifier)
                 .setEnabled(!helpClicker.enabled),
           ),
-          if (helpClicker.enabled)
-            Padding(
-              padding: const EdgeInsets.only(left: 14, right: 14, bottom: 12),
-              child: GestureDetector(
-                onTap: _openHelpClickerSecondsSheet,
-                behavior: HitTestBehavior.opaque,
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        AppLocalizations.of(
-                          context,
-                        ).translate('helpClickerPressDuration'),
-                        style: TextStyle(
-                          fontFamily: 'Cairo',
-                          fontSize: R.fontSize(context, 12),
-                          color: AppColors.textSecondary,
-                        ),
-                      ),
-                    ),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 7,
-                      ),
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(20),
-                        color: AppColors.primary.withAlpha(18),
-                        border: Border.all(
-                          color: AppColors.primary.withAlpha(110),
-                        ),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            AppLocalizations.of(context).translate(
-                              'helpClickerSeconds',
-                              params: {'n': helpClicker.seconds},
-                            ),
-                            style: TextStyle(
-                              fontFamily: 'Cairo',
-                              fontSize: R.fontSize(context, 12),
-                              fontWeight: FontWeight.w700,
-                              color: AppColors.primary,
-                            ),
-                          ),
-                          const SizedBox(width: 4),
-                          const Icon(
-                            Icons.keyboard_arrow_down_rounded,
-                            size: 18,
-                            color: AppColors.primary,
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
           _settingsDivider(),
           _buildLanguageTile(),
           _settingsDivider(),
@@ -1780,152 +1722,6 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
         ],
       ),
     );
-  }
-
-  Future<void> _openHelpClickerSecondsSheet() async {
-    final l10n = AppLocalizations.of(context);
-    final notifier = ref.read(helpClickerProvider.notifier);
-    const presets = <int>[2, 3, 4, 5, 6, 8, 10];
-    await showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: AppColors.surface,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-              child: Text(
-                l10n.translate('helpClickerChooseDuration'),
-                style: TextStyle(
-                  fontFamily: 'Cairo',
-                  fontSize: 16,
-                  fontWeight: FontWeight.bold,
-                  color: AppColors.textPrimary,
-                ),
-              ),
-            ),
-            ...presets.map((s) {
-              final selected = s == ref.read(helpClickerProvider).seconds;
-              return ListTile(
-                onTap: () async {
-                  await notifier.setSeconds(s);
-                  if (ctx.mounted) Navigator.pop(ctx);
-                },
-                dense: true,
-                leading: Icon(
-                  selected
-                      ? Icons.radio_button_checked
-                      : Icons.radio_button_unchecked,
-                  color: selected ? AppColors.primary : AppColors.textDisabled,
-                ),
-                title: Text(
-                  l10n.translate('helpClickerSeconds', params: {'n': s}),
-                  style: TextStyle(
-                    fontFamily: 'Cairo',
-                    color: AppColors.textPrimary,
-                  ),
-                ),
-              );
-            }),
-            ListTile(
-              onTap: () async {
-                final custom = await _askHelpClickerCustomSeconds(ctx, l10n);
-                if (custom != null) {
-                  await notifier.setSeconds(custom);
-                  if (ctx.mounted) Navigator.pop(ctx);
-                }
-              },
-              dense: true,
-              leading: Icon(Icons.edit_rounded, color: AppColors.textSecondary),
-              title: Text(
-                l10n.translate('custom'),
-                style: TextStyle(
-                  fontFamily: 'Cairo',
-                  color: AppColors.textPrimary,
-                ),
-              ),
-            ),
-            const SizedBox(height: 8),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Future<int?> _askHelpClickerCustomSeconds(
-    BuildContext ctx,
-    AppLocalizations l10n,
-  ) async {
-    final ctrl = TextEditingController();
-    try {
-      return await showDialog<int>(
-        context: ctx,
-        builder: (dctx) => AlertDialog(
-          backgroundColor: AppColors.surface,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16),
-          ),
-          title: Text(
-            l10n.translate('custom'),
-            style: TextStyle(
-              fontFamily: 'Cairo',
-              fontWeight: FontWeight.bold,
-              color: AppColors.textPrimary,
-            ),
-          ),
-          content: FyonaTextField(
-            controller: ctrl,
-            keyboardType: TextInputType.number,
-            inputFormatters: [
-              FilteringTextInputFormatter.digitsOnly,
-              LengthLimitingTextInputFormatter(2),
-            ],
-            decoration: InputDecoration(
-              hintText: l10n.translate('helpClickerSeconds', params: {'n': 5}),
-              hintStyle: TextStyle(color: AppColors.textDisabled),
-            ),
-            style: TextStyle(fontFamily: 'Cairo', color: AppColors.textPrimary),
-            autofocus: true,
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dctx),
-              child: Text(
-                l10n.translate('cancel'),
-                style: TextStyle(
-                  fontFamily: 'Cairo',
-                  color: AppColors.textSecondary,
-                ),
-              ),
-            ),
-            ElevatedButton(
-              onPressed: () {
-                var v = int.tryParse(ctrl.text.trim()) ?? 0;
-                if (v < 1) v = 1;
-                if (v > 15) v = 15;
-                Navigator.pop(dctx, v);
-              },
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AppColors.primary,
-              ),
-              child: Text(
-                l10n.translate('confirm'),
-                style: const TextStyle(
-                  fontFamily: 'Cairo',
-                  color: Colors.white,
-                ),
-              ),
-            ),
-          ],
-        ),
-      );
-    } finally {
-      ctrl.dispose();
-    }
   }
 
   Future<void> _saveAllowNegative(bool value) async {
@@ -3817,11 +3613,18 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
       ref,
       reason: AppLocalizations.of(context).translate('profileResetBioReason'),
     );
-    if (ok && mounted) await _performBusinessReset();
+    if (!ok || !mounted) return;
+    // Owner 06-12: the primary device resets directly; any other device
+    // needs a code from the primary device or by WhatsApp.
+    final grant = await obtainBusinessResetGrant(context, ref);
+    if (grant == null || grant.isEmpty || !mounted) return;
+    await _performBusinessReset(grant);
   }
 
-  Future<void> _performBusinessReset() async {
+  Future<void> _performBusinessReset(String grant) async {
     if (!mounted) return;
+    // What comes back about this reset is not «another device».
+    RemoteBusinessReset.selfResetting();
     showDialog(
       context: context,
       barrierDismissible: false,
@@ -3834,7 +3637,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
       // account (other phones, each employee's copy of this workspace) to
       // empty its copy, and this phone empties its own. Subscription,
       // account and Personal data stay intact.
-      await resetBusinessAccount(ref.read);
+      await resetBusinessAccount(ref.read, grant: grant);
       // Business-only local state (Personal is never touched).
       try {
         ChatPersistence.instance.clearMessages('${userId}_business');

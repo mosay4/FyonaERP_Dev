@@ -111,6 +111,17 @@ abstract class Auth2Api {
 
   Future<List<PendingApproval>> pendingApprovals();
 
+  /// Business account reset: the primary device, or a code (owner 06-12).
+  Future<BusinessResetOptions> businessResetOptions();
+  Future<OtpChallenge> businessResetCode(String channel);
+  Future<String> businessResetAuthorize({
+    required String mode,
+    String? challengeId,
+    String? code,
+    required String nonce,
+    required String signature,
+  });
+
   /// Password change from its own page (owner 06-12).
   Future<PasswordChangeOptions> passwordChangeOptions();
   Future<OtpChallenge> passwordChangeCode();
@@ -461,6 +472,35 @@ class DioAuth2Api implements Auth2Api {
         'nonce': nonce,
         'signature': signature,
       }));
+
+  @override
+  Future<BusinessResetOptions> businessResetOptions() async {
+    final data = await _getRaw('$_p/business-reset/options');
+    return BusinessResetOptions.fromJson(
+        data is Map ? Map<String, dynamic>.from(data) : const {});
+  }
+
+  @override
+  Future<OtpChallenge> businessResetCode(String channel) async =>
+      OtpChallenge.fromJson(await _post('$_p/business-reset/code', {'channel': channel}));
+
+  @override
+  Future<String> businessResetAuthorize({
+    required String mode,
+    String? challengeId,
+    String? code,
+    required String nonce,
+    required String signature,
+  }) async {
+    final j = await _post('$_p/business-reset/authorize', {
+      'mode': mode,
+      if (challengeId != null) 'challenge_id': challengeId,
+      if (code != null) 'code': code,
+      'nonce': nonce,
+      'signature': signature,
+    });
+    return (j['grant'] ?? '').toString();
+  }
 
   @override
   Future<PasswordChangeOptions> passwordChangeOptions() async {

@@ -313,7 +313,16 @@ class MsgPlusProvider:
 
 # ── SMS.to Verify API: WhatsApp for every country (owner, 04-12) ──
 SMSTO_VERIFY = "stv:"
-SMSTO_MAX_CHANNEL_EXPIRY = 60
+SMSTO_MAX_CHANNEL_EXPIRY = 60  # the console default; see SMSTO_VERIFY_EXPIRY_SECONDS
+# SMS.to's answer when the code is right or wrong but its time is over.
+SMSTO_EXPIRED = "expired"
+
+
+def smsto_channel_expiry() -> int:
+    """Seconds for the WhatsApp channel: the Verify application's expiry
+    (set in the SMS.to console), never more than our own code lifetime."""
+    configured = int(getattr(settings, "SMSTO_VERIFY_EXPIRY_SECONDS", 0) or SMSTO_MAX_CHANNEL_EXPIRY)
+    return max(30, min(int(settings.AUTH_OTP_TTL_SECONDS), configured))
 
 
 def _smsto_headers() -> dict:
@@ -358,10 +367,10 @@ class SmsToVerifyWhatsApp:
             "guid": settings.SMSTO_VERIFY_GUID,
             "recipient": "+" + digits(to_e164),
             "channels": [{"channel": "whatsapp", "priority": 1,
-                          # SMS.to refuses more than 60 s per channel (live
-                          # answer 04-12); our code's own lifetime is ours.
-                          "expiry_time": min(int(settings.AUTH_OTP_TTL_SECONDS),
-                                             SMSTO_MAX_CHANNEL_EXPIRY)}],
+                          # Must match the application's expiry in the
+                          # SMS.to console (60 s refused anything longer,
+                          # 04-12); our code's own lifetime is ours.
+                          "expiry_time": smsto_channel_expiry()}],
         }
         if settings.SMSTO_VERIFY_CUSTOM_CODE:
             payload["code"] = code  # only once SMS.to allows it on the account
@@ -378,9 +387,11 @@ class SmsToVerifyWhatsApp:
         return not settings.SMSTO_VERIFY_CUSTOM_CODE
 
     @staticmethod
-    async def check(message_id: str, code: str) -> Optional[bool]:
+    async def check(message_id: str, code: str):
         """SMS.to's verdict on a code typed by the user: True only on its
-        explicit success; None when SMS.to could not be asked (no answer)."""
+        explicit success; None when SMS.to could not be asked (no answer);
+        SMSTO_EXPIRED when SMS.to's own time for the code is over (06-12: the
+        first code typed after one minute looked like a wrong code)."""
         if not (message_id or "").startswith(SMSTO_VERIFY) or not settings.SMS_TO_API_KEY:
             return None
         vid = message_id[len(SMSTO_VERIFY):]
@@ -395,7 +406,13 @@ class SmsToVerifyWhatsApp:
         if resp.status_code >= 500 or resp.status_code == 429:
             return None
         data = _json(resp)
-        return bool(200 <= resp.status_code < 300 and data.get("success") is True)
+        if 200 <= resp.status_code < 300 and data.get("success") is True:
+            return True
+        errors = data.get("errors") if isinstance(data.get("errors"), dict) else {}
+        said = f"{data.get('message') or ''} {errors.get('message') or ''}".lower()
+        if str(errors.get("code") or "") == "9140" or "expired" in said:
+            return SMSTO_EXPIRED
+        return False
 
     async def send_code(self, *, to_e164: str, code: str, locale: str,
                         callback_url: Optional[str] = None, **_ignored) -> object:

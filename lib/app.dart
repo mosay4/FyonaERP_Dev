@@ -1,3 +1,4 @@
+import 'features/core_business/presentation/providers/remote_business_reset.dart';
 import 'dart:async';
 import 'features/gold/presentation/gold_alerts.dart';
 import 'features/gold/gold_feature.dart';
@@ -43,6 +44,8 @@ class FYONAApp extends ConsumerWidget {
     final locale = ref.watch(localeProvider);
     final router = ref.watch(goRouterProvider);
     AppColors.setLightMode(themeMode == ThemeMode.light);
+    // A reset on another device empties this phone's Business copy.
+    RemoteBusinessReset.bind(<T>(ProviderListenable<T> p) => ref.read(p));
 
     return Listener(
       behavior: HitTestBehavior.translucent,

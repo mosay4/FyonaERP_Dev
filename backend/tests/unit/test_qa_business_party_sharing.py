@@ -142,6 +142,18 @@ async def test_invite_consent_publish_update_and_revoke(engine, monkeypatch, kin
             headers(owner, org, "owner", good_token, sid=other_partner_session),
         ):
             await request("GET", party, denial, 403)
+        # Owner 06-12: an account whose FYONA subscription is over is named as
+        # such; an unknown one is «not on FYONA» — never a branch error.
+        expired = await http.post(f"{base}/lookup", headers=merchant,
+                                  json={"kind": kind, **contact})
+        assert expired.status_code == 409, expired.json()
+        assert expired.json()["detail"]["code"] == "user_subscription_expired"
+        await request("POST", f"{party}/invite", merchant, 400, json=contact)
+        missing = await request("POST", f"{base}/lookup", merchant,
+                                json={"kind": kind, "code": "000001" if code != "000001" else "000002"})
+        assert missing == {"found": False, "message": "هذا المستخدم غير موجود في تطبيق فيونا"}
+        async with maker.begin() as db:
+            section_entitlements.activate(await db.get(Organization, personal_org), "personal", days=2)
         match = await request("POST", f"{base}/lookup", merchant,
                               json={"kind": kind, **contact})
         assert match["found"] is True

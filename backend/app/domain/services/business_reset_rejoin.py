@@ -40,10 +40,17 @@ CREATE TABLE IF NOT EXISTS {TABLE} (
   user_id UUID NOT NULL,
   branch_ids TEXT,
   permissions TEXT NOT NULL DEFAULT '{{}}',
-  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (organization_id, employee_id)
 )
 """
+
+
+def _id(db: AsyncSession, value):
+    """A UUID for a raw query: PostgreSQL takes it as is, SQLite (tests) as text."""
+    if value is None or db.bind.dialect.name == "postgresql":
+        return value
+    return str(value)
 
 
 async def _install(db: AsyncSession) -> None:
@@ -63,7 +70,7 @@ async def remove_all_employees(db: AsyncSession, org: UUID, actor: UUID) -> list
                EmployeeWorkspace.linked_user_id.is_not(None),
                Employee.is_deleted.is_(False)))).all()
     # A new reset replaces what an older one remembered.
-    await db.execute(text(f"DELETE FROM {TABLE} WHERE organization_id = :o"), {"o": org})
+    await db.execute(text(f"DELETE FROM {TABLE} WHERE organization_id = :o"), {"o": _id(db, org)})
     notices = []
     for ws, employee in linked:
         await db.execute(text(f"""
@@ -71,8 +78,8 @@ async def remove_all_employees(db: AsyncSession, org: UUID, actor: UUID) -> list
             VALUES (:o, :e, :u, :b, :p)
             ON CONFLICT (organization_id, employee_id) DO UPDATE
               SET user_id = EXCLUDED.user_id, branch_ids = EXCLUDED.branch_ids,
-                  permissions = EXCLUDED.permissions, created_at = now()
-        """), {"o": org, "e": employee.id, "u": ws.linked_user_id,
+                  permissions = EXCLUDED.permissions, created_at = CURRENT_TIMESTAMP
+        """), {"o": _id(db, org), "e": _id(db, employee.id), "u": _id(db, ws.linked_user_id),
                "b": ws.branch_ids, "p": ws.permissions or "{}"})
         try:
             result = await unlink_employee(db, employee.id, actor)
@@ -105,7 +112,7 @@ async def invite_back(db: AsyncSession, org: UUID, actor: UUID) -> list:
     await _install(db)
     rows = (await db.execute(text(
         f"SELECT employee_id, user_id, branch_ids, permissions, created_at "
-        f"FROM {TABLE} WHERE organization_id = :o"), {"o": org})).all()
+        f"FROM {TABLE} WHERE organization_id = :o"), {"o": _id(db, org)})).all()
     if not rows:
         return []
     active = {str(b) for b in (await db.execute(select(Branch.id).where(
@@ -141,6 +148,6 @@ async def invite_back(db: AsyncSession, org: UUID, actor: UUID) -> list:
         ws.branch_ids = branch_ids
         invitations.append(await _create_invitation(
             db, org, employee, target, actor, ws.permissions, branch_ids))
-    await db.execute(text(f"DELETE FROM {TABLE} WHERE organization_id = :o"), {"o": org})
+    await db.execute(text(f"DELETE FROM {TABLE} WHERE organization_id = :o"), {"o": _id(db, org)})
     await db.flush()
     return invitations

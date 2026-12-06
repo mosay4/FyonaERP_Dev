@@ -11,9 +11,8 @@ import '../../../../core/services/connectivity_service.dart';
 import '../../../../core/utils/document_number.dart';
 import '../../../../shared/providers/current_user_provider.dart';
 import '../../../ai/domain/agent/chat_persistence.dart';
-import '../../../branches/data/branch_api.dart';
 import '../../../branches/data/branch_scope.dart';
-import '../../../../core/utils/app_restart.dart';
+import 'remote_business_reset.dart';
 import '../../data/local_directory/directory_database.dart';
 import '../../data/local_directory/directory_pilot.dart';
 import '../../data/local_directory/directory_scope.dart';
@@ -312,7 +311,7 @@ final _businessSyncRuntimeProvider = Provider.autoDispose<void>((ref) {
     final ack = <String>[];
     final ops = <BusinessSyncDelivery>[];
     var stored = false;
-    var resetByOther = false;
+    BusinessResetNotice? resetByOther;
     for (final item in items) {
       final payload = jsonDecode(
         utf8.decode(base64Decode(item['payload'] as String)),
@@ -343,7 +342,8 @@ final _businessSyncRuntimeProvider = Provider.autoDispose<void>((ref) {
           DocumentSerials.put(const {});
           ack.add(item['id'] as String);
           stored = true;
-          resetByOther = true;
+          final who = (payload as Map)['reset'];
+          resetByOther = BusinessResetNotice.fromJson(who is Map ? who : const {});
         case 'snapshot':
           await local(
             (db) => db.syncApplySnapshot(Map<String, Object?>.from(payload as Map)),
@@ -379,15 +379,12 @@ final _businessSyncRuntimeProvider = Provider.autoDispose<void>((ref) {
     if (ack.isNotEmpty) {
       await send('/ack', {'replica_id': id, 'ids': ack});
     }
-    if (resetByOther) {
+    if (resetByOther != null) {
       // Owner 06-12: no device stays inside a branch after a reset. The
       // reset is acknowledged above (so it never comes again); the branch
-      // choice is forgotten and the app closes and opens fresh.
-      try {
-        await BranchScope.clear();
-        await BranchApi.forgetLocalBranches();
-      } catch (_) {}
-      unawaited(onRemoteBusinessReset());
+      // choice is forgotten, the user is told which device reset, and the
+      // app restarts fresh.
+      unawaited(RemoteBusinessReset.handle(resetByOther, alreadyWiped: true));
       return true;
     }
     if (stored) changed();

@@ -507,7 +507,8 @@ async def _retire(conn: AsyncConnection, org: UUID, rid: UUID) -> None:
 
 async def reset_organization(conn: AsyncConnection, *, org: UUID, user: UUID,
                              replica_id: UUID | None,
-                             now: datetime | None = None) -> int:
+                             now: datetime | None = None,
+                             event: dict | None = None) -> int:
     """The owner reset the whole Business account. Every operation still on
     its way is dropped (it would bring the old data back), and every other
     device of the organization — the owner's other phones and every
@@ -531,7 +532,9 @@ async def reset_organization(conn: AsyncConnection, *, org: UUID, user: UUID,
     await conn.execute(insert(ops).values(
         id=message, organization_id=org, branch_id=None, seq=None, kind="reset",
         replica_id=replica_id or message, actor_user_id=user,
-        payload=json.dumps({"reset_us": at}).encode(), created_us=at,
+        # Which device reset (its name/model only), so the others can say so.
+        payload=json.dumps({"reset_us": at, **({"reset": event} if event else {})}).encode(),
+        created_us=at,
     ))
     await conn.execute(insert(inbox), [{"op_id": message, "replica_id": rid} for rid in targets])
     # They start again from nothing: no copy to ask for.

@@ -974,7 +974,9 @@ async def refresh(body: RefreshIn, request: Request, db: AsyncSession = Depends(
 
 
 # ── Primary-device approvals ──
-APPROVAL_PURPOSES = ("new_device", "password_change")
+APPROVAL_PURPOSES = ("new_device", "password_change", "business_reset")
+# Shown (and their code revealed) on the primary device only.
+PRIMARY_ONLY_APPROVALS = ("password_change", "business_reset")
 
 
 def _device_first(ch: OtpChallenge) -> bool:
@@ -1010,8 +1012,8 @@ async def approvals_pending(request: Request, user_id: UUID = Depends(get_curren
             if (not _device_first(ch) or ch.status_reason == "denied"
                     or ch.device_id == caller.device_id):
                 continue
-            # A password change code is shown on the primary device only.
-            if ch.purpose == "password_change" and not caller.is_primary:
+            # A password change / reset code is shown on the primary device only.
+            if ch.purpose in PRIMARY_ONLY_APPROVALS and not caller.is_primary:
                 continue
             ctx = ch.context or {}
             out.append({
@@ -1039,7 +1041,7 @@ async def approval_code(approval_id: str, body: ProofIn, request: Request,
         ch = await _approval(db, user_id, approval_id)
         if ch.device_id == caller.device_id:
             raise AuthError("approval_not_found", 404)
-        if ch.purpose == "password_change" and not caller.is_primary:
+        if ch.purpose in PRIMARY_ONLY_APPROVALS and not caller.is_primary:
             raise AuthError("approval_not_found", 404)
         code = engine.reveal_code(ch)
         if not code:
@@ -1719,6 +1721,112 @@ async def password_change(body: PasswordChangeIn, request: Request,
                     sign_out_all=body.sign_out_all)
         return {"ok": True, "logout_all": body.sign_out_all,
                 "message_ar": "تم تغيير كلمة المرور", "message_en": "Password changed"}
+    except (AuthError, OtpError) as err:
+        _raise(err)
+
+
+# ── Business account reset: who may do it (owner 06-12) ──
+# «التصفير ما يتم عبر أي جهاز فرعي إلا بعد إرسال رمز التحقق للجهاز الرئيسي أو
+# واتساب للرقم المربوط بالحساب، وإذا كان الجهاز الرئيسي يقدر يصفر مباشرة».
+class BusinessResetCodeIn(BaseModel):
+    channel: str = Field(default="device", pattern="^(device|whatsapp)$")
+
+
+class BusinessResetAuthorizeIn(BaseModel):
+    mode: str = Field(pattern="^(primary|code)$")
+    challenge_id: Optional[str] = None
+    code: Optional[str] = None
+    nonce: Optional[str] = None
+    signature: Optional[str] = None
+
+
+@router.get("/business-reset/options")
+async def business_reset_options(request: Request,
+                                 user_id: UUID = Depends(get_current_user_uuid),
+                                 sid: Optional[UUID] = Depends(get_current_session_id),
+                                 db: AsyncSession = Depends(get_db)):
+    try:
+        caller = await _caller(db, request, user_id, sid)
+        primary = await a2.primary_device(db, user_id)
+        user = await db.get(User, user_id)
+        other_primary = bool(primary is not None and a2.device_is_trusted(primary)
+                             and primary.device_id != caller.device_id)
+        return {
+            "is_primary": bool(caller.is_primary),
+            "primary_name": (primary.custom_name or primary.name or primary.model or "")
+            if other_primary else None,
+            "can_device": other_primary,
+            "can_whatsapp": bool(user and user.phone_e164),
+            "phone_hint": phone_hint(user.phone_e164) if user else None,
+        }
+    except (AuthError, OtpError) as err:
+        _raise(err)
+
+
+@router.post("/business-reset/code")
+async def business_reset_code(body: BusinessResetCodeIn, request: Request,
+                              user_id: UUID = Depends(get_current_user_uuid),
+                              sid: Optional[UUID] = Depends(get_current_session_id),
+                              db: AsyncSession = Depends(get_db)):
+    """A secondary device asks for the reset code: shown on the primary
+    device (free), or sent by WhatsApp to the account's number."""
+    try:
+        caller = await _caller(db, request, user_id, sid)
+        if caller.is_primary:
+            raise OtpError("channel_not_allowed")
+        user = await db.get(User, user_id)
+        if user is None or user.status != "active":
+            raise AuthError("account_inactive", 403)
+        primary = await a2.primary_device(db, user_id)
+        if body.channel == "device" and (
+                primary is None or not a2.device_is_trusted(primary)
+                or primary.device_id == caller.device_id):
+            raise AuthError("no_primary_device", 409)
+        if body.channel == "whatsapp" and not user.phone_e164:
+            raise OtpError("channel_not_allowed")
+        context = {"device": {"name": caller.custom_name or caller.name, "model": caller.model,
+                              "os": caller.os, "os_version": caller.os_version},
+                   "location_hint": await _location_hint(_ip(request))}
+        ch = await engine.start(
+            db, purpose="business_reset", phone_e164=user.phone_e164, channel=body.channel,
+            locale=user.preferred_language or "ar", user_id=user.id, ip=_ip(request),
+            device_id=caller.device_id,
+            idempotency_key=f"bzr:{body.channel}:{caller.device_id}:{int(a2.utcnow().timestamp() // 60)}",
+            payload={"kind": "business_reset", "user_id": str(user.id)},
+            context=context, country=user.phone_country, sms_hash=_sms_hash(request))
+        out = await _otp_started(db, ch, phone_hint(user.phone_e164))
+        if body.channel == "device" and primary is not None:
+            out["primary_name"] = primary.custom_name or primary.name or primary.model or ""
+        return out
+    except (AuthError, OtpError) as err:
+        _raise(err)
+
+
+@router.post("/business-reset/authorize")
+async def business_reset_authorize(body: BusinessResetAuthorizeIn, request: Request,
+                                   user_id: UUID = Depends(get_current_user_uuid),
+                                   sid: Optional[UUID] = Depends(get_current_session_id),
+                                   db: AsyncSession = Depends(get_db)):
+    """Returns a 10-minute grant that /branches/reset-all requires."""
+    from app.domain.services import business_reset_events as resets
+
+    try:
+        caller = await _caller(db, request, user_id, sid)
+        await _proof(db, public_key=caller.public_key, device_id=caller.device_id,
+                     purpose="business_reset", nonce=body.nonce, signature=body.signature)
+        if body.mode == "primary":
+            if not caller.is_primary:
+                raise AuthError("not_primary", 403)
+        else:
+            if not body.challenge_id or not body.code:
+                raise OtpError("otp_invalid")
+            ch, payload, _phone = await engine.verify(
+                db, body.challenge_id, body.code, purposes={"business_reset"})
+            if payload.get("user_id") != str(user_id) or ch.device_id != caller.device_id:
+                raise OtpError("otp_not_found", 404)
+        await db.commit()
+        logger.info("auth2_business_reset_authorized", user_id=str(user_id), mode=body.mode)
+        return {"grant": resets.issue_grant(user_id, caller.device_id, body.mode)}
     except (AuthError, OtpError) as err:
         _raise(err)
 

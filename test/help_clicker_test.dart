@@ -75,37 +75,26 @@ void main() {
   });
 
   group('HelpClicker settings', () {
-    test('defaults ON with 3 seconds and persists changes', () async {
-      SharedPreferences.setMockInitialValues({});
+    test('defaults ON, always 2 seconds, and keeps the on/off choice (owner 06-12)', () async {
+      // An older saved duration is ignored: the long press is fixed at 2 s.
+      SharedPreferences.setMockInitialValues({'help_clicker_seconds_business': 7});
       final container = ProviderContainer();
       addTearDown(container.dispose);
       await Future<void>.delayed(const Duration(milliseconds: 80));
       expect(container.read(helpClickerProvider).enabled, isTrue);
       expect(container.read(helpClickerProvider).seconds, 2);
 
-      await container.read(helpClickerProvider.notifier).setSeconds(5);
       await container.read(helpClickerProvider.notifier).setEnabled(false);
-      expect(container.read(helpClickerProvider).seconds, 5);
       expect(container.read(helpClickerProvider).enabled, isFalse);
+      expect(container.read(helpClickerProvider).seconds, 2);
 
       final sp = await SharedPreferences.getInstance();
-      expect(sp.getInt('help_clicker_seconds_business'), 5);
       expect(sp.getBool('help_clicker_enabled_business'), isFalse);
-    });
-
-    test('seconds are clamped to the allowed range', () async {
-      SharedPreferences.setMockInitialValues({});
-      final container = ProviderContainer();
-      addTearDown(container.dispose);
-      await Future<void>.delayed(const Duration(milliseconds: 80));
-      await container.read(helpClickerProvider.notifier).setSeconds(99);
-      expect(container.read(helpClickerProvider).seconds, 15);
-      await container.read(helpClickerProvider.notifier).setSeconds(0);
-      expect(container.read(helpClickerProvider).seconds, 1);
     });
   });
 
-  group('HelpAllowlist gate', () {    test('curated labels answer anywhere', () {
+  group('HelpAllowlist gate', () {
+    test('curated labels answer anywhere', () {
       expect(
         HelpAllowlist.allows(
             route: '/personal/banks', label: 'حفظ', arabic: true),

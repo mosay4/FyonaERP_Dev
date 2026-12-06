@@ -362,6 +362,12 @@ async def personal_data_stays_on_devices(request, call_next):
     return await _personal_local_guard(request, call_next)
 
 
+async def business_reset_reaches_every_device(request, call_next):
+    from .domain.services.business_reset_events import guard as _reset_guard
+    return await _reset_guard(request, call_next)
+
+
+app.add_middleware(_asgi_layers.guard(business_reset_reaches_every_device))
 app.add_middleware(_asgi_layers.guard(business_data_stays_on_devices))
 app.add_middleware(_asgi_layers.guard(personal_data_stays_on_devices))
 app.add_middleware(_asgi_layers.StripMetricsCors)

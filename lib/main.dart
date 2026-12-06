@@ -97,7 +97,8 @@ Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
     if (notifBody.isNotEmpty) body = notifBody;
     if (isApproval && title.isEmpty && body.isEmpty) {
       title = auth2T(data['kind']?.toString() == 'password_change'
-          ? 'approvalTitlePw' : 'approvalNotifTitle');
+          ? 'approvalTitlePw'
+          : data['kind']?.toString() == 'business_reset' ? 'approvalTitleReset' : 'approvalNotifTitle');
       body = auth2T('approvalNotifBody');
     }
     if (title.isEmpty && body.isEmpty) return;

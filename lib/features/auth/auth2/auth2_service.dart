@@ -22,6 +22,7 @@ abstract final class ProofPurpose {
   static const accountVerify = 'account_verify';
   static const accountDelete = 'account_delete';
   static const passwordChange = 'password_change';
+  static const businessReset = 'business_reset';
 }
 
 class EnrolledDevice {
@@ -220,6 +221,31 @@ class Auth2Service {
   Future<List<TrustedDevice>> devices() => bound(api.devices);
 
   Future<List<PendingApproval>> pendingApprovals() => bound(api.pendingApprovals);
+
+  Future<BusinessResetOptions> businessResetOptions() =>
+      bound(api.businessResetOptions);
+
+  /// A secondary device asks for the reset code: `device` (shown on the
+  /// primary device) or `whatsapp` (to the account's number).
+  Future<OtpChallenge> businessResetCode(String channel) =>
+      bound(() => api.businessResetCode(channel));
+
+  /// The grant /branches/reset-all needs. [mode]: `primary` or `code`.
+  Future<String> businessResetAuthorize({
+    required String mode,
+    String? challengeId,
+    String? code,
+  }) =>
+      bound(() async {
+        final p = await proof(ProofPurpose.businessReset);
+        return api.businessResetAuthorize(
+          mode: mode,
+          challengeId: challengeId,
+          code: code,
+          nonce: p.nonce,
+          signature: p.signature,
+        );
+      });
 
   Future<PasswordChangeOptions> passwordChangeOptions() =>
       bound(api.passwordChangeOptions);

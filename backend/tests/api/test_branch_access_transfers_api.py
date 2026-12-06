@@ -1659,7 +1659,7 @@ async def test_branch_access_all_mode_and_transfer(client, _session_factory):
                           json={"name": f"Barcode dup {bc}", "unit": "قطعة",
                                 "price": 11, "barcode": bc})
     assert r.status_code == 409, r.text
-    detail = r.json()["message"]
+    detail = r.json()["detail"]
     assert detail["code"] == "product_code_conflict"
     assert detail["field"] == "barcode"
     assert detail["product_name"].startswith("Barcode ")
@@ -1675,10 +1675,27 @@ async def test_branch_access_all_mode_and_transfer(client, _session_factory):
                          headers=_h(owner_tok))
     ids = [b["id"] for b in r.json()["data"]["branches"]]
     assert str(b2id) not in ids
-    # factory reset of the whole Business account
+    # The deleted branch's token: «choose a branch» (403 branch_scope_denied,
+    # the app drops it), not «الفرع غير موجود» on every screen (owner 06-12).
+    r = await client.get(f"{API}/products", headers=_h(owner_tok, second_branch_tok))
+    assert r.status_code == 403, r.text
+    assert r.json()["detail"]["code"] == "branch_scope_denied"
+    # factory reset of the whole Business account: refused without the
+    # primary device / code check (owner 06-12), done with its grant
     r = await client.post(f"{API}/branches/reset-all",
                           headers=_h(owner_tok))
+    assert r.status_code == 403, r.text
+    assert r.json()["detail"]["code"] == "reset_not_verified"
+    from app.domain.services import business_reset_events as resets
+    grant = resets.issue_grant(owner_id, "dev-primary", "primary")
+    r = await client.post(f"{API}/branches/reset-all",
+                          headers=_h(owner_tok), json={"grant": grant})
     assert r.status_code == 200, r.text
+    assert r.json()["data"]["reset"]["reset_id"]
+    # A branch token from before the reset is refused with the reset's details.
+    r = await client.get(f"{API}/products", headers=_h(owner_tok, main_branch_tok))
+    assert r.status_code == 409, r.text
+    assert r.json()["detail"]["code"] == "business_reset"
     r = await client.get(f"{API}/branches/manage", headers=_h(owner_tok))
     branches = r.json()["data"]["branches"]
     assert len(branches) == 1 and branches[0]["is_default"] is True

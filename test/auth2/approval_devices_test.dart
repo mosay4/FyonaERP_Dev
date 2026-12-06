@@ -8,6 +8,7 @@ import 'package:fyona_flutter/features/auth/auth2/auth2_api.dart';
 import 'package:fyona_flutter/features/auth/auth2/auth2_models.dart';
 import 'package:fyona_flutter/features/auth/auth2/security/approval_dialog.dart';
 import 'package:fyona_flutter/features/auth/auth2/security/approvals_page.dart';
+import 'package:fyona_flutter/features/auth/auth2/security/business_reset_verify_page.dart';
 import 'package:fyona_flutter/features/auth/auth2/security/change_password_page.dart';
 import 'package:fyona_flutter/features/auth/auth2/security/change_phone_page.dart';
 import 'package:fyona_flutter/features/auth/auth2/security/devices_page.dart';
@@ -360,6 +361,58 @@ void main() {
       await tester.tap(find.byKey(const Key('claim_cancel')));
       await pumpFor(tester);
       expect(api.names(), contains('cancelClaimPrimary'));
+    });
+  });
+
+  group('business reset verification (owner 06-12)', () {
+    testWidgets('secondary device: code from the primary device gives the grant', (tester) async {
+      final api = FakeAuth2Api();
+      const options = BusinessResetOptions(
+          isPrimary: false, canDevice: true, canWhatsapp: true,
+          primaryName: 'S22 Ultra', phoneHint: '7******67');
+      String? grant;
+      await _pumpPage(
+          tester,
+          Builder(
+            builder: (context) => Scaffold(
+              body: Center(
+                child: TextButton(
+                  key: const Key('open'),
+                  onPressed: () async {
+                    grant = await Navigator.of(context).push<String>(MaterialPageRoute(
+                        builder: (_) => const BusinessResetVerifyPage(options: options)));
+                  },
+                  child: const Text('open'),
+                ),
+              ),
+            ),
+          ),
+          api);
+      await tester.tap(find.byKey(const Key('open')));
+      await pumpFor(tester);
+      expect(find.byKey(const Key('reset_code_device')), findsOneWidget);
+      expect(find.byKey(const Key('reset_code_whatsapp')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('reset_code_device')));
+      await pumpFor(tester);
+      expect(api.last('businessResetCode').args['channel'], 'device');
+      await tester.enterText(find.byKey(const Key('otp_input')), api.validCode);
+      await pumpFor(tester);
+      final call = api.last('businessResetAuthorize').args;
+      expect(call['mode'], 'code');
+      expect(call['code'], api.validCode);
+      expect(call['nonce'], isNotNull);
+      expect(grant, 'grant-code');
+    });
+
+    testWidgets('WhatsApp is offered too', (tester) async {
+      final api = FakeAuth2Api();
+      const options = BusinessResetOptions(isPrimary: false, canDevice: false, canWhatsapp: true);
+      await _pumpPage(tester, const BusinessResetVerifyPage(options: options), api);
+      expect(find.byKey(const Key('reset_code_device')), findsNothing);
+      await tester.tap(find.byKey(const Key('reset_code_whatsapp')));
+      await pumpFor(tester);
+      expect(api.last('businessResetCode').args['channel'], 'whatsapp');
+      expect(find.byKey(const Key('otp_input')), findsOneWidget);
     });
   });
 

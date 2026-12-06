@@ -87,7 +87,7 @@ void main() {
       'country': null,
     });
     expect(
-      find.text('لم نعثر على حساب بهذا الرقم المميز، تأكد من صحة الرقم.'),
+      find.text('هذا المستخدم غير موجود في تطبيق فيونا'),
       findsOneWidget,
     );
     expect(code, findsOneWidget);
@@ -101,7 +101,7 @@ void main() {
     expect(country, findsOneWidget);
     expect(tester.widget<TextField>(phone).controller!.text, isEmpty);
     expect(
-      find.text('لم نعثر على حساب بهذا الرقم المميز، تأكد من صحة الرقم.'),
+      find.text('هذا المستخدم غير موجود في تطبيق فيونا'),
       findsNothing,
     );
     await tester.enterText(phone, '123');
@@ -131,7 +131,7 @@ void main() {
       'country': 'YE',
     });
     expect(
-      find.text('ما لقينا حساب بهذا الرقم تأكد من الرقم والدولة.'),
+      find.text('هذا المستخدم غير موجود في تطبيق فيونا'),
       findsOneWidget,
     );
     expect(phone, findsOneWidget);

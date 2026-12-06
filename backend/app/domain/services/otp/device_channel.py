@@ -23,6 +23,7 @@ async def notify_approval(db: AsyncSession, ch: OtpChallenge) -> None:
         select(User.organization_id).where(User.id == ch.user_id))).scalar_one_or_none()
     if org_id is not None:
         pw = ch.purpose == "password_change"
+        reset = ch.purpose == "business_reset"
         event_id = f"login_approval:{ch.id}:{ch.resend_count}"
         exists = (await db.execute(select(AppNotification.id).where(
             AppNotification.organization_id == org_id,
@@ -30,9 +31,12 @@ async def notify_approval(db: AsyncSession, ch: OtpChallenge) -> None:
         if not exists:
             db.add(AppNotification(
                 organization_id=org_id, user_id=ch.user_id, type="warning",
-                title=("طلب تغيير كلمة المرور من جهاز آخر" if pw
+                title=("طلب تصفير حساب الأعمال من جهاز آخر" if reset
+                       else "طلب تغيير كلمة المرور من جهاز آخر" if pw
                        else "محاولة تسجيل دخول من جهاز جديد"),
-                message=("افتح التطبيق على جهازك الرئيسي لعرض رمز تغيير كلمة المرور. "
+                message=("افتح التطبيق على جهازك الرئيسي لعرض رمز تصفير حساب الأعمال. "
+                         "إذا لم تكن أنت، اضغط «ليس أنا» ولا تشارك الرمز." if reset else
+                         "افتح التطبيق على جهازك الرئيسي لعرض رمز تغيير كلمة المرور. "
                          "لا تشارك الرمز مع أي شخص." if pw else
                          "افتح التطبيق على جهازك الموثوق لعرض رمز الموافقة. "
                          "لا تشارك الرمز مع أي شخص."),

@@ -1,3 +1,4 @@
+import '../../features/core_business/presentation/providers/remote_business_reset.dart';
 import '../diagnostics/client_diagnostics.dart';
 import '../../features/gold/data/gold_background.dart';
 import '../../features/gold/gold_feature.dart';
@@ -273,7 +274,8 @@ class FcmService {
     try {
       await _ref.read(notificationServiceProvider).showSecurityNotification(
             title: auth2T(data['kind'] == 'password_change'
-                ? 'approvalTitlePw' : 'approvalNotifTitle'),
+                ? 'approvalTitlePw'
+                : data['kind'] == 'business_reset' ? 'approvalTitleReset' : 'approvalNotifTitle'),
             body: auth2T('approvalNotifBody'),
             payload: approvalRoute(id),
           );
@@ -421,6 +423,12 @@ class FcmService {
         await _onLoginApproval(data);
         return;
       }
+      // The Business account was reset on another device (owner 06-12):
+      // this phone empties its copy now and says which device did it.
+      if ((data['type']?.toString() ?? '') == businessResetEvent) {
+        unawaited(RemoteBusinessReset.handle(BusinessResetNotice.fromJson(data)));
+        return;
+      }
     } catch (_) {}
     final notification = message.notification;
     final data = message.data;
@@ -527,7 +535,13 @@ class FcmService {
     }
   }
 
+  static const String businessResetEvent = 'business_reset';
+
   void _navigate(Map<String, dynamic> data) {
+    if (data['type']?.toString() == businessResetEvent) {
+      unawaited(RemoteBusinessReset.handle(BusinessResetNotice.fromJson(data)));
+      return;
+    }
     final approvalId = data['approval_id']?.toString() ?? '';
     final payload = (data['type']?.toString() == loginApprovalEvent &&
             approvalId.isNotEmpty &&

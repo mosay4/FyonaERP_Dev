@@ -1,3 +1,4 @@
+import 'dart:async';
 import '../privacy/ai_consent.dart';
 import 'dart:io';
 import 'package:dio/dio.dart';
@@ -21,6 +22,7 @@ import '../../features/branches/data/branch_epoch.dart';
 import '../../features/branches/data/branch_scope.dart';
 import '../../features/core_business/data/local_directory/directory_pilot.dart' show DeviceLedgerOrganizations;
 import '../../features/branches/data/branch_revocation.dart';
+import '../../features/core_business/presentation/providers/remote_business_reset.dart';
 import '../../features/auth/auth2/account_verification.dart';
 
 bool _readOnlyDialogOpen = false;
@@ -201,6 +203,16 @@ final dioProvider = Provider<Dio>((ref) {
   // connect timeout (iPhone parity with Android, owner 05-12).
   dio.interceptors.add(const DeviceLedgerGuardInterceptor());
   dio.interceptors.add(OfflineGateInterceptor(connectivity));
+  // Owner 06-12: a branch token from before an account reset on another
+  // device is refused (409 business_reset): empty this copy, say which
+  // device reset, offer the restart.
+  dio.interceptors.add(InterceptorsWrapper(onError: (e, handler) {
+    final notice = e.response?.statusCode == 409
+        ? BusinessResetNotice.fromError(e.response?.data)
+        : null;
+    if (notice != null) unawaited(RemoteBusinessReset.handle(notice));
+    handler.next(e);
+  }));
   if (DirectoryPilotBuild.enabled) {
     dio.options.followRedirects = false;
     dio.interceptors.add(InterceptorsWrapper(onRequest: (request, handler) {

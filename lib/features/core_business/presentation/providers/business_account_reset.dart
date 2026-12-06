@@ -25,7 +25,7 @@ typedef BusinessResetResult = ({int otherDevices, bool backupKept});
 ///    backup starts a new set.
 ///
 /// The caller clears the screens' state afterwards.
-Future<BusinessResetResult> resetBusinessAccount(BackupRead read) async {
+Future<BusinessResetResult> resetBusinessAccount(BackupRead read, {String? grant}) async {
   final scope = read(businessLocalLedgerScopeProvider);
   final store = read(directoryPilotStoreProvider);
   final owner = scope != null && !scope.member;
@@ -44,7 +44,7 @@ Future<BusinessResetResult> resetBusinessAccount(BackupRead read) async {
     }
     replica = await store.withSync(scope, (db) => db.syncReplicaId());
   }
-  final server = await read(branchApiProvider).resetAllBusiness(replicaId: replica);
+  final server = await read(branchApiProvider).resetAllBusiness(replicaId: replica, grant: grant);
   // The branches as the server has them now (the deleted ones gone here too).
   await BranchApi.forgetLocalBranches();
   if (owner) {

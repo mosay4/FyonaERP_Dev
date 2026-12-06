@@ -8,7 +8,6 @@ import '../../../../core/localization/app_localizations.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../di/personal_providers.dart';
 import '../../domain/services/backup_service.dart';
-import 'personal_backup_page.dart';
 
 /// Personal backup (owner, 02-12): the Business backup screen and engine
 /// for the Personal data — this device's FYONA folder and encrypted copies
@@ -63,16 +62,6 @@ class _PersonalBackupHomePageState extends ConsumerState<PersonalBackupHomePage>
         centerTitle: true,
         title: Text(l10n.translate('pbkTitle'),
             style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.w800)),
-        actions: [
-          IconButton(
-            key: const Key('pbk-older'),
-            tooltip: l10n.translate('pbkOlder'),
-            icon: const Icon(Icons.history_rounded),
-            onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute<void>(builder: (_) => const BackupPage()),
-            ),
-          ),
-        ],
       ),
       body: const BusinessBackupHome(kind: BackupKind.personal),
     );

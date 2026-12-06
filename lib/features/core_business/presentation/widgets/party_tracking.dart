@@ -15,6 +15,7 @@ import '../../../employees/presentation/providers/employee_providers.dart';
 import '../../data/local_directory/directory_party.dart';
 import '../../data/local_directory/directory_pilot.dart';
 import '../../data/local_directory/directory_scope.dart';
+import '../../data/local_ledger/business_party_sharing.dart';
 import '../providers/business_party_sharing_provider.dart';
 import 'business_online_gate.dart';
 
@@ -37,10 +38,10 @@ Future<bool> showPartyTrackingDialog(
   if (!await ensureBusinessOnline(context) || !context.mounted) return false;
   if (!sameSelection()) return false;
   final l10n = AppLocalizations.of(context);
-  final localSharing = localParty == null
+  BusinessPartySharing? sharing() => localParty == null
       ? null
       : container.read(localBusinessPartySharingProvider);
-  if (localParty != null && localSharing == null) {
+  if (localParty != null && sharing() == null) {
     showFyonaSnack(
       context,
       l10n.translate('bizPartySharingUnavailable'),
@@ -58,7 +59,7 @@ Future<bool> showPartyTrackingDialog(
       container.read(employeeCanProvider(contactPermission)) &&
       (localParty == null
           ? container.read(directoryPilotAccessProvider) == null
-          : localSharing!.allows(localParty, 'edit'));
+          : sharing()?.allows(localParty, 'edit') == true);
   Map<String, dynamic> contact(String phone, String code, String? country) => {
     if (phone.isNotEmpty) 'phone': phone,
     if (code.isNotEmpty) 'code': code,
@@ -74,7 +75,8 @@ Future<bool> showPartyTrackingDialog(
       partyKind: partyKind,
       lookup: (phone, code, country) => localParty == null
           ? legacy!.lookup(phone: phone, code: code, country: country)
-          : localSharing!.lookup(localParty, contact(phone, code, country)),
+          : (sharing() ?? (throw const DirectoryAccessDenied()))
+              .lookup(localParty, contact(phone, code, country)),
       invite: (phone, code, country) async {
         if (localParty == null) {
           await legacy!.invite(
@@ -85,7 +87,8 @@ Future<bool> showPartyTrackingDialog(
             country: country,
           );
         } else {
-          await localSharing!.invite(localParty, contact(phone, code, country));
+          await (sharing() ?? (throw const DirectoryAccessDenied()))
+              .invite(localParty, contact(phone, code, country));
         }
       },
       l10n: l10n,
@@ -179,8 +182,16 @@ class _TrackingDialogState extends ConsumerState<_TrackingDialog> {
     );
   }
 
+  // A press never does nothing silently (owner 06-12): if this screen's
+  // branch context is gone, say the search could not run.
+  void _stale() => setState(() => _error = t(
+    'تعذر البحث الآن، تأكد من الاتصال وحاول ثانية',
+    'Could not search. Check your connection and retry.',
+  ));
+
   Future<void> _search() async {
-    if (_busy || !widget.current()) return;
+    if (_busy) return;
+    if (!widget.current()) return _stale();
     final value = _digits(_ctrl.text);
     if (!RegExp(_phoneMode ? r'^\d{4,15}$' : r'^\d{6}$').hasMatch(value)) {
       setState(
@@ -202,8 +213,8 @@ class _TrackingDialogState extends ConsumerState<_TrackingDialog> {
       _error = null;
     });
     try {
-      if (!await ensureBusinessOnline(context) || !mounted || !widget.current())
-        return;
+      if (!await ensureBusinessOnline(context) || !mounted) return;
+      if (!widget.current()) return _stale();
       final found = await widget.lookup(
         _phoneMode ? value : '',
         _phoneMode ? '' : value,
@@ -215,12 +226,8 @@ class _TrackingDialogState extends ConsumerState<_TrackingDialog> {
         _query = value;
         if (_found == null) {
           _error = t(
-            _phoneMode
-                ? 'ما لقينا حساب بهذا الرقم تأكد من الرقم والدولة.'
-                : 'لم نعثر على حساب بهذا الرقم المميز، تأكد من صحة الرقم.',
-            _phoneMode
-                ? 'No account found. Check the number and country.'
-                : 'No account found with this public code. Check the code.',
+            'هذا المستخدم غير موجود في تطبيق فيونا',
+            'This user is not on FYONA.',
           );
         }
       });
@@ -232,12 +239,13 @@ class _TrackingDialogState extends ConsumerState<_TrackingDialog> {
   }
 
   Future<void> _confirm() async {
-    if (_busy || _found == null || !widget.current()) return;
+    if (_busy || _found == null) return;
+    if (!widget.current()) return _stale();
 
     setState(() => _busy = true);
     try {
-      if (!await ensureBusinessOnline(context) || !mounted || !widget.current())
-        return;
+      if (!await ensureBusinessOnline(context) || !mounted) return;
+      if (!widget.current()) return _stale();
       await widget.invite(
         _phoneMode ? _query : '',
         _phoneMode ? '' : _query,

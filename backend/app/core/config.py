@@ -241,6 +241,10 @@ class Settings(BaseSettings):
     # account: 403 "Not Authorized to use custom code" on 04-12). False:
     # SMS.to makes the WhatsApp code and confirms it (owner 04-12).
     SMSTO_VERIFY_CUSTOM_CODE: bool = False
+    # How long SMS.to keeps its WhatsApp code (seconds). It must equal the
+    # expiry of the Verify application in the SMS.to console (60 there on
+    # 06-12: a code typed after one minute was refused). Raise both together.
+    SMSTO_VERIFY_EXPIRY_SECONDS: int = 60
     TAWKED_DIAL_CODES: str = "966"
     # Approved WhatsApp authentication template name (set once Meta approves
     # it in the Tawked console); unset = no Saudi WhatsApp, SMS straight away.

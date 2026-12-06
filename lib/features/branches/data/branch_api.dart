@@ -514,8 +514,11 @@ class BranchApi {
 
   /// [replicaId]: this device's Business database (it empties itself; the
   /// server tells every other device of the account to empty its copy).
-  Future<Map<String, dynamic>> resetAllBusiness({String? replicaId}) async {
-    final r = await _client.post('/branches/reset-all', data: {if (replicaId != null) 'replica_id': replicaId});
+  Future<Map<String, dynamic>> resetAllBusiness({String? replicaId, String? grant}) async {
+    final r = await _client.post('/branches/reset-all', data: {
+      if (replicaId != null) 'replica_id': replicaId,
+      if (grant != null) 'grant': grant,
+    });
     return Map<String, dynamic>.from(_data(r) as Map? ?? {});
   }
 

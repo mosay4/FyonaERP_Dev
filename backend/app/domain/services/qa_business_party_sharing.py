@@ -162,6 +162,8 @@ async def invite(db, org, branch, actor, session_id, kind, key, phone, code, cou
         raise ValueError("لا يوجد حساب نشط بهذا الرقم")
     if target.id == actor:
         raise ValueError("لا يمكنك دعوة حسابك")
+    if await links.target_subscription_expired(db, target):
+        raise ValueError(links.TARGET_EXPIRED)
     if previous and previous.status in ("pending", "accepted"):
         if previous.external_user_id == target.id:
             return _info(share, previous)  # Lost response / repeated tap.

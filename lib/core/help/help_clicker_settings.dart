@@ -3,7 +3,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../services/section_scope.dart';
 
-/// Information Clicker preferences: on/off + long-press duration.
+/// Information Clicker preferences: on/off (the long press is a fixed 2 s).
 ///
 /// Stored PER SECTION (personal / business) so changing them in one section
 /// never affects the other. Persisted locally only — never touches
@@ -22,9 +22,7 @@ class HelpClickerSettings {
 
 class HelpClickerNotifier extends Notifier<HelpClickerSettings> {
   static const _kEnabled = 'help_clicker_enabled';
-  static const _kSeconds = 'help_clicker_seconds';
-  static const minSeconds = 1;
-  static const maxSeconds = 15;
+  static const fixedSeconds = 2;
 
   AppSection _section = AppSection.business;
   String _k(String base) => '${base}_${_section.name}';
@@ -40,12 +38,11 @@ class HelpClickerNotifier extends Notifier<HelpClickerSettings> {
     try {
       final sp = await SharedPreferences.getInstance();
       // Section key first, then the legacy global key (migration/back-compat).
-      final seconds =
-          (sp.getInt(_k(_kSeconds)) ?? sp.getInt(_kSeconds) ?? 2)
-              .clamp(minSeconds, maxSeconds);
+      // Owner 06-12: the long press is always 2 seconds (the duration
+      // choice was removed; an older saved choice is ignored).
       state = HelpClickerSettings(
         enabled: sp.getBool(_k(_kEnabled)) ?? sp.getBool(_kEnabled) ?? true,
-        seconds: seconds,
+        seconds: fixedSeconds,
       );
     } catch (_) {}
   }
@@ -55,15 +52,6 @@ class HelpClickerNotifier extends Notifier<HelpClickerSettings> {
     try {
       final sp = await SharedPreferences.getInstance();
       await sp.setBool(_k(_kEnabled), value);
-    } catch (_) {}
-  }
-
-  Future<void> setSeconds(int value) async {
-    final clamped = value.clamp(minSeconds, maxSeconds);
-    state = state.copyWith(seconds: clamped);
-    try {
-      final sp = await SharedPreferences.getInstance();
-      await sp.setInt(_k(_kSeconds), clamped);
     } catch (_) {}
   }
 }

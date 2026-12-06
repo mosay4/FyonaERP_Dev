@@ -309,6 +309,37 @@ class FakeAuth2Api implements Auth2Api {
     return fakeAuthenticated(primary: true);
   }
 
+  BusinessResetOptions resetOptions = const BusinessResetOptions(
+      isPrimary: true, canDevice: false, canWhatsapp: true);
+
+  @override
+  Future<BusinessResetOptions> businessResetOptions() async {
+    calls.add(ApiCall('businessResetOptions', {}));
+    return resetOptions;
+  }
+
+  @override
+  Future<OtpChallenge> businessResetCode(String channel) async {
+    calls.add(ApiCall('businessResetCode', {'channel': channel}));
+    return fakeChallenge(id: 'bzr-1', channel: channel);
+  }
+
+  @override
+  Future<String> businessResetAuthorize({
+    required String mode,
+    String? challengeId,
+    String? code,
+    required String nonce,
+    required String signature,
+  }) async {
+    calls.add(ApiCall('businessResetAuthorize', {
+      'mode': mode, 'challenge_id': challengeId, 'code': code,
+      'nonce': nonce, 'signature': signature,
+    }));
+    if (code != null) _check(code);
+    return 'grant-$mode';
+  }
+
   PasswordChangeOptions pwOptions = const PasswordChangeOptions(
       isPrimary: true, canCode: false, hasPassword: true);
 

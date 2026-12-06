@@ -99,6 +99,23 @@ async def ensure_user_code(db: AsyncSession, user: User) -> str:
     raise RuntimeError("تعذر إنشاء الرقم المميز")
 
 
+TARGET_EXPIRED_CODE = "user_subscription_expired"
+TARGET_EXPIRED = "اشتراك هذا المستخدم في فيونا منتهٍ؛ يجب أن يجدد اشتراكه ثم يمكنك ربطه"
+TARGET_MISSING = "هذا المستخدم غير موجود في تطبيق فيونا"
+
+
+async def target_subscription_expired(db: AsyncSession, user: User) -> bool:
+    """A customer/supplier account is linked only while its FYONA
+    subscription (any section, or the trial) runs (owner 06-12)."""
+    from app.domain.services.section_entitlements import access_snapshot
+
+    org = await db.get(Organization, user.organization_id)
+    if org is None:
+        return True
+    sections = access_snapshot(org)["sections"]
+    return not any(v.get("active") for v in sections.values())
+
+
 async def lookup_user(
     db: AsyncSession, phone: Optional[str], code: Optional[str], country: Optional[str] = None
 ) -> Optional[User]:
@@ -219,7 +236,9 @@ async def _invite_authorized_party(
         raise ValueError("هذا الطرف مرتبط بالفعل")
     target = target or await lookup_user(db, phone, code, country)
     if target is None:
-        raise ValueError("لا يوجد مستخدم بهذا الرقم")
+        raise ValueError(TARGET_MISSING)
+    if await target_subscription_expired(db, target):
+        raise ValueError(TARGET_EXPIRED)
     if link and link.status == "pending" and link.external_user_id == target.id:
         raise ValueError("أُرسلت دعوة بالفعل — بانتظار الموافقة")
     # ONE personal account can be linked to this merchant only ONCE, even if

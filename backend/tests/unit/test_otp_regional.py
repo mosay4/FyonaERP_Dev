@@ -260,6 +260,18 @@ def test_smsto_channel_expiry_never_above_60(monkeypatch):
     assert p["channels"][0]["expiry_time"] == 60  # SMS.to: "cannot be greater than 60"
 
 
+def test_smsto_channel_expiry_follows_the_console_setting(monkeypatch):
+    # Once the Verify application's expiry is raised in the SMS.to console,
+    # the same number in SMSTO_VERIFY_EXPIRY_SECONDS; never above our TTL.
+    monkeypatch.setattr(settings, "SMSTO_VERIFY_GUID", "guid-test-1")
+    monkeypatch.setattr(settings, "AUTH_OTP_TTL_SECONDS", 300)
+    monkeypatch.setattr(settings, "SMSTO_VERIFY_EXPIRY_SECONDS", 300)
+    p = regional.SmsToVerifyWhatsApp.build_payload(UK, "123456", "ar")
+    assert p["channels"][0]["expiry_time"] == 300
+    monkeypatch.setattr(settings, "SMSTO_VERIFY_EXPIRY_SECONDS", 900)
+    assert regional.SmsToVerifyWhatsApp.build_payload(UK, "1", "ar")["channels"][0]["expiry_time"] == 300
+
+
 class TestProviderCodes:
     """Owner 04-12: providers that make and check their own codes (SMS.to
     Verify WhatsApp, Tawked SMS) — FYONA accepts such a code only on the
@@ -278,8 +290,13 @@ class TestProviderCodes:
                 if box["down"]:
                     return httpx.Response(503, json={})
                 body = json.loads(req.content)
+                if box["wa_expired"]:
+                    # SMS.to's real answer (06-12), right code or wrong.
+                    return httpx.Response(400, json={
+                        "success": False, "message": "Verification has expired", "data": [],
+                        "errors": {"code": 9140, "message": "Verification has expired"}})
                 ok = (body.get("id") == "t1" and body.get("password") == self.WA_CODE
-                      and not box["wa_used"] and not box["wa_expired"])
+                      and not box["wa_used"])
                 box["wa_used"] = box["wa_used"] or ok
                 return httpx.Response(200, json={"success": ok,
                                                   "message": "Verified" if ok else "Invalid"})
@@ -354,7 +371,10 @@ class TestProviderCodes:
     async def test_expired_at_smsto_or_at_fyona(self, env, net, codes):
         cid = await self._wa_sent(env, net=net)
         codes["wa_expired"] = True  # SMS.to's own window (60 s) is over
-        assert await self._verify(env, cid, self.WA_CODE) == "otp_invalid_code"
+        # Owner 06-12: said as «expired, resend», not «wrong code», and the
+        # try is not counted against the user.
+        assert await self._verify(env, cid, self.WA_CODE) == "otp_provider_expired"
+        assert (await _ch(env, cid)).attempts == 0
         codes["wa_expired"] = False
         env.clock.advance(settings.AUTH_OTP_TTL_SECONDS + 1)  # FYONA's session is over
         asked = len(self._confirms(net))
