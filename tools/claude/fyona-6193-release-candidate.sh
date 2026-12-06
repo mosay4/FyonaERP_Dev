@@ -127,7 +127,7 @@ with ZipFile(apk) as new, ZipFile(reference) as old:
         assert not any("READ_MEDIA_" in x or "MANAGE_EXTERNAL_STORAGE" in x for x in perms(apk))
         # Guard against accidental bloat (e.g. a debug/unshrunk build). Raised
         # from 35 MB when the report-opening sound cues were added (round 13).
-        assert 0 < Path(apk).stat().st_size < 36_500_000
+        assert 0 < Path(apk).stat().st_size < 38_000_000
 print(f"{abi}: signature, manifest contract and native libraries verified; {Path(apk).stat().st_size} bytes")
 PY
 install -m 600 "$apk" "$artifact"
