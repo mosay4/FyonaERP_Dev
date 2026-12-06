@@ -131,3 +131,12 @@ def test_rate_limit_per_user(client, monkeypatch):
     assert codes[:5] == [200] * 5 and codes[5] == 429
     r = c.get("/api/v1/gold/price")
     assert r.json()["detail"]["code"] == "GOLD_RATE_LIMITED" and r.json()["detail"]["retry_after"] >= 1
+
+
+def test_gold_parked_by_default():
+    """Owner 06-12: Gold Wallet is parked — no routes, no Sara tools."""
+    from app.core.config import settings
+    from app.domain.services import sara_agent_service as smod
+    assert settings.GOLD_FEATURE_ENABLED is False
+    names = {t["function"]["name"] for t in smod.APP_TOOLS}
+    assert not names & smod._GOLD_TOOL_NAMES

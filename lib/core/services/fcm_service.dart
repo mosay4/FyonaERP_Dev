@@ -1,5 +1,6 @@
 import '../diagnostics/client_diagnostics.dart';
 import '../../features/gold/data/gold_background.dart';
+import '../../features/gold/gold_feature.dart';
 import 'dart:async';
 import 'dart:io';
 
@@ -48,13 +49,8 @@ class FcmService {
     try {
       if (Firebase.apps.isNotEmpty) return true;
     } catch (_) {}
-    // Only the iPhone is started here: Android keeps its own decision made
-    // in main() (the Android Directory Pilot build runs without Firebase).
-    try {
-      if (!Platform.isIOS) return false;
-    } catch (_) {
-      return false;
-    }
+    // Started here too when main()'s short background start gave up (both
+    // iPhone and Android: owner 06-12, Android push).
     try {
       await Firebase.initializeApp().timeout(const Duration(seconds: 20));
       return true;
@@ -70,16 +66,17 @@ class FcmService {
 
   String _permission = '';
 
-  /// Where the iPhone's registration stopped, told to the server (no token,
-  /// no personal data) so a failure can be seen and fixed. iPhone only.
+  /// Where the phone's registration stopped, told to the server (no token,
+  /// no personal data) so a failure can be seen and fixed. iPhone and
+  /// Android (owner 06-12).
   void _report(String stage, [String detail = '']) {
-    bool ios;
+    String platform;
     try {
-      ios = Platform.isIOS;
+      platform = Platform.isIOS ? 'ios' : (Platform.isAndroid ? 'android' : '');
     } catch (_) {
-      ios = false;
+      platform = '';
     }
-    if (!ios) return;
+    if (platform.isEmpty) return;
     () async {
       try {
         var version = '';
@@ -90,7 +87,7 @@ class FcmService {
         await _ref.read(apiClientProvider).post(
           ApiEndpoints.pushDiagnostics,
           data: {
-            'platform': 'ios',
+            'platform': platform,
             'stage': stage,
             'detail': detail.length > 120 ? detail.substring(0, 120) : detail,
             'permission': _permission,
@@ -187,7 +184,10 @@ class FcmService {
         // the iPhone). The message id only — never its text.
         _report('received', 'fg ${message.messageId ?? ''}');
         if (message.data['type'] == 'gold_tick') {
-          unawaited(GoldBackground.handlePulse(message.data).catchError((_) => 0));
+          // Gold Wallet parked: a stray market pulse is dropped silently.
+          if (kGoldFeatureEnabled) {
+            unawaited(GoldBackground.handlePulse(message.data).catchError((_) => 0));
+          }
           return;
         }
         _showForeground(message);

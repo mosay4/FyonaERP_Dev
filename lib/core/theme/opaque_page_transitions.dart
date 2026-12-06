@@ -37,10 +37,47 @@ class OpaqueCupertinoPageTransitionsBuilder extends PageTransitionsBuilder {
   }
 }
 
-/// The platform defaults, with only iOS replaced (Android is unchanged).
-PageTransitionsTheme fyonaPageTransitions() => PageTransitionsTheme(
-  builders: {
-    ...const PageTransitionsTheme().builders,
-    TargetPlatform.iOS: const OpaqueCupertinoPageTransitionsBuilder(),
-  },
-);
+/// Android: the same fix (owner, 06-12: opening a bank card from the home
+/// screen showed the home page and the bank page on top of each other for a
+/// moment, «the same problem the iPhone had»). Android's default animation
+/// is kept; only the page's own background colour is painted under it.
+class OpaqueAndroidPageTransitionsBuilder extends PageTransitionsBuilder {
+  const OpaqueAndroidPageTransitionsBuilder(this.inner);
+
+  final PageTransitionsBuilder inner;
+
+  @override
+  Widget buildTransitions<T>(
+    PageRoute<T> route,
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) {
+    return inner.buildTransitions<T>(
+      route,
+      context,
+      animation,
+      secondaryAnimation,
+      ColoredBox(
+        color: Theme.of(context).scaffoldBackgroundColor,
+        child: child,
+      ),
+    );
+  }
+}
+
+/// The platform defaults, with iOS and Android painted opaque (the
+/// animations themselves are unchanged).
+PageTransitionsTheme fyonaPageTransitions() {
+  const defaults = PageTransitionsTheme();
+  return PageTransitionsTheme(
+    builders: {
+      ...defaults.builders,
+      TargetPlatform.iOS: const OpaqueCupertinoPageTransitionsBuilder(),
+      TargetPlatform.android: OpaqueAndroidPageTransitionsBuilder(
+        defaults.builders[TargetPlatform.android] ?? const ZoomPageTransitionsBuilder(),
+      ),
+    },
+  );
+}

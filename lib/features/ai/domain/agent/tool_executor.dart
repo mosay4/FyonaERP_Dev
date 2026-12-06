@@ -11,6 +11,7 @@ import 'sara_currency_names.dart';
 import 'param_normalizer.dart';
 import 'sara_money.dart';
 import '../../../gold/data/gold_sara_tools.dart';
+import '../../../gold/gold_feature.dart';
 import 'verification_gateway.dart';
 import 'sara_personal_extra_tools.dart';
 import '../../../personal/data/merchant_api.dart';
@@ -398,7 +399,7 @@ class ToolExecutor {
   }
 
   Future<ToolExecutionResult> _executeTool(String name, Map<String, dynamic> p) async {
-    if (GoldSaraTools.all.contains(name)) {
+    if (kGoldFeatureEnabled && GoldSaraTools.all.contains(name)) {
       final gold = _gold;
       if (gold == null) {
         return ToolExecutionResult(tool: name, success: false,

@@ -1,3 +1,4 @@
+import '../../features/gold/gold_feature.dart';
 import '../../features/workspace/presentation/workspace_providers.dart';
 import 'dart:io';
 import 'package:flutter/material.dart';
@@ -67,7 +68,7 @@ class _AppDrawerState extends ConsumerState<AppDrawer> {
       });
     }
     // First time the side menu opens in Personal: the Gold Wallet button.
-    if (widget.currentRoute.startsWith('/personal')) {
+    if (kGoldFeatureEnabled && widget.currentRoute.startsWith('/personal')) {
       afterFirstFrame(() {
         if (mounted) FyonaTours.gold(context);
       });
@@ -115,7 +116,7 @@ class _AppDrawerState extends ConsumerState<AppDrawer> {
                 children: [
                   // First action in BOTH sections: switch account/section.
                   _buildModeToggle(),
-                  if (widget.currentRoute.startsWith('/personal'))
+                  if (kGoldFeatureEnabled && widget.currentRoute.startsWith('/personal'))
                     TourAnchor(id: 'drawer.gold', child: _buildGoldWalletItem()),
 
                   if (_shouldShowEmployment()) _buildJobRequestsItem(),

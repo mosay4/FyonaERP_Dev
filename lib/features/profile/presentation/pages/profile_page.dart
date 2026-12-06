@@ -1,3 +1,4 @@
+import '../../../../core/utils/app_restart.dart';
 import 'package:fyona_flutter/features/subscription/presentation/widgets/apple_store_section.dart' show fyonaPrivacyUrl;
 import 'package:url_launcher/url_launcher.dart';
 import '../../../workspace/presentation/workspace_profile_tile.dart';
@@ -4104,15 +4105,10 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
   /// True cold restart: asks Android to relaunch the app, then kills the
   /// process. The app closes AND starts again by itself with a fresh
   /// engine, landing the user on the freshly-reset data.
-  static Future<void> _restartApp() async {
-    try {
-      await const MethodChannel(
-        'com.fyona.erp/alarm_native',
-      ).invokeMethod('restartApp');
-    } catch (_) {
-      SystemNavigator.pop();
-    }
-  }
+  ///
+  /// iPhone (owner, 06-12: «the button does not press»): iOS ignored the old
+  /// path, so the button did nothing; see [restartFyonaApp].
+  static Future<void> _restartApp() => restartFyonaApp();
 
   Future<void> _performReset() async {
     if (!mounted) return;

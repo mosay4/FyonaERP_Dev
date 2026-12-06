@@ -1,7 +1,9 @@
 // iPhone «pages on top of each other» (owner 05-12): transparent pages slid
 // over each other with the Cupertino transition and the lower one showed
-// through. Each page now paints the theme background under itself on iOS;
-// Android keeps its own default transition. Tab switches stay instant.
+// through. Each page now paints the theme background under itself on iOS,
+// and on Android too (owner 06-12: a bank card opened from the home screen
+// showed both pages); each platform keeps its own animation. Tab switches
+// stay instant.
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -21,12 +23,14 @@ class _GlassPage extends StatelessWidget {
 }
 
 void main() {
-  test('iOS uses the opaque builder, Android keeps the default', () {
+  test('iOS and Android use the opaque builders, Android keeps its animation', () {
     for (final theme in [AppTheme.darkTheme, AppTheme.lightTheme]) {
       final builders = theme.pageTransitionsTheme.builders;
       expect(builders[TargetPlatform.iOS], isA<OpaqueCupertinoPageTransitionsBuilder>());
+      final android = builders[TargetPlatform.android];
+      expect(android, isA<OpaqueAndroidPageTransitionsBuilder>());
       expect(
-        builders[TargetPlatform.android].runtimeType,
+        (android as OpaqueAndroidPageTransitionsBuilder).inner.runtimeType,
         const PageTransitionsTheme().builders[TargetPlatform.android].runtimeType,
       );
     }
@@ -53,9 +57,7 @@ void main() {
             (w) => w is ColoredBox && w.color == theme.scaffoldBackgroundColor,
           ),
         );
-        if (platform == TargetPlatform.iOS) {
-          expect(backdrop, findsWidgets, reason: 'the upper page hides the lower one');
-        }
+        expect(backdrop, findsWidgets, reason: 'the upper page hides the lower one');
         await tester.pumpAndSettle();
         expect(find.text('upper'), findsOneWidget);
         expect(find.text('lower'), findsNothing); // opaque route: lower not painted

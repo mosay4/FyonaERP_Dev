@@ -171,11 +171,18 @@ _NODE_TYPE = {"type": "string", "enum": ["income", "expense", "asset", "investme
               "description": "نوع البند"}
 
 
+_GOLD_TOOL_NAMES = frozenset({"get_gold_wallet", "add_gold", "sell_gold"})
+
+
 def _device_tools(specs):
     """Compact schemas for device-executed Personal tools: (name,
     description, {param: description-or-schema}, required)."""
     out = []
     for name, desc, props, required in specs:
+        # Gold Wallet is parked (owner 06-12): its tools stay in the code but
+        # are never offered while GOLD_FEATURE_ENABLED is off.
+        if name in _GOLD_TOOL_NAMES and not settings.GOLD_FEATURE_ENABLED:
+            continue
         out.append({"type": "function", "function": {
             "name": name, "description": desc,
             "parameters": {"type": "object", "properties": {
@@ -1375,7 +1382,8 @@ def _build_prompt_en(
         "- create_recurring: create a recurring transaction (name + amount + currency + type + recurrence + optional: category/notes)",
         "- update_recurring: update an existing recurring transaction (recurring_id + required fields)",
         "- delete_recurring: delete a recurring transaction (recurring_id) — list first and ask for confirmation by name",
-        "- Gold Wallet (Personal, /personal/gold): get_gold_wallet shows the user's gold, value and gram price with its status; if the status is not live say it is the last saved price and its time. add_gold / sell_gold record a buy or a sale (karat + grams; price optional = current price) behind the confirmation card; a sale above the grams held is refused. The making charge is a cost, never profit. For buy/sell advice say the Gold Wallet's «Ask Sara» answers from the analysis engine; never invent a forecast or a confidence.",
+        # Gold Wallet is parked (owner 06-12): only described when GOLD_FEATURE_ENABLED.
+        *(["- Gold Wallet (Personal, /personal/gold): get_gold_wallet shows the user's gold, value and gram price with its status; if the status is not live say it is the last saved price and its time. add_gold / sell_gold record a buy or a sale (karat + grams; price optional = current price) behind the confirmation card; a sale above the grams held is refused. The making charge is a cost, never profit. For buy/sell advice say the Gold Wallet's «Ask Sara» answers from the analysis engine; never invent a forecast or a confidence."] if settings.GOLD_FEATURE_ENABLED else []),
         "",
         "Currency management (very important):",
         "Currencies in the app are managed through bank accounts — they are NOT independent entities.",
@@ -1752,7 +1760,8 @@ def _build_prompt_ar(
         "- create_recurring: لإنشاء معاملة متكررة (اسم + مبلغ + عملة + نوع + تكرار + اختياري: فئة/ملاحظات)",
         "- update_recurring: لتحديث معاملة موجودة (recurring_id + الحقول المطلوبة)",
         "- delete_recurring: لحذف معاملة متكررة (recurring_id) — اعرض القائمة أولاً واطلب التأكيد بالاسم",
-        "- محفظة الذهب (الشخصي، /personal/gold): get_gold_wallet يعرض ذهب المستخدم وقيمته وسعر الجرام مع حالة السعر؛ إذا لم يكن مباشراً فقل إنه آخر سعر محفوظ مع وقته. add_gold / sell_gold لتسجيل شراء أو بيع (العيار + الوزن؛ السعر اختياري = السعر الحالي) بكرت تأكيد، والبيع فوق ما يملكه مرفوض. المصنعية تكلفة وليست ربحاً. لنصيحة البيع والشراء وجّه إلى «اسأل سارة» داخل محفظة الذهب لأنها من محرك التحليل؛ لا تخترع توقعاً أو نسبة ثقة.",
+        # Gold Wallet is parked (owner 06-12): only described when GOLD_FEATURE_ENABLED.
+        *(["- محفظة الذهب (الشخصي، /personal/gold): get_gold_wallet يعرض ذهب المستخدم وقيمته وسعر الجرام مع حالة السعر؛ إذا لم يكن مباشراً فقل إنه آخر سعر محفوظ مع وقته. add_gold / sell_gold لتسجيل شراء أو بيع (العيار + الوزن؛ السعر اختياري = السعر الحالي) بكرت تأكيد، والبيع فوق ما يملكه مرفوض. المصنعية تكلفة وليست ربحاً. لنصيحة البيع والشراء وجّه إلى «اسأل سارة» داخل محفظة الذهب لأنها من محرك التحليل؛ لا تخترع توقعاً أو نسبة ثقة."] if settings.GOLD_FEATURE_ENABLED else []),
         "",
         "إدارة العملات (مهم جداً):",
         "العملات في التطبيق تُدار عبر الحسابات البنكية — ليست كيانات مستقلة.",

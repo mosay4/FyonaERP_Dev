@@ -18,6 +18,7 @@ from ...domain.services import branch_access_service as access
 from ...domain.services import branch_lifecycle_service as lifecycle
 from ...domain.services import branch_service as svc
 from ...domain.services import branch_transfer_service as transfers
+from ...domain.services import business_reset_rejoin as rejoin
 
 async def _employee_transfer_access(request: Request,
     org_id: Optional[str] = Depends(get_current_org_id_optional), user_id: UUID = Depends(get_current_user_uuid),
@@ -358,9 +359,13 @@ async def reset_all_business(
         except ValueError as e:
             await db.rollback()
             raise HTTPException(status_code=400, detail=str(e))
+        # Every employee leaves for good (owner 06-12); a restore invites
+        # them back with a new job request.
+        notices = await rejoin.remove_all_employees(db, UUID(org_id), user_id)
         await db.commit()
         from app.core import relay_wake
         await relay_wake.notify(relay_wake.business_key(org_id))
+        await _push_reset_notices(db, notices)
         return ok({**svc.branch_dict(branch), "devices_told": told}, "تم تصفير حساب الأعمال بالكامل")
     org = (await db.execute(select(Organization).where(
         Organization.id == UUID(org_id)))).scalar_one_or_none()
@@ -370,8 +375,23 @@ async def reset_all_business(
     except ValueError as e:
         await db.rollback()
         raise HTTPException(status_code=400, detail=str(e))
+    notices = await rejoin.remove_all_employees(db, UUID(org_id), user_id)
     await db.commit()
+    await _push_reset_notices(db, notices)
     return ok(svc.branch_dict(branch), "تم تصفير حساب الأعمال بالكامل")
+
+
+async def _push_reset_notices(db: AsyncSession, notices: list) -> None:
+    """Tells each removed employee's phone right away (best effort)."""
+    from ...domain.services.push_service import notify_user
+    for notice in notices:
+        for recipient in notice.get("recipient_ids", []):
+            try:
+                await notify_user(db, user_id=UUID(recipient), title=notice["title"],
+                                  body=notice["message"], action="open_screen",
+                                  action_payload="notifications")
+            except Exception:
+                pass
 
 
 class RestoredBranch(BaseModel):
@@ -388,6 +408,7 @@ class RestoreBranchesIn(BaseModel):
 @router.post("/restore-device-branches", summary="إرجاع فروع الجهاز من نسخة احتياطية")
 async def restore_device_branches(
     body: RestoreBranchesIn,
+    request: Request,
     org_id: str = Depends(get_current_org_id),
     user_id: UUID = Depends(get_current_user_uuid),
     db: AsyncSession = Depends(get_db),
@@ -432,8 +453,17 @@ async def restore_device_branches(
                 VALUES (:organization, :account, :branch, :slot) ON CONFLICT DO NOTHING
             """), params)
         restored.append(str(b.id))
+    # The employees the last reset removed get a new job request (owner 06-12).
+    invitations = await rejoin.invite_back(db, org, owner.id)
     await db.commit()
-    return ok({"branches": restored})
+    if invitations:
+        from .employees import _push_invitation
+        for invitation in invitations:
+            try:
+                await _push_invitation(db, invitation, base_url=str(request.base_url))
+            except Exception:
+                pass
+    return ok({"branches": restored, "employees_invited": len(invitations)})
 
 
 @router.post("/{branch_id}/image", summary="تحديث صورة الفرع")

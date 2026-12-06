@@ -1,7 +1,7 @@
 import 'package:fyona_flutter/features/subscription/presentation/providers/apple_iap_provider.dart';
 import 'features/gold/data/gold_background.dart';
+import 'features/gold/gold_feature.dart';
 import 'dart:async';
-import 'dart:io' show Platform;
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:dio/dio.dart';
@@ -65,9 +65,12 @@ Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
   // Gold Wallet market pulse: the phone decides its own alerts (silent
   // otherwise). Market data only; nothing about the user is in it.
   if ((message.data['type']?.toString() ?? '') == 'gold_tick') {
-    try {
-      await GoldBackground.handlePulse(message.data);
-    } catch (_) {}
+    // Gold Wallet parked (owner 06-12): a stray pulse wakes nothing.
+    if (kGoldFeatureEnabled) {
+      try {
+        await GoldBackground.handlePulse(message.data);
+      } catch (_) {}
+    }
     return;
   }
   try {
@@ -320,17 +323,11 @@ Future<void> main() async {
   }));
 }
 
-/// Firebase (push) runs in every build except the Android Directory Pilot
-/// build, which stays as it was. iPhone builds always use Firebase
-/// (project fyonaerp, GoogleService-Info.plist) for FCM/APNs (owner 05-12).
-bool get _pushEnabled {
-  if (!DirectoryPilotBuild.enabled) return true;
-  try {
-    return Platform.isIOS;
-  } catch (_) {
-    return false;
-  }
-}
+/// Firebase (push) runs in every build. The Android Directory Pilot build
+/// used to skip it, so Android phones never registered for push: alerts
+/// came only from the in-app poll (late, and never with the app closed —
+/// owner 06-12). Its package is in google-services.json (project fyonaerp).
+bool get _pushEnabled => true;
 
 /// Best-effort Firebase init in background — never stalls startup.
 /// Background handler is already registered synchronously in main().

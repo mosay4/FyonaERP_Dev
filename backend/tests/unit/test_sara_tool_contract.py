@@ -101,7 +101,11 @@ def test_pended_schemas_match_flutter_contract():
     # (registry names + requiredness) — otherwise the device silently drops
     # them at checkCompletion.
     cmod = _contract_mod()
+    smod = _svc_mod()
     for tool_id in cmod.PENDING_MUTATION_TOOLS:
+        # Gold Wallet is parked (GOLD_FEATURE_ENABLED off): not offered to Sara.
+        if tool_id in smod._GOLD_TOOL_NAMES and not smod.settings.GOLD_FEATURE_ENABLED:
+            continue
         entry = cmod.get_tool(tool_id)
         req, _ = _backend_schema(tool_id)
         assert req == set(entry["required"]), tool_id

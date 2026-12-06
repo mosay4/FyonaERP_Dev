@@ -1,3 +1,4 @@
+import '../../../gold/gold_feature.dart';
 import '../../../workspace/domain/workspace_features.dart';
 import '../../../../core/help/help_content.dart';
 
@@ -101,6 +102,7 @@ class SaraScreenCatalog {
   }
 
   static const List<Map<String, String>> _extrasAr = [
+    if (kGoldFeatureEnabled)
     {
       'route': '/personal/gold',
       'title': 'محفظة الذهب',
@@ -256,6 +258,7 @@ class SaraScreenCatalog {
   ];
 
   static const List<Map<String, String>> _extrasEn = [
+    if (kGoldFeatureEnabled)
     {
       'route': '/personal/gold',
       'title': 'Gold Wallet',

@@ -1,6 +1,7 @@
 // Personal Sara in the Gold Wallet (owner, 05-12 e): the same device file
 // and the same rules as the buttons; a sale above the grams held is refused;
 // a saved price is reported as saved, never as live; nothing while it is off.
+import 'package:fyona_flutter/features/gold/gold_feature.dart';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -94,5 +95,10 @@ void main() {
     expect(def('add_gold').requiresConfirmation, isTrue);
     expect(def('sell_gold').requiresConfirmation, isTrue);
     expect(def('get_gold_wallet').requiresConfirmation, isFalse);
-  });
+  }, skip: kGoldFeatureEnabled ? false : 'Gold Wallet parked (run with --dart-define=FYONA_GOLD=true)');
+
+  test('parked: Sara is not offered any gold tool', () {
+    final names = AgentToolRegistry.tools.map((t) => t.name).toSet();
+    expect(names.intersection(GoldSaraTools.all.toSet()), isEmpty);
+  }, skip: kGoldFeatureEnabled ? 'Gold Wallet enabled in this build' : false);
 }

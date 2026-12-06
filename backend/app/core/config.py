@@ -273,6 +273,9 @@ class Settings(BaseSettings):
     APPLE_PRIVATE_KEY_PATH: Optional[str] = None
 
     # ── Gold Wallet service (localhost, standalone process: backend/gold) ──
+    # Parked (owner 06-12): off = no /gold routes, no Sara gold tools. Code kept;
+    # set GOLD_FEATURE_ENABLED=true (and rebuild the app with FYONA_GOLD=true) to bring it back.
+    GOLD_FEATURE_ENABLED: bool = False
     GOLD_SERVICE_URL: str = "http://127.0.0.1:18995"
     GOLD_SERVICE_TIMEOUT_S: float = 8.0
     GOLD_RATE_LIMIT_PER_MIN: int = 60

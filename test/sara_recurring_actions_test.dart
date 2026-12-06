@@ -1,3 +1,4 @@
+import 'package:fyona_flutter/features/gold/gold_feature.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'package:dio/dio.dart';
@@ -110,6 +111,9 @@ void main() {
       final flutterIds = (c['tools'] as List)
           .where((t) => (t as Map)['owner'] == 'flutter' || (t as Map)['owner'] == 'dual')
           .map((t) => (t as Map)['tool_id'] as String)
+          // Gold Wallet parked (owner 06-12): registered only with FYONA_GOLD.
+          .where((id) => kGoldFeatureEnabled ||
+              !const {'get_gold_wallet', 'add_gold', 'sell_gold'}.contains(id))
           .toSet();
       final regIds = AgentToolRegistry.tools.map((t) => t.name).toSet();
       expect(regIds, flutterIds);

@@ -145,6 +145,7 @@ import '../../features/personal/presentation/pages/personal_transactions_page.da
 import '../../features/personal/presentation/pages/sara_quick_add_page.dart';
 import '../../features/personal/presentation/pages/reports/personal_reports_page.dart';
 import '../../features/gold/presentation/gold_wallet_page.dart';
+import '../../features/gold/gold_feature.dart';
 import '../../features/personal/presentation/pages/reports/personal_report_view_page.dart';
 import '../../features/personal/presentation/pages/personal_ai_page.dart';
 import '../../features/personal/presentation/pages/widgets/home_header.dart';
@@ -1578,6 +1579,7 @@ final goRouterProvider = Provider<GoRouter>((ref) {
             name: 'personalReports',
             builder: (_, _) => const PersonalReportsPage(),
           ),
+          if (kGoldFeatureEnabled)
           GoRoute(
             path: RouteNames.personalGold,
             name: 'personalGold',

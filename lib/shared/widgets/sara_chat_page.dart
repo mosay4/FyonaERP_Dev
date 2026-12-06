@@ -1,5 +1,6 @@
 import '../../features/workspace/domain/workspace_sara.dart';
 import '../../features/gold/data/gold_sara_tools.dart';
+import '../../features/gold/gold_feature.dart';
 import '../../features/gold/domain/gold_models.dart';
 import '../../features/gold/presentation/gold_providers.dart';
 import '../../features/workspace/presentation/workspace_providers.dart';
@@ -496,7 +497,7 @@ class _SaraChatPageState extends ConsumerState<SaraChatPage> with TickerProvider
     } catch (_) {}
     // Gold Wallet (Personal): same device file and rules as its buttons.
     final goldContainer = container;
-    final gold = goldContainer == null
+    final gold = !kGoldFeatureEnabled || goldContainer == null
         ? null
         : GoldSaraTools(
             enabled: () => goldContainer.read(goldEnabledProvider),
