@@ -302,7 +302,10 @@ jobs:
           FYONA_DIRECTORY_PILOT_HTTPS: '1'
         run: >-
           flutter build apk --release --target-platform android-arm64 $QA_DEFINES
+          --obfuscate --split-debug-info=build/symbols
           --dart-define=FYONA_DIRECTORY_SETUP_URL=https://qa.fyonacompany.com:18443/api/v1
+      - name: Reverse engineering — obfuscated, not debuggable, no backup, no secrets
+        run: python3 tools/redteam/binary_audit.py android build/app/outputs/flutter-apk/app-release.apk
       - name: Store compliance — no broad media/storage permissions
         run: bash tools/ci/check_android_permissions.sh build/app/outputs/flutter-apk/app-release.apk
       - name: Size gate (< 38,000,000 bytes, same as the release guard)
