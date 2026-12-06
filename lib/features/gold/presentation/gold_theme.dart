@@ -4,6 +4,8 @@ import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart' as intl;
 
+import 'gold_sounds.dart';
+
 /// FYONA GOLD identity: burgundy with gold accents, readable in the black and
 /// the white themes alike.
 abstract final class GoldTheme {
@@ -187,7 +189,7 @@ abstract final class GoldSfx {
     try {
       final p = _p ??= AudioPlayer();
       await p.stop();
-      await p.play(AssetSource('audio/gold_$name.wav'), volume: .7);
+      await p.play(DeviceFileSource(await GoldSounds.file(name)), volume: .7);
     } catch (_) {}
   }
 }

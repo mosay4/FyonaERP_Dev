@@ -1,4 +1,4 @@
-"""Synthesizes the Gold Wallet sounds (no third-party audio, no licences):
+"""Synthesizes the Gold Wallet NOTIFICATION sounds (no third-party audio, no licences):
 bell-like partials with soft attack and exponential decay.
 Run: python3 tools/gold/make_sounds.py  (writes assets/audio/gold_*.wav and
 the Android/iOS notification copies)."""
@@ -49,12 +49,12 @@ def render(parts, length):
     return [x * gain for x in buf]
 
 
-def write(path, samples):
+def write(path, samples, rate=None):
     path.parent.mkdir(parents=True, exist_ok=True)
     with wave.open(str(path), "wb") as w:
         w.setnchannels(1)
         w.setsampwidth(1)
-        w.setframerate(RATE)
+        w.setframerate(rate or RATE)
         rnd = random.Random(7)
         w.writeframes(bytes(
             max(0, min(255, int(round(128 + max(-1, min(1, s)) * 127 + rnd.random() - rnd.random()))))
@@ -77,10 +77,20 @@ SOUNDS = {
 }
 
 if __name__ == "__main__":
+    # In-app sounds are synthesised on the device (gold_sounds.dart); only
+    # the OS notification sounds ship as files. Android (counts toward the
+    # APK size gate): 8 kHz 8-bit, first 0.6 s. iOS: as rendered.
     root = Path(__file__).resolve().parents[2]
     for name, s in SOUNDS.items():
-        write(root / "assets/audio" / f"{name}.wav", s)
-        if name != "gold_open":
-            write(root / "android/app/src/main/res/raw" / f"{name}.wav", s)
-            write(root / "ios/Runner" / f"{name}.wav", s)
-    print("ok", list(SOUNDS))
+        if name == "gold_open":
+            continue
+        write(root / "ios/Runner" / f"{name}.wav", s)
+        step = RATE // 8000
+        head = s[: int(0.6 * RATE)]
+        # Average each pair: a crude low-pass so high partials don't alias.
+        short = [sum(head[i:i + step]) / step for i in range(0, len(head) - step + 1, step)]
+        fade = int(0.08 * 8000)
+        for i in range(fade):
+            short[-1 - i] *= i / fade
+        write(root / "android/app/src/main/res/raw" / f"{name}.wav", short, rate=8000)
+    print("ok", [n for n in SOUNDS if n != "gold_open"])
