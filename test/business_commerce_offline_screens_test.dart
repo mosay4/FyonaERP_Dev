@@ -1250,6 +1250,40 @@ void main() {
   );
 
   test(
+    'cash is created when the device ledger opens after the home screen',
+    () async {
+      // Owner 06-12: first launch showed one SAR cash card, then «no bank
+      // accounts». The warm-up ran before the ledger opened (server path)
+      // and never ran again. It re-runs when the ledger opens.
+      final lab = _Round();
+      await lab.setup();
+      addTearDown(lab.dispose);
+      // The branch claim without the device ledger yet (it arrives later).
+      await _select(ledger: false);
+      final c = lab.container;
+      final auth = c.read(authProvider.notifier) as _SignedIn;
+      c.read(branchEpochProvider.notifier).state++;
+      final keep = c.listen(localCashWarmupProvider, (_, _) {});
+      addTearDown(keep.close);
+      expect(c.read(localBusinessBankingProvider), isNull);
+      await c.read(localCashWarmupProvider.future);
+      // The signed ledger claim arrives with the account refresh: the device
+      // ledger opens without a branch switch (no epoch change).
+      await _select(ledger: true);
+      auth.setUser(_owner);
+      expect(c.read(localBusinessBankingProvider), isNotNull);
+      await lab.rememberAccess();
+      expect(await c.read(localCashWarmupProvider.future), isTrue);
+      final accounts = await c.read(localBusinessBankingProvider)!.accounts();
+      expect(
+        accounts.where((a) => a['bank_name'] == 'كاش' && a['currency'] == _currency),
+        hasLength(1),
+      );
+    },
+    skip: !_enabled,
+  );
+
+  test(
     'a branch born offline opens its ledger with the account grant',
     () async {
       final lab = _Round();

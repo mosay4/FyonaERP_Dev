@@ -93,6 +93,32 @@ _AUTH2_RELAXED = (
 )
 
 
+# Owner, 06-12: linking a customer/supplier or an employee got «too many
+# requests» because the app's own background sync (relay pulls, controls,
+# unread counters) filled the same per-device bucket. Background sync and
+# the linking screens now each have their own bucket (signed-in only), so
+# neither can starve the other or any other screen.
+_SYNC_PREFIXES = (
+    "/api/v1/personal-relay/",
+    "/api/v1/business-relay/",
+    "/api/v1/peer-relay/",
+    "/api/v1/controls",
+    "/api/v1/notifications/unread-count",
+    "/api/v1/debt-notifications/unread",
+    "/api/v1/subscription/status",
+    "/api/v1/chat/presence",
+    "/api/v1/push/",
+    "/api/v1/business/media-transit",
+    "/api/v1/business/project-settings",
+    "/api/v1/local-migration/status",
+)
+_LINK_PREFIXES = (
+    "/api/v1/business/party-sharing/",
+    "/api/v1/merchant-links",
+    "/api/v1/employees",
+)
+
+
 class RateLimitMiddleware:
     """ASGI middleware enforcing per-IP and per-user request limits.
 
@@ -123,6 +149,8 @@ class RateLimitMiddleware:
         backup_path_prefixes: Tuple[str, ...] = ("/api/v1/business-storage/", "/api/v1/storage/"),
         backup_per_ip: int = 300,
         backup_per_user: int = 300,
+        sync_per_user: int = 900,
+        link_per_user: int = 300,
     ):
         self.app = app
         self.exempt_paths = exempt_paths
@@ -139,6 +167,10 @@ class RateLimitMiddleware:
         self.backup_prefixes = backup_path_prefixes
         self.backup_ip = RateLimiter(backup_per_ip, window_seconds, f"{key_prefix}_bk_ip")
         self.backup_user = RateLimiter(backup_per_user, window_seconds, f"{key_prefix}_bk_user")
+        self.sync_ip = RateLimiter(sync_per_user, window_seconds, f"{key_prefix}_sync_ip")
+        self.sync_user = RateLimiter(sync_per_user, window_seconds, f"{key_prefix}_sync_user")
+        self.link_ip = RateLimiter(link_per_user, window_seconds, f"{key_prefix}_link_ip")
+        self.link_user = RateLimiter(link_per_user, window_seconds, f"{key_prefix}_link_user")
 
     @staticmethod
     def _client_ip(scope: Scope) -> str:
@@ -209,6 +241,10 @@ class RateLimitMiddleware:
         user_limiter = self.auth_user if auth_sensitive else self.general_user
         if user_id and path.startswith(self.backup_prefixes):
             ip_limiter, user_limiter = self.backup_ip, self.backup_user
+        elif user_id and not auth_sensitive and path.startswith(_SYNC_PREFIXES):
+            ip_limiter, user_limiter = self.sync_ip, self.sync_user
+        elif user_id and not auth_sensitive and path.startswith(_LINK_PREFIXES):
+            ip_limiter, user_limiter = self.link_ip, self.link_user
 
         try:
             # Verified users never share one IP bucket (owner, 03-12): a

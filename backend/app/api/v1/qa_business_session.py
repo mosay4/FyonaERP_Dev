@@ -33,6 +33,9 @@ async def lock_live_user(db: AsyncSession, actor: UUID, sid: UUID | None) -> Use
     ).with_for_update(read=True))).one_or_none()
     user = await db.get(User, actor, options=[load_only(
         User.id, User.status, User.tokens_valid_after, User.email, User.role, User.organization_id,
+        # business_local_mode reads it for accounts opened as device-ledger
+        # Businesses; an unloaded column is a lazy load (500) in async.
+        User.created_at,
     )], **lock)
     if session_disabled(session, user, actor) or session.expires_at <= datetime.now(timezone.utc):
         return None

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:synchronized/synchronized.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
@@ -662,8 +663,15 @@ final businessBanksProvider =
 /// Every currency in the Business currency set has a cash account (owner,
 /// 02-12: a basic rule) — on the device ledger and on a server-kept Business
 /// alike. A new account first gets its phone country's currencies.
+///
+/// Owner 06-12: on a first launch the device ledger opens a moment after the
+/// home screen; the warm-up had already run on the server path (one SAR cash
+/// card) and never ran again, so the opened ledger showed «no bank
+/// accounts». It now re-runs when the ledger opens and retries until every
+/// cash currency exists — online or offline (the ledger is on the device).
 final localCashWarmupProvider = FutureProvider.autoDispose<bool>((ref) async {
   ref.watch(branchEpochProvider);
+  final local = ref.watch(localBusinessBankingProvider);
   if (BranchScope.readOnly ||
       ref.watch(employeeWorkspaceCompanyProvider) != null ||
       !ref.watch(employeeCanProvider('banks.add_delete'))) {
@@ -674,10 +682,20 @@ final localCashWarmupProvider = FutureProvider.autoDispose<bool>((ref) async {
   if (iso != null && uid.isNotEmpty) await ensureBizCountryDefaults(iso, uid);
   final enabled = await loadBizEnabledCurrencies(uid);
   try {
-    if (ref.read(localBusinessBankingProvider) != null) {
+    if (local != null) {
       final notifier = ref.read(businessBanksProvider.notifier);
       await notifier.ensureLocalCash(enabled);
       await notifier.load();
+      final missing = await _missingLocalCash(local, enabled);
+      final key = '${local.scope.branchId}';
+      if (missing && (_cashRetries[key] ?? 0) < 8) {
+        _cashRetries[key] = (_cashRetries[key] ?? 0) + 1;
+        final retry = Timer(const Duration(seconds: 2), ref.invalidateSelf);
+        ref.onDispose(retry.cancel);
+      } else if (!missing) {
+        _cashRetries.remove(key);
+      }
+      return !missing;
     } else if (await ref
         .read(bizCashServiceProvider)
         .ensureCashAccounts(enabled.toList(), enabled: enabled, userId: uid)) {
@@ -687,3 +705,15 @@ final localCashWarmupProvider = FutureProvider.autoDispose<bool>((ref) async {
   } catch (_) {}
   return false;
 });
+
+final _cashRetries = <String, int>{};
+
+Future<bool> _missingLocalCash(LocalBusinessBanking local, Set<String> enabled) async {
+  final rows = await local.accounts();
+  final have = {
+    for (final a in rows)
+      if ('${a['bank_name'] ?? ''}' == 'كاش' || isBizCashAccount('${a['bank_name'] ?? ''}'))
+        '${a['currency'] ?? ''}'.toUpperCase(),
+  };
+  return enabled.any((c) => c.trim().isNotEmpty && !have.contains(c.trim().toUpperCase()));
+}

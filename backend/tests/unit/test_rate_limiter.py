@@ -271,3 +271,31 @@ async def test_backup_paths_have_their_own_bucket(force_memory):
         async with AsyncClient(transport=ASGITransport(app=app2)) as c2:
             assert (await c2.get("http://test/api/v1/business-storage/backups")).status_code == 200
             assert (await c2.get("http://test/api/v1/business-storage/backups")).status_code == 429
+
+
+@pytest.mark.asyncio
+async def test_background_sync_cannot_starve_linking(force_memory):
+    """Owner 06-12: linking a customer or an employee answered «too many
+    requests» because relay pulls and polling filled the device's bucket.
+    Sync and linking each have their own bucket; neither blocks the other
+    or the general screens, and each is still limited."""
+    app = RateLimitMiddleware(_ok_app, per_ip=100, per_user=2,
+                              sync_per_user=4, link_per_user=3)
+    headers = {"Authorization": f"Bearer {_token('user-8')}"}
+    async with AsyncClient(transport=ASGITransport(app=app)) as client:
+        for _ in range(4):
+            r = await client.post("http://test/api/v1/business-relay/pull", headers=headers)
+            assert r.status_code == 200
+        assert (await client.get("http://test/api/v1/controls", headers=headers)).status_code == 429
+        # Sync is exhausted: the general screens and the linking still answer.
+        for _ in range(2):
+            assert (await client.get("http://test/api/v1/users", headers=headers)).status_code == 200
+        for path in ("/api/v1/business/party-sharing/lookup", "/api/v1/employees/lookup?code=194181",
+                     "/api/v1/merchant-links/lookup"):
+            assert (await client.get("http://test" + path, headers=headers)).status_code == 200
+        assert (await client.get("http://test/api/v1/employees", headers=headers)).status_code == 429
+    # Without a token linking/sync paths stay in the general IP bucket.
+    app2 = RateLimitMiddleware(_ok_app, per_ip=1, link_per_user=100, sync_per_user=100)
+    async with AsyncClient(transport=ASGITransport(app=app2)) as c2:
+        assert (await c2.get("http://test/api/v1/employees/lookup")).status_code == 200
+        assert (await c2.get("http://test/api/v1/controls")).status_code == 429

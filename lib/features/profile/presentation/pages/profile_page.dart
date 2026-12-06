@@ -493,24 +493,13 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
             // the connection dot in the header already shows its state.
             _buildBackupSection(isOnline),
           ],
-          const SizedBox(height: 8),
-          Center(
-            child: TextButton(
-              key: const Key('profile-privacy-policy'),
-              onPressed: () => launchUrl(Uri.parse(fyonaPrivacyUrl), mode: LaunchMode.externalApplication),
-              child: Text(
-                AppLocalizations.of(context).translate('applePrivacy'),
-                style: TextStyle(fontFamily: 'Cairo', fontSize: R.fontSize(context, 12.5), color: AppColors.textSecondary),
-              ),
-            ),
-          ),
           if (!_employee) ...[
             const SizedBox(height: 28),
             _buildLogoutButton(),
-            const SizedBox(height: 6),
-            _buildDeleteAccountButton(),
           ],
-          const SizedBox(height: 32),
+          const SizedBox(height: 10),
+          _buildAccountLinks(),
+          const SizedBox(height: 28),
         ],
       ),
     );
@@ -3016,24 +3005,56 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
 
   /// Account deletion from inside the app (App Store 5.1.1(v)): a quiet
   /// link under «تسجيل الخروج».
-  Widget _buildDeleteAccountButton() {
+  /// Owner 06-12: «سياسة الخصوصية» and «حذف الحساب» as one quiet line
+  /// under «تسجيل الخروج» (same size as before, less space): two small
+  /// links separated by a dot. Employees see only the privacy policy.
+  Widget _buildAccountLinks() {
     final l10n = AppLocalizations.of(context);
-    return Center(
-      child: TextButton(
-        key: const Key('profile-delete-account'),
-        onPressed: _confirmDeleteAccount,
-        child: Text(
-          l10n.translate('accountDeleteAction'),
-          style: TextStyle(
-            fontFamily: 'Cairo',
-            fontSize: R.fontSize(context, 12.5),
-            fontWeight: FontWeight.w700,
-            color: AppColors.danger.withAlpha(200),
-            decoration: TextDecoration.underline,
-            decorationColor: AppColors.danger.withAlpha(120),
+    final size = R.fontSize(context, 12.5);
+    Widget link(Key key, String label, VoidCallback onTap, Color color) => InkWell(
+          key: key,
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(8),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+            child: Text(
+              label,
+              style: TextStyle(
+                fontFamily: 'Cairo',
+                fontSize: size,
+                fontWeight: FontWeight.w600,
+                color: color,
+              ),
+            ),
           ),
+        );
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        link(
+          const Key('profile-privacy-policy'),
+          l10n.translate('applePrivacy'),
+          () => launchUrl(Uri.parse(fyonaPrivacyUrl), mode: LaunchMode.externalApplication),
+          AppColors.textSecondary,
         ),
-      ),
+        if (!_employee) ...[
+          Container(
+            width: 3.5,
+            height: 3.5,
+            margin: const EdgeInsets.symmetric(horizontal: 4),
+            decoration: BoxDecoration(
+              color: AppColors.textSecondary.withAlpha(120),
+              shape: BoxShape.circle,
+            ),
+          ),
+          link(
+            const Key('profile-delete-account'),
+            l10n.translate('accountDeleteAction'),
+            _confirmDeleteAccount,
+            AppColors.danger.withAlpha(210),
+          ),
+        ],
+      ],
     );
   }
 

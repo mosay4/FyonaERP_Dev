@@ -142,3 +142,31 @@ def test_new_accounts_are_device_ledgers_from_the_first_launch(monkeypatch):
     monkeypatch.delenv("FYONA_QA_LOCAL_NEW_ACCOUNTS_SINCE")
     monkeypatch.setattr(qa_directory, "INVITES", frozenset())
     assert not business_local_mode.enabled_for(new)
+
+
+@pytest.mark.asyncio
+async def test_a_new_account_owner_passes_the_live_session_check(engine, monkeypatch):
+    """Owner 06-12: «Internal server error» when a new merchant linked a
+    customer. The live-session user is loaded with only a few columns and
+    the new-account rule reads ``created_at`` — a lazy load in async (500).
+    It is loaded now, and the new owner reaches its whole organization."""
+    from datetime import datetime, timedelta, timezone
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+    from app.api.v1.qa_business_session import lock_live_user
+    from app.domain.entities.auth_entities import UserSession
+    from app.domain.entities.sale_entities import Branch
+
+    email = f"new-{uuid4().hex[:20]}@example.test"
+    org, owner, branch, _ = await _seed(engine, email)
+    session = uuid4()
+    async with async_sessionmaker(engine, expire_on_commit=False).begin() as db:
+        db.add(UserSession(id=session, user_id=owner, refresh_token=str(uuid4()),
+                           expires_at=datetime.now(timezone.utc) + timedelta(hours=1)))
+    # Not an invited e-mail: only the new-account rule admits this owner.
+    monkeypatch.setattr(qa_directory, "INVITES", frozenset({"someone-else@example.test"}))
+    monkeypatch.setenv("FYONA_QA_REMOTE", "1")
+    monkeypatch.setenv("FYONA_QA_LOCAL_NEW_ACCOUNTS_SINCE", "2000-01-01T00:00:00+00:00")
+    async with async_sessionmaker(engine, expire_on_commit=False).begin() as db:
+        user = await lock_live_user(db, owner, session)
+        row = await db.get(Branch, branch, populate_existing=True)
+        assert await business_local_mode.whole_organization(db, user, row)
