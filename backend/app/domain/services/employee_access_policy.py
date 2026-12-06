@@ -75,8 +75,9 @@ async def member_policy(db, request, user_id):
     permissions = permissions if isinstance(permissions, dict) else {}
     request.state.employee_policy = permissions
     if request.method == 'POST' and request.headers.get('content-type', '').startswith('application/json'):
-        body = await request.json()
-        if isinstance(body, dict) and body.get('allow_negative') is True and not full_access(permissions):
+        from ...core.request_body import json_object
+        body = await json_object(request)
+        if body.get('allow_negative') is True and not full_access(permissions):
             from ..entities.business_settings_entities import BusinessProjectSettings
             row = await db.get(BusinessProjectSettings, org)
             shared = json.loads(row.settings or '{}') if row else {}

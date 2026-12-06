@@ -691,7 +691,8 @@ async def logout_session(
     caller_sid: Optional[UUID] = Depends(get_current_session_id),
     db: AsyncSession = Depends(get_db),
 ):
-    body = await request.json()
+    from app.core.request_body import json_object
+    body = await json_object(request, required=False)
     session_id = body.get("session_id")
     service = _get_auth_service(db)
     if session_id:
@@ -725,8 +726,9 @@ async def update_session_name(
     caller_sid: Optional[UUID] = Depends(get_current_session_id),
     db: AsyncSession = Depends(get_db),
 ):
-    body = await request.json()
-    custom_name = str(body.get("custom_name") or "")
+    from app.core.request_body import json_object
+    body = await json_object(request)  # red team 06-12: a non-object body was a 500
+    custom_name = str(body.get("custom_name") or "")[:100]
     service = _get_auth_service(db)
     if caller_sid is None:
         raise HTTPException(
@@ -752,10 +754,8 @@ async def logout_all_sessions(
     caller_sid: Optional[UUID] = Depends(get_current_session_id),
     db: AsyncSession = Depends(get_db),
 ):
-    try:
-        body = await request.json()
-    except Exception:
-        body = {}
+    from app.core.request_body import json_object
+    body = await json_object(request, required=False)
     exclude_session_id = body.get("exclude_session_id") or (
         str(caller_sid) if caller_sid else None
     )

@@ -318,7 +318,10 @@ async def partner_debts(
     user_id: UUID = Depends(get_current_user_uuid),
     db: AsyncSession = Depends(get_db),
 ):
-    return ok(await svc.partner_detail(db, user_id, link_id))
+    try:
+        return ok(await svc.partner_detail(db, user_id, link_id))
+    except ValueError as e:  # no such link for this user (red team 06-12: was a 500)
+        raise HTTPException(status_code=404, detail=str(e))
 
 
 @router.get("/me/merchant-links/{link_id}/invoices", summary="فواتيري مع التاجر")
@@ -327,7 +330,10 @@ async def partner_invoices(
     user_id: UUID = Depends(get_current_user_uuid),
     db: AsyncSession = Depends(get_db),
 ):
-    return ok(await svc.partner_invoices(db, user_id, link_id))
+    try:
+        return ok(await svc.partner_invoices(db, user_id, link_id))
+    except ValueError as e:  # no such link for this user (red team 06-12: was a 500)
+        raise HTTPException(status_code=404, detail=str(e))
 
 
 @router.get("/me/merchant-links/{link_id}/settlement-requests",

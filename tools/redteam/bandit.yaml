@@ -1,0 +1,6 @@
+# Bandit for the FYONA red team. Skipped checks are listed with the reason.
+skips:
+  - B101  # assert: used only in invariants that also have runtime checks
+  - B311  # random: never used for secrets (secrets module is used there)
+exclude_dirs:
+  - backend/tests

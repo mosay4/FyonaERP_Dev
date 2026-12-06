@@ -1527,6 +1527,11 @@ String? _syncRequiredPermission(List<Map<String, Object?>> changes) {
     if (kind == 'deposit') return 'income';
     if (kind == 'withdrawal') return leg['expense_category'] != null ? 'expenses' : 'transactions';
   }
+  // Deleting a party is recorded as a row in the deleted-parties table.
+  final gone = first('business_deleted_directory_parties');
+  if (gone != null) {
+    return gone['kind'] == 'supplier' ? 'suppliers.delete' : 'customers.delete';
+  }
   final party = first('directory_parties') ?? first('directory_parties', kind: 'update');
   if (party != null) {
     final group = party['kind'] == 'supplier' ? 'suppliers' : 'customers';
@@ -1534,6 +1539,47 @@ String? _syncRequiredPermission(List<Map<String, Object?>> changes) {
   }
   if (first('business_commerce_products') != null) return 'inventory.add';
   if (first('business_commerce_products', kind: 'update') != null) return 'inventory.edit';
+  // Red team 06-12: an operation that only EDITS or DELETES (no insert
+  // above) needed no permission at all — a modified employee app could
+  // change or remove invoices, debts, payments, bank entries and accounts.
+  Map? touched(String table) {
+    for (final c in changes) {
+      if (c['tbl'] != table || c['kind'] == 'insert') continue;
+      final raw = c['old_row'] ?? c['new_row'];
+      final row = raw == null ? null : jsonDecode(raw as String);
+      return row is Map ? row : const {};
+    }
+    return null;
+  }
+  bool deletes(String table) =>
+      changes.any((c) => c['tbl'] == table && c['kind'] == 'delete');
+  final invoiceChange = touched('business_commerce_invoices');
+  if (invoiceChange != null) {
+    final group = invoiceChange['invoice_type'] == 'purchase' ? 'purchases' : 'sales';
+    return deletes('business_commerce_invoices') ? '$group.delete' : '$group.create';
+  }
+  final returnChange = touched('business_commerce_returns');
+  if (returnChange != null) {
+    return returnChange['invoice_type'] == 'purchase' ? 'purchases.returns' : 'sales.returns';
+  }
+  if (touched('business_local_payment_parts') != null) return 'debts.settle';
+  if (touched('business_local_debts') != null) return 'debts.add';
+  final legChange = touched('business_local_bank_legs');
+  if (legChange != null) {
+    final kind = '${legChange['kind']}';
+    if (kind.startsWith('transfer')) return 'banks.transfer';
+    if (kind == 'deposit') return 'income';
+    if (kind == 'withdrawal') {
+      return legChange['expense_category'] != null ? 'expenses' : 'transactions';
+    }
+    return 'banks.add_delete';
+  }
+  if (touched('business_local_accounts') != null) return 'banks.add_delete';
+  if (deletes('directory_parties')) {
+    final party = touched('directory_parties')!;
+    return party['kind'] == 'supplier' ? 'suppliers.delete' : 'customers.delete';
+  }
+  if (deletes('business_commerce_products')) return 'inventory.delete';
   return null;
 }
 

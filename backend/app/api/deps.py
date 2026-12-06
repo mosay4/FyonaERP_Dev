@@ -406,14 +406,16 @@ def require_permission(resource: str, action: str) -> Callable:
         policy = await member_policy(db, request, user_id)
         if policy is not None:
             if request.url.path.endswith(('/invoices/issue-sale', '/invoices/issue-purchase')):
-                body = await request.json()
+                from ..core.request_body import json_object, object_items
+                body = await json_object(request)
+                items = object_items(body)
                 if any(bool(item['new_product'].get('save_to_inventory', True))
-                       for item in body.get('items', []) if isinstance(item.get('new_product'), dict)) and not allowed(policy, 'inventory.add'):
+                       for item in items if isinstance(item.get('new_product'), dict)) and not allowed(policy, 'inventory.add'):
                     raise HTTPException(403, detail='لا تملك صلاحية إضافة منتجات للمخزون')
                 for name, permission in (('customer_id', 'customers'), ('supplier_id', 'suppliers')):
                     if body.get(name) and not allowed(policy, permission):
                         raise HTTPException(403, detail='لا تملك صلاحية اختيار هذا الطرف')
-                if any(item.get('product_id') for item in body.get('items', [])) and not allowed(policy, 'inventory'):
+                if any(item.get('product_id') for item in items) and not allowed(policy, 'inventory'):
                     raise HTTPException(403, detail='لا تملك صلاحية اختيار منتجات المخزون')
             if resource == 'reports':
                 from ..domain.services.employee_access_policy import report_allowed
@@ -445,7 +447,8 @@ def require_permission(resource: str, action: str) -> Callable:
                             raise HTTPException(404, detail='الفاتورة غير موجودة')
                         kind = invoice.invoice_type
                 elif action == 'create' and request.url.path.rstrip('/').endswith('/invoices'):
-                    kind = (await request.json()).get('invoice_type', 'sale')
+                    from ..core.request_body import json_object
+                    kind = (await json_object(request)).get('invoice_type', 'sale')
                 if kind in ('sale_return', 'purchase_return'):
                     kind = kind.removesuffix('_return')
                 if not types or kind is not None and kind not in types:

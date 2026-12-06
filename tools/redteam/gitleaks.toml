@@ -1,0 +1,16 @@
+# Gitleaks for the FYONA red team: the default rules, minus synthetic test
+# fixtures that only look like secrets (each path justified).
+[extend]
+useDefault = true
+
+[allowlist]
+description = "synthetic test fixtures and public certificates"
+paths = [
+  '''backend/app/core/apple_root_ca_g3\.pem''',   # Apple's PUBLIC root certificate
+  '''(^|/)tests?/.*fixtures?/''',
+]
+regexes = [
+  '''synthetic-test-only-key-6193''',
+  '''ci-only-not-a-secret-key-32-chars''',
+  '''x{32}''',
+]

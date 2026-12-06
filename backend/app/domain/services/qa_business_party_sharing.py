@@ -122,9 +122,39 @@ class PublisherChanged(ValueError):
     pass
 
 
-def _require_publisher(share, session_id):
-    if session_id is None or share["publisher_session_id"] != session_id:
+async def _require_publisher(db, share, session_id):
+    """Only the session that started the sharing publishes — while it is
+    alive. Integration review 06-12: after the merchant signed out and in
+    again (a new session), reinstalled or moved phone, the old session was
+    gone for good and the customer's view froze forever (every publish and
+    re-invite: 409). The owner's new session (the route already checked it
+    is the owner's, on the device-ledger branch) takes over a DEAD one; a
+    second LIVE session never does."""
+    if session_id is None:
         raise PublisherChanged("نشر الدين يتطلب الجهاز الذي بدأ المشاركة")
+    old = share["publisher_session_id"]
+    if old == session_id:
+        return share
+    if old is not None:
+        from datetime import datetime, timezone
+
+        from app.domain.entities.auth_entities import UserSession
+
+        row = await db.get(UserSession, old)
+        expires = getattr(row, "expires_at", None)
+        if expires is not None and expires.tzinfo is None:
+            expires = expires.replace(tzinfo=timezone.utc)
+        alive = row is not None and bool(row.is_active) and (
+            expires is None or expires > datetime.now(timezone.utc))
+        if alive:
+            raise PublisherChanged("نشر الدين يتطلب الجهاز الذي بدأ المشاركة")
+    taken = await db.execute(text(f"""
+        UPDATE {_SHARES} SET publisher_session_id = :new
+        WHERE id = :id AND publisher_session_id IS NOT DISTINCT FROM :old
+    """), {"id": share["id"], "new": session_id, "old": old})
+    if taken.rowcount != 1:
+        raise PublisherChanged("نشر الدين يتطلب الجهاز الذي بدأ المشاركة")
+    return {**share, "publisher_session_id": session_id}
 
 
 def _generation(link):
@@ -156,7 +186,7 @@ async def invite(db, org, branch, actor, session_id, kind, key, phone, code, cou
             VALUES (:share, :org, :branch, :kind, :key, :session)
         """), dict(share=uuid4(), org=org, branch=branch, kind=kind, key=key, session=session_id))
         share = await _party(db, org, branch, kind, key, lock=True)
-    _require_publisher(share, session_id)
+    share = await _require_publisher(db, share, session_id)
     target = await links.lookup_user(db, phone, code, country)
     if target is None or target.status != "active":
         raise ValueError("لا يوجد حساب نشط بهذا الرقم")
@@ -217,7 +247,7 @@ async def publish(db, org, branch, session_id, kind, key, data):
     if not link or link.status != "accepted" or link.id != data.link_id \
             or _generation(link) != data.generation:
         raise StalePublication("الربط غير صالح أو لم يُقبل بعد")
-    _require_publisher(share, session_id)
+    share = await _require_publisher(db, share, session_id)
     if len({op.id for op in data.operations}) != len(data.operations) or \
             len({row.currency for row in data.debts}) != len(data.debts):
         raise ValueError("بيانات المشاركة مكررة")

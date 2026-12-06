@@ -41,9 +41,8 @@ async def _employee_transfer_access(request: Request,
     request.state.employee_transfer_kinds = kinds
     values = dict(request.query_params)
     if request.headers.get('content-type', '').startswith('application/json'):
-        body = await request.json()
-        if not isinstance(body, dict): raise HTTPException(422, detail='بيانات الطلب غير صالحة')
-        values.update(body)
+        from app.core.request_body import json_object
+        values.update(await json_object(request))
     kind = values.get('kind')
     if request.url.path.endswith('/financial'): kind = 'financial'
     if request.url.path.endswith(('/inventory', '/unit-conversion', '/product-match')): kind = 'inventory'

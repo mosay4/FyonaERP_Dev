@@ -458,6 +458,64 @@ void main() {
     expect(await owner.db.syncNotices(), isEmpty);
   });
 
+  test('red team 06-12: a delete needs its own permission (an employee '
+      'without «customers.delete» cannot remove a customer)', () async {
+    final owner = await device('المالك');
+    final staffId = _id();
+    final staffWorkspace = DirectoryWorkspace(
+      server: workspace.server,
+      accountId: staffId,
+      organizationId: workspace.organizationId,
+    );
+    final root = await Directory.systemTemp.createTemp('fyona-sync-staff-del-');
+    roots.add(root);
+    final staffDb = await DirectoryDatabase.open(
+      root: root,
+      workspace: staffWorkspace,
+      keys: FixtureDirectoryKeys(),
+    );
+    final staffReplica = await staffDb.syncReplicaId();
+    await staffDb.syncSetAuthor(userId: staffId, name: 'الموظف خالد');
+    relay.register(staffReplica);
+    final staffAccess = DirectoryAccess(
+      workspace: staffWorkspace,
+      branchId: branch,
+      readable: {_customer, DirectoryPartyKind.supplier},
+      writable: {_customer, DirectoryPartyKind.supplier},
+      member: true,
+    );
+    final staff = _Device(
+      staffDb,
+      staffReplica,
+      BusinessLedgerAccess(staffAccess, BusinessLedgerAction.values.toSet()),
+      staffAccess,
+    );
+    devices.add(staff);
+    final employee = await owner.db.createLocalEmployee(owner.directory, {
+      'full_name': 'خالد',
+      'permissions': {'customers': true, 'customers.delete': false, 'sales': true},
+    });
+    await owner.db.markEmployeeServer(owner.directory, employee['id'] as String, linkedUserId: staffId);
+    final kept = await owner.db.create(owner.directory, _customer, name: 'عميل المالك');
+    await relay.sync([owner, staff]);
+    await relay.sync([owner, staff]);
+
+    // A modified app on the employee's phone removes the owner's customer.
+    await staff.ledger.deleteUnlinkedParty(
+      staff.access,
+      DirectoryPartyReference(scope: staffAccess, kind: _customer, id: kept.id),
+      commandId: _id(),
+    );
+    await relay.sync([owner, staff]);
+    await relay.sync([owner, staff]);
+
+    for (final d in [owner, staff]) {
+      final ids = (await d.db.search(d.directory, _customer, '')).map((p) => p.id);
+      expect(ids, contains(kept.id), reason: 'on ${d.replica}');
+    }
+    expect((await staff.db.syncNotices()).map((n) => n.kind), ['revoked']);
+  });
+
   test('reconciliation: before 60,500, actual 50,000 -> one -10,500 '
       'adjustment, same on both devices', () async {
     final a = await device('أحمد');

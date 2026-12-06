@@ -352,12 +352,19 @@ final _businessSyncRuntimeProvider = Provider.autoDispose<void>((ref) {
           ack.add(item['id'] as String);
           stored = true;
         default:
+          // Red team 06-12: WHO wrote an operation is what the server saw
+          // (the signed-in account that pushed it), never what the sending
+          // device wrote inside it — a modified employee app could otherwise
+          // sign as the owner and skip the permission check below.
+          final verified = Map<String, Object?>.from(payload as Map);
+          final actor = item['actor_user_id'];
+          if (actor is String && actor.isNotEmpty) verified['author_user'] = actor;
           ops.add((
             id: item['id'] as String,
             seq: item['seq'] as int?,
             kind: 'ops',
             branchId: item['branch_id'] as String?,
-            payload: Map<String, Object?>.from(payload as Map),
+            payload: verified,
           ));
       }
     }

@@ -220,6 +220,19 @@ async def test_invite_consent_publish_update_and_revoke(engine, monkeypatch, kin
         latest = await request("GET", party, other_merchant)
         await request("PUT", path, other_merchant, 409, json=snapshot(latest))
         assert (await request("GET", overview, partner))["remaining_total"] == "17.00"
+        # Integration review 06-12: the publishing session ends (sign-out,
+        # reinstall, new phone) — the owner's live session takes over instead
+        # of the customer's view freezing forever; the dead one never returns.
+        async with maker.begin() as db:
+            (await db.get(UserSession, sessions[owner])).is_active = False
+        latest = await request("GET", party, other_merchant)
+        taken = await request("PUT", path, other_merchant, json=snapshot(latest, 1500))
+        assert (await request("GET", overview, partner))["remaining_total"] == "15.00"
+        async with maker.begin() as db:
+            (await db.get(UserSession, sessions[owner])).is_active = True
+        await request("PUT", path, merchant, 409, json=snapshot(taken, 1400))
+        merchant, other_merchant = other_merchant, merchant
+        published = taken
         async with maker.begin() as db:
             (await db.get(User, target)).status = "inactive"
         await request("GET", overview, partner, 400)
