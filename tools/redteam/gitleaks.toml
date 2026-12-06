@@ -5,6 +5,7 @@ useDefault = true
 
 [allowlist]
 description = "reviewed non-secrets"
+regexTarget = "line"
 paths = [
   '''backend/app/core/apple_root_ca_g3\.pem''',      # Apple's PUBLIC root certificate
   '''backend/tests/''',                              # synthetic test passwords only
