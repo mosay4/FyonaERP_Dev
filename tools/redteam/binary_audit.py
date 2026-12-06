@@ -45,15 +45,15 @@ def add(severity, kind, where, detail):
     FINDINGS.append({"severity": severity, "kind": kind, "where": str(where), "detail": detail})
 
 
-def strings(path: Path, minimum: int = 6) -> set[str]:
-    data = path.read_bytes()
-    return {m.decode("ascii", "ignore") for m in re.findall(rb"[\x20-\x7e]{%d,}" % minimum, data)}
-
-
 def obfuscated(snapshot: Path):
     if not snapshot.exists():
         return add("high", "obfuscation", snapshot, "compiled Dart code not found")
-    found = sorted(c for c in OWN_CLASSES if c in strings(snapshot))
+    # A class name anywhere in the code, as a whole identifier (an embedded
+    # "HelpDetector._x" counts; a longer literal like "BusinessLedgerAction"
+    # does not: obfuscation renames code, never string literals).
+    data = snapshot.read_bytes()
+    found = sorted(c for c in OWN_CLASSES
+                   if re.search(rb"(?<![A-Za-z0-9_$])" + c.encode() + rb"(?![A-Za-z0-9_$])", data))
     if found:
         add("high", "obfuscation", snapshot,
             f"FYONA class names readable (build not obfuscated): {', '.join(found)}")
