@@ -220,7 +220,7 @@ async def delete_many(cfg: R2Config, keys: list[str]) -> int:
         body = ('<?xml version="1.0" encoding="UTF-8"?><Delete><Quiet>true</Quiet>'
                 + "".join(f"<Object><Key>{html.escape(k, quote=False)}</Key></Object>" for k in chunk)
                 + "</Delete>").encode()
-        md5 = base64.b64encode(hashlib.md5(body).digest()).decode()
+        md5 = base64.b64encode(hashlib.md5(body, usedforsecurity=False).digest()).decode()
         r = await _request(cfg, "POST", "", {"delete": ""}, body=body, timeout=60.0,
                            extra={"content-md5": md5, "content-type": "application/xml"})
         r.raise_for_status()

@@ -1,16 +1,20 @@
-# Gitleaks for the FYONA red team: the default rules, minus synthetic test
-# fixtures that only look like secrets (each path justified).
+# Gitleaks for the FYONA red team: the default rules, minus what was checked
+# by hand on 06-12 and is not a secret (each entry justified).
 [extend]
 useDefault = true
 
 [allowlist]
-description = "synthetic test fixtures and public certificates"
+description = "reviewed non-secrets"
 paths = [
-  '''backend/app/core/apple_root_ca_g3\.pem''',   # Apple's PUBLIC root certificate
-  '''(^|/)tests?/.*fixtures?/''',
+  '''backend/app/core/apple_root_ca_g3\.pem''',      # Apple's PUBLIC root certificate
+  '''backend/tests/''',                              # synthetic test passwords only
+  '''android/app/google-services(\.fyonaerp)?\.json''',  # Firebase client keys: public by design (restrict them in Google Cloud)
+  '''backend/DEPLOYMENT\.md''',                      # example image tag
+  '''backend/scripts/secure-b2-setup\.sh''',         # empty placeholders
 ]
 regexes = [
+  '''PREFS_KEY\s*=''',                               # SharedPreferences key names
+  '''prefsKey\s*=''',
   '''synthetic-test-only-key-6193''',
   '''ci-only-not-a-secret-key-32-chars''',
-  '''x{32}''',
 ]

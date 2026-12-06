@@ -21,7 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 
 FIXTURE_DB = "fyona_cutover_fixture"
-SOCKET_PATH = re.compile(r"/tmp/opencode/fyona-cutover-[a-zA-Z0-9]+/socket")
+SOCKET_PATH = re.compile(r"/tmp/opencode/fyona-cutover-[a-zA-Z0-9]+/socket")  # nosec B108 - test fixture guard
 FIXTURE_SERVER = "https://cutover.example.test/api/v1"
 
 

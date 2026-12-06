@@ -750,7 +750,7 @@ async def discover_institution(conn: AsyncConnection, query: str, country: Optio
         if best is None or best_score < 0.75:
             return None
         seller = best["seller"]
-        inst_id = "x-" + hashlib.sha1(norm(seller).encode()).hexdigest()[:12]
+        inst_id = "x-" + hashlib.sha1(norm(seller).encode(), usedforsecurity=False).hexdigest()[:12]
         ar_track = best["track"] if _ARABIC.search(best["track"]) else ""
         entry = {"id": inst_id, "country": (country or "*"), "type": "bank",
                  "en": seller.title() if seller.isupper() else seller, "ar": ar_track,

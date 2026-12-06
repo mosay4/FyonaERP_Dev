@@ -13,7 +13,7 @@ from app.core.redis import cache_get, cache_set, cache_delete_pattern
 def _make_key(org_id: Any, prefix: str, **params) -> str:
     """Build a deterministic cache key: cache:{prefix}:{org_id}:{params_hash}."""
     param_str = json.dumps(params, sort_keys=True, default=str)
-    param_hash = hashlib.md5(param_str.encode()).hexdigest()[:12]
+    param_hash = hashlib.md5(param_str.encode(), usedforsecurity=False).hexdigest()[:12]
     return f"cache:{prefix}:{org_id}:{param_hash}"
 
 
