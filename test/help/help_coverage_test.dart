@@ -31,6 +31,14 @@ const _outOfScope = [
 /// section `row:` help, or deliberately silent. Keyed by file + widget (no
 /// line numbers, so edits elsewhere in the file don't break the list).
 const Map<String, String> _reviewed = {
+  'gold/presentation/gold_wallet_page.dart|GestureDetector':
+      'karat / range chips: label is the karat or period itself',
+  'gold/presentation/gold_entry_sheet.dart|ChoiceChip':
+      'karat chips: label is the karat itself',
+  'gold/presentation/gold_alerts.dart|DropdownMenuItem':
+      'karat choice: label is the karat itself',
+  'shared/widgets/sara_chat_page.dart|GoldSaraTools':
+      'not a widget: Gold Wallet tools wiring for Personal Sara',
   'dashboard/presentation/pages/business_setup_page.dart|InkWell':
       'activity tiles / answers: their own long-press explanation (workspace act_*_help, q_*_help)',
   'dashboard/presentation/pages/business_setup_page.dart|GestureDetector':
