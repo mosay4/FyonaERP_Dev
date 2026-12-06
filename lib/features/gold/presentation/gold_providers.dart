@@ -9,6 +9,7 @@ import '../../../core/services/connectivity_service.dart';
 import '../../../shared/providers/current_user_provider.dart';
 import '../data/gold_api.dart';
 import '../data/gold_store.dart';
+import '../domain/gold_local_engine.dart';
 import '../domain/gold_models.dart';
 
 /// Where the user is, from the phone number's country code (no lookup, no
@@ -186,9 +187,114 @@ Future<Map<String, Object?>?> goldCached(
 
 final goldHistoryProvider = FutureProvider.autoDispose
     .family<Map<String, Object?>?, String>((ref, range) {
+  ref.watch(goldSyncRevisionProvider);
   final currency = ref.watch(goldCurrencyProvider);
   return goldCached(ref, 'history_${range}_$currency', (api) => api.history(range, currency));
 });
 
-final goldAnalysisProvider = FutureProvider.autoDispose<Map<String, Object?>?>(
-    (ref) => goldCached(ref, 'analysis', (api) => api.analysis()));
+/// Daily USD closes kept on the device for the offline study (5 years).
+const goldEngineHistoryKey = 'history_engine_5y_USD';
+
+/// Builds the device's own study from what it saved (offline, or when the
+/// server has no analysis): last daily closes + last quote + the server's
+/// last measured model verdicts.
+Future<Map<String, Object?>?> goldLocalAnalysis(GoldStore store) async {
+  final hist = await store.getJson(goldEngineHistoryKey);
+  final daily = goldDailyPoints(hist);
+  final server = await store.getJson('analysis');
+  GoldQuote? last;
+  for (final key in await store.keysLike('last_quote_')) {
+    final q = GoldQuote.fromJson(await store.getJson(key));
+    if (q != null && (last == null || q.updatedAt.isAfter(last.updatedAt))) last = q;
+  }
+  return GoldLocalEngine.analyse(
+    daily,
+    last: last == null ? null : (last.updatedAt, last.spotUsdPerOunce),
+    server: server,
+  );
+}
+
+/// History document → (time, value) oldest first.
+List<(DateTime, double)> goldDailyPoints(Map<String, Object?>? doc) {
+  final raw = doc?['points'];
+  final out = <(DateTime, double)>[];
+  if (raw is! List) return out;
+  for (final p in raw) {
+    if (p is List && p.length >= 2 && p[0] is num && p[1] is num && (p[1] as num) > 0) {
+      out.add((DateTime.fromMillisecondsSinceEpoch((p[0] as num).toInt(), isUtc: true), (p[1] as num).toDouble()));
+    }
+  }
+  out.sort((a, b) => a.$1.compareTo(b.$1));
+  return out;
+}
+
+/// Server analysis when reachable; otherwise the device's own study on the
+/// last saved data (never an empty screen offline).
+final goldAnalysisProvider = FutureProvider.autoDispose<Map<String, Object?>?>((ref) async {
+  ref.watch(goldSyncRevisionProvider);
+  final store = await ref.read(goldStoreProvider.future);
+  final online = ref.read(connectivityServiceProvider).isOnline;
+  if (online) {
+    try {
+      final fresh = await ref.read(goldApiProvider).analysis();
+      if (fresh.isNotEmpty && fresh['available'] != false) {
+        await store.setJson('analysis', {...fresh, '_saved_at': DateTime.now().toUtc().toIso8601String()});
+        return fresh;
+      }
+    } catch (_) {}
+  }
+  final local = await goldLocalAnalysis(store);
+  if (local != null) return {...local, if (!online) '_offline': true};
+  final saved = await store.getJson('analysis');
+  return saved == null ? null : {...saved, '_offline': true};
+});
+
+/// Bumped after a full refresh so open Gold screens re-read.
+final goldSyncRevisionProvider = StateProvider<int>((ref) => 0);
+
+/// Refreshes everything the wallet keeps for offline use, in order: price,
+/// the chart ranges, the 5-year daily series for the device study, the
+/// analysis. Called on reconnect, on app start and periodically.
+abstract final class GoldSync {
+  static bool _running = false;
+  static DateTime? lastRun;
+
+  static Future<bool> refreshAll(T Function<T>(ProviderListenable<T>) read, {bool force = false}) async {
+    if (_running || !read(goldEnabledProvider) || !read(connectivityServiceProvider).isOnline) return false;
+    if (!force && lastRun != null && DateTime.now().difference(lastRun!) < const Duration(minutes: 5)) return false;
+    _running = true;
+    try {
+      final api = read(goldApiProvider);
+      final store = await read(goldStoreProvider.future);
+      final currency = read(goldCurrencyProvider);
+      final stamp = DateTime.now().toUtc().toIso8601String();
+      Future<void> keep(String key, Future<Map<String, Object?>> Function() load) async {
+        try {
+          final d = await load();
+          if (d.isNotEmpty) await store.setJson(key, {...d, '_saved_at': stamp});
+        } catch (_) {}
+      }
+
+      try {
+        final q = await api.price(currency);
+        if (q != null) await store.setJson('last_quote_$currency', q.toJson());
+        if (currency != 'USD') {
+          final u = await api.price('USD');
+          if (u != null) await store.setJson('last_quote_USD', u.toJson());
+        }
+      } catch (_) {}
+      for (final r in const ['1d', '1w', '1m', '1y', '5y']) {
+        await keep('history_${r}_$currency', () => api.history(r, currency));
+      }
+      await keep(goldEngineHistoryKey, () => api.history('5y', 'USD'));
+      await keep('analysis', () => api.analysis());
+      lastRun = DateTime.now();
+      read(goldSyncRevisionProvider.notifier).state++;
+      return true;
+    } catch (_) {
+      return false;
+    } finally {
+      _running = false;
+    }
+  }
+}

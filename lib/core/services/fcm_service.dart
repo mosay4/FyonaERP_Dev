@@ -1,4 +1,5 @@
 import '../diagnostics/client_diagnostics.dart';
+import '../../features/gold/data/gold_background.dart';
 import 'dart:async';
 import 'dart:io';
 
@@ -185,6 +186,10 @@ class FcmService {
         // Delivery receipt (owner, 05-12 e: proof that a push really reached
         // the iPhone). The message id only — never its text.
         _report('received', 'fg ${message.messageId ?? ''}');
+        if (message.data['type'] == 'gold_tick') {
+          unawaited(GoldBackground.handlePulse(message.data).catchError((_) => 0));
+          return;
+        }
         _showForeground(message);
       });
       // Tapped while app was in background.

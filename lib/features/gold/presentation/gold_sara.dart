@@ -27,6 +27,38 @@ Map<String, Object?> goldAdvicePosition(GoldPortfolio? p, String currency, doubl
         },
     };
 
+/// Sara's short answer from the device study (offline). A direction is
+/// only given where the study calls one; otherwise «no recommendation»,
+/// with the strongest saved reasons — never an invented confidence.
+Map<String, Object?> goldDeviceAdvice(Map<String, Object?> study, String intent) {
+  final h = study['horizons'] is Map ? study['horizons'] as Map : const {};
+  final week = h['1w'] is Map ? h['1w'] as Map : const {};
+  final dir = '${week['direction'] ?? 'none'}';
+  final risk = study['risk'] is Map ? (study['risk'] as Map)['level'] : null;
+  final action = switch ((dir, intent)) {
+    ('up', 'buy') => 'buy',
+    ('up', _) => 'hold',
+    ('down', 'sell') => 'sell',
+    ('down', _) => 'wait',
+    _ => 'no_recommendation',
+  };
+  final reasons = [for (final r in (study['reasons'] as List? ?? const [])) if (r is Map) r];
+  final until = DateTime.tryParse('${study['data_until'] ?? ''}')?.toLocal();
+  final day = until == null ? '' : '${until.year}/${until.month}/${until.day}';
+  String lines(String lang) => [
+        lang == 'ar' ? 'بدون إنترنت: تحليل داخلي على بياناتك المحفوظة حتى $day.' : 'Offline: on-device study of data saved up to $day.',
+        for (final r in reasons.take(2)) '${r[lang] ?? ''}',
+      ].join('\n');
+  return {
+    'action': action,
+    'direction': dir,
+    'confidence': week['confidence'],
+    'risk': risk,
+    'reason': {'ar': lines('ar'), 'en': lines('en')},
+    '_local': true,
+  };
+}
+
 /// Sara inside the Gold Wallet: three quick questions, answers of three
 /// lines at most, from the analysis engine (never invented).
 class GoldSaraCard extends ConsumerWidget {
@@ -96,9 +128,23 @@ class _GoldSaraAnswerState extends ConsumerState<GoldSaraAnswer> {
     _ask();
   }
 
+  /// No internet (or no server answer): Sara answers from the device's own
+  /// study of the last saved data, saying so.
+  Future<bool> _askDevice() async {
+    try {
+      final store = await ref.read(goldStoreProvider.future);
+      final local = await goldLocalAnalysis(store);
+      if (local == null || !mounted) return false;
+      setState(() => _answer = goldDeviceAdvice(local, widget.intent));
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<void> _ask() async {
     if (!ref.read(connectivityServiceProvider).isOnline) {
-      setState(() => _error = 'offline');
+      if (!await _askDevice() && mounted) setState(() => _error = 'offline');
       return;
     }
     try {
@@ -114,6 +160,7 @@ class _GoldSaraAnswerState extends ConsumerState<GoldSaraAnswer> {
       final action = '${a['action'] ?? ''}';
       GoldSfx.play(action == 'buy' || action == 'sell' ? 'opportunity' : 'open');
     } catch (_) {
+      if (await _askDevice()) return;
       if (mounted) setState(() => _error = 'failed');
     }
   }

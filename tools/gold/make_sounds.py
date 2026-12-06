@@ -3,11 +3,13 @@ bell-like partials with soft attack and exponential decay.
 Run: python3 tools/gold/make_sounds.py  (writes assets/audio/gold_*.wav and
 the Android/iOS notification copies)."""
 import math
+import random
 import struct
 import wave
 from pathlib import Path
 
-RATE = 44100
+# Small on purpose (APK size gate): 16 kHz, 8-bit with dither.
+RATE = 16000
 
 
 def bell(freq, start, dur, amp=0.5):
@@ -51,9 +53,12 @@ def write(path, samples):
     path.parent.mkdir(parents=True, exist_ok=True)
     with wave.open(str(path), "wb") as w:
         w.setnchannels(1)
-        w.setsampwidth(2)
+        w.setsampwidth(1)
         w.setframerate(RATE)
-        w.writeframes(b"".join(struct.pack("<h", int(max(-1, min(1, s)) * 32767)) for s in samples))
+        rnd = random.Random(7)
+        w.writeframes(bytes(
+            max(0, min(255, int(round(128 + max(-1, min(1, s)) * 127 + rnd.random() - rnd.random()))))
+            for s in samples))
 
 
 C5, E5, G5, C6, E6, G6, A5, D6 = 523.25, 659.25, 783.99, 1046.5, 1318.5, 1568.0, 880.0, 1174.7

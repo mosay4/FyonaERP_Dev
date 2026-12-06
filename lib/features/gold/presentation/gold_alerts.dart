@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/services/connectivity_service.dart';
+import '../../../core/utils/currency_formatter.dart' show appLocale;
+import '../data/gold_background.dart';
 import '../../../shared/services/notification_service.dart';
 import '../domain/gold_models.dart';
 import 'gold_providers.dart';
@@ -171,6 +173,18 @@ class GoldTarget {
 abstract final class GoldAlertEngine {
   static bool _busy = false;
 
+  /// Copies the alert choices for the background (and joins/leaves the
+  /// market topic).
+  static Future<void> mirror(T Function<T>(ProviderListenable<T>) read) async {
+    final store = await read(goldStoreProvider.future);
+    await GoldBackground.mirror(
+      enabled: read(goldEnabledProvider),
+      currency: read(goldCurrencyProvider),
+      settings: GoldAlertSettings.fromJson(await store.getJson('alerts')),
+      lang: appLocale,
+    );
+  }
+
   static Future<GoldAlertSettings> settings(WidgetRef ref) async {
     final store = await ref.read(goldStoreProvider.future);
     return GoldAlertSettings.fromJson(await store.getJson('alerts'));
@@ -186,7 +200,8 @@ abstract final class GoldAlertEngine {
       final store = await read(goldStoreProvider.future);
       final s = GoldAlertSettings.fromJson(await store.getJson('alerts'));
       if (!s.any) return;
-      final state = await store.getJson('alert_state') ?? <String, Object?>{};
+      // One state for the open app and the background (no double alerts).
+      final state = await GoldBackground.loadState();
       var events = <Map<String, Object?>>[];
       if ((s.opportunity || s.trend || s.risk || s.events) && read(connectivityServiceProvider).isOnline) {
         try {
@@ -199,7 +214,7 @@ abstract final class GoldAlertEngine {
       }
       final r = goldAlertDecide(s, q, state, events: events);
       final next = {...r.state, 'events_since': events.isEmpty ? state['events_since'] : '${events.last['ts'] ?? state['events_since'] ?? ''}'};
-      await store.setJson('alert_state', next);
+      await GoldBackground.saveState(next);
       final ar = WidgetsBinding.instance.platformDispatcher.locale.languageCode == 'ar';
       for (final (kind, _, textAr, textEn) in r.fire) {
         try {
@@ -213,21 +228,71 @@ abstract final class GoldAlertEngine {
   }
 }
 
-/// While the app is open (any screen) and an alert is on: check every minute.
+/// The Gold Wallet's life outside its screens (only while it is turned on):
+/// - connection back → refresh everything saved for offline use, then
+///   check the alerts against the new price and events (catch-up);
+/// - app back to the foreground / every 15 min → the same refresh;
+/// - every minute while open → the price check for alerts (online), or the
+///   last saved price (offline: a target set at or past it still fires).
 final goldAlertRuntimeProvider = Provider<void>((ref) {
-  if (!ref.watch(goldEnabledProvider)) return;
-  final timer = Timer.periodic(const Duration(minutes: 1), (_) async {
-    if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.paused) return;
-    if (!ref.read(connectivityServiceProvider).isOnline) return;
+  if (!ref.watch(goldEnabledProvider)) {
+    unawaited(GoldBackground.disable().catchError((_) {}));
+    return;
+  }
+  final connectivity = ref.read(connectivityServiceProvider);
+  // Keep the background copy of the alert choices current.
+  unawaited(() async {
     try {
-      // No alert turned on: no request at all.
-      final store = await ref.read(goldStoreProvider.future);
-      if (!GoldAlertSettings.fromJson(await store.getJson('alerts')).any) return;
-      final q = await ref.read(goldApiProvider).price(ref.read(goldCurrencyProvider));
-      if (q != null && q.isLive) await GoldAlertEngine.checkWith(ref.read, q);
+      await GoldAlertEngine.mirror(ref.read);
     } catch (_) {}
+  }());
+
+  Future<void> sync({bool force = false}) async {
+    try {
+      await GoldSync.refreshAll(ref.read, force: force);
+      final store = await ref.read(goldStoreProvider.future);
+      final cur = ref.read(goldCurrencyProvider);
+      final q = GoldQuote.fromJson(await store.getJson('last_quote_$cur'));
+      if (q != null) await GoldAlertEngine.checkWith(ref.read, q);
+    } catch (_) {}
+  }
+
+  var minutes = 0;
+  Future<void> tick() async {
+    // In the background (process still alive, e.g. Android builds without
+    // push): every 5 minutes instead of every minute.
+    minutes++;
+    if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.paused && minutes % 5 != 0) return;
+    try {
+      final store = await ref.read(goldStoreProvider.future);
+      // No alert turned on: no request at all.
+      if (!GoldAlertSettings.fromJson(await store.getJson('alerts')).any) return;
+      final cur = ref.read(goldCurrencyProvider);
+      GoldQuote? q;
+      if (connectivity.isOnline) {
+        try {
+          q = await ref.read(goldApiProvider).price(cur);
+          if (q != null) await store.setJson('last_quote_$cur', q.toJson());
+        } catch (_) {}
+      }
+      q ??= GoldQuote.fromJson(await store.getJson('last_quote_$cur'));
+      if (q != null) await GoldAlertEngine.checkWith(ref.read, q);
+    } catch (_) {}
+  }
+
+  unawaited(sync(force: true));
+  final sub = connectivity.onConnectivityChanged.listen((online) {
+    if (online) unawaited(sync(force: true));
   });
-  ref.onDispose(timer.cancel);
+  final life = AppLifecycleListener(onResume: () => unawaited(sync()));
+  final minute = Timer.periodic(const Duration(minutes: 1), (_) => tick());
+  final quarter = Timer.periodic(const Duration(minutes: 15), (_) => sync());
+  ref.onDispose(() {
+    sub.cancel();
+    life.dispose();
+    minute.cancel();
+    quarter.cancel();
+  });
 });
 
 class GoldAlertsPage extends ConsumerStatefulWidget {
@@ -251,6 +316,7 @@ class _GoldAlertsPageState extends ConsumerState<GoldAlertsPage> {
     setState(() => _s = s);
     final store = await ref.read(goldStoreProvider.future);
     await store.setJson('alerts', s.toJson());
+    await GoldAlertEngine.mirror(ref.read);
   }
 
   @override

@@ -1,0 +1,21 @@
+[Unit]
+Description=FYONA GOLD market pulse to FCM topic gold_market_v1 (market data only)
+After=fyona-gold.service
+
+[Service]
+Type=oneshot
+DynamicUser=yes
+StateDirectory=fyona-gold-publish
+WorkingDirectory=/opt/fyona-gold/current
+LoadCredential=firebase:/var/lib/private/fyona-directory-qa-enroll/run/firebase-admin.json
+Environment=PYTHONPATH=/opt/fyona-gold/current:/opt/fyona-directory-qa/python/site-packages
+Environment=HTTPS_PROXY=http://127.0.0.1:18990 NO_PROXY=127.0.0.1,localhost PYTHONDONTWRITEBYTECODE=1
+ExecStart=/opt/fyona-directory-qa/python/python3 -m gold.publisher --state ${STATE_DIRECTORY} --credential ${CREDENTIALS_DIRECTORY}/firebase
+Nice=10
+MemoryMax=300M
+TimeoutStartSec=90
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX

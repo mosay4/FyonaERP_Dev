@@ -100,6 +100,25 @@ class GoldAnalysisPage extends ConsumerWidget {
           return ListView(
             padding: const EdgeInsets.all(16),
             children: [
+              if (d['_local'] == true)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: GoldCard(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                    child: Row(children: [
+                      Icon(Icons.phone_iphone_rounded, size: 18, color: GoldTheme.accent(context)),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          gt(context,
+                              'تحليل داخلي على جهازك من آخر بيانات محفوظة (حتى ${_day(d['data_until'])}). يتحدّث تلقائياً عند رجوع الإنترنت.',
+                              'On-device study of the last saved data (up to ${_day(d['data_until'])}). Updates by itself when internet returns.'),
+                          style: GoldTheme.style(context, size: 12, weight: FontWeight.w600),
+                        ),
+                      ),
+                    ]),
+                  ),
+                ),
               if (d['_offline'] == true || at != null)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 10),
@@ -135,6 +154,13 @@ class GoldAnalysisPage extends ConsumerWidget {
         },
       ),
     );
+  }
+
+  static String _day(Object? iso) {
+    final t = DateTime.tryParse('${iso ?? ''}');
+    if (t == null) return '—';
+    final l = t.toLocal();
+    return '${l.year}/${l.month.toString().padLeft(2, '0')}/${l.day.toString().padLeft(2, '0')}';
   }
 
   Widget _empty(BuildContext context) => Center(

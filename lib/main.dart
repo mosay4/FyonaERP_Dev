@@ -1,4 +1,5 @@
 import 'package:fyona_flutter/features/subscription/presentation/providers/apple_iap_provider.dart';
+import 'features/gold/data/gold_background.dart';
 import 'dart:async';
 import 'dart:io' show Platform;
 import 'package:firebase_core/firebase_core.dart';
@@ -61,6 +62,14 @@ Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
   try {
     await ClientDiagnostics.record('received', 'bg ${message.messageId ?? ''}');
   } catch (_) {}
+  // Gold Wallet market pulse: the phone decides its own alerts (silent
+  // otherwise). Market data only; nothing about the user is in it.
+  if ((message.data['type']?.toString() ?? '') == 'gold_tick') {
+    try {
+      await GoldBackground.handlePulse(message.data);
+    } catch (_) {}
+    return;
+  }
   try {
     final data = message.data;
     if ((data['type']?.toString() ?? '') == 'avatar_updated') return;

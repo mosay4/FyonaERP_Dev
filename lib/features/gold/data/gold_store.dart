@@ -165,4 +165,10 @@ final class GoldStore {
   }
 
   Future<void> setJson(String k, Object v) => setValue(k, jsonEncode(v));
+
+  /// Saved keys starting with [prefix] (e.g. the last quote per currency).
+  Future<List<String>> keysLike(String prefix) async {
+    final r = await _db.query('gold_kv', columns: ['k'], where: 'k LIKE ?', whereArgs: ['$prefix%']);
+    return [for (final row in r) '${row['k']}'];
+  }
 }
