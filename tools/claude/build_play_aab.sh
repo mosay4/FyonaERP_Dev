@@ -11,7 +11,10 @@ expected='2B:8F:0F:B3:0A:60:80:53:FF:4D:22:EC:A0:E2:D5:60:40:80:D1:F0:2C:F5:B2:6
 export ANDROID_HOME=${ANDROID_HOME:-/opt/fyona/android-sdk} JAVA_HOME=${JAVA_HOME:-/opt/fyona/java17}
 export PATH=/opt/fyona/flutter/bin:$JAVA_HOME/bin:$PATH
 base=https://qa.fyonacompany.com:18443/api/v1
+# Obfuscated (security round 06-12); the symbols stay here, never in the
+# bundle — upload them to Play Console only for readable crash reports.
 nice -n 10 flutter build appbundle --release --no-pub --build-number="$build" \
+  --obfuscate --split-debug-info="${out%.aab}-symbols" \
   --dart-define=FYONA_DIRECTORY_PILOT=true --dart-define=FYONA_DIRECTORY_PILOT_SIGNUP=true \
   --dart-define="FYONA_DIRECTORY_SETUP_URL=$base" \
   --dart-define=FYONA_BUSINESS_LEDGER_QA=true --dart-define=FYONA_BUSINESS_CASH_RELAY_QA=true \
