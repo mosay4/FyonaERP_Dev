@@ -26,4 +26,4 @@ env -i PATH="$PATH" HOME="$HOME" LANG=C.UTF-8 TMPDIR=/tmp/opencode PYTHONDONTWRI
   JWT_SECRET_KEY=synthetic-test-only-key-6193 DATABASE_URL="postgresql+asyncpg://root@/fyona_cutover_fixture?host=$cut/socket" \
   REDIS_URL="unix://$cut/socket/test-only-redis.sock" CELERY_BROKER_URL=memory:// CELERY_RESULT_BACKEND=cache+memory:// \
   FYONA_TEST_CUTOVER_SOCKET="$cut/socket" \
-  "$py" -m pytest -c backend/pytest.ini -q -p no:cacheprovider "$@"
+  "$py" -m pytest -c backend/pytest.ini -q -p no:cacheprovider --basetemp="$cut/pytest" "$@"

@@ -22,10 +22,26 @@ adb shell monkey -p "$pkg" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1
 sleep 20
 adb shell pidof "$pkg" >/dev/null && log "OK starts offline" || { log "FAIL app died on offline start"; fail=1; }
 
-if adb shell run-as "$pkg" ls files 2>&1 | grep -qiE "not debuggable|unknown package|is unknown"; then
-  log "OK run-as refused (private data not reachable through the debugger)"
+# What Android itself recorded for the installed app (independent of the
+# emulator image, which is a userdebug build where run-as is always allowed).
+flags=$(adb shell dumpsys package "$pkg" | grep -m1 -E "^\s+flags=\[" | tr -d '\r')
+log "package flags:$flags"
+if echo "$flags" | grep -q "DEBUGGABLE"; then
+  log "FAIL the installed app is debuggable (debugger / run-as reach its data)"; fail=1
 else
-  log "FAIL run-as reached the app's private data"; fail=1
+  log "OK not debuggable"
+fi
+if echo "$flags" | grep -q "ALLOW_BACKUP"; then
+  log "FAIL adb backup allowed (the local ledger could be copied off the phone)"; fail=1
+else
+  log "OK backup of app data refused"
+fi
+debug_build=$(adb shell getprop ro.debuggable | tr -d '\r')
+runas=$(adb shell run-as "$pkg" ls files 2>&1 | tr -d '\r' | head -2 | tr '\n' ' ')
+if [ "$debug_build" != "1" ] && ! echo "$runas" | grep -qiE "not debuggable|unknown package|is unknown"; then
+  log "FAIL run-as reached the app's private data on a user build: $runas"; fail=1
+else
+  log "info: run-as on this image (ro.debuggable=$debug_build): $runas"
 fi
 
 for uri in "fyona://open/%00%00" "fyona://../../../../etc/passwd" "https://erp.fyonacompany.com/pay?x=%ff%fe" \

@@ -724,7 +724,11 @@ class TestLegacyAndAdmin:
 
     async def test_legacy_login_flag_for_qa(self, env, monkeypatch):
         monkeypatch.setattr(env.settings, "AUTH_LEGACY_EMAIL_ROUTES", "login")
+        # Security round 06-12: only the synthetic QA domain may use it; a
+        # real account would skip /auth2's new-device approval.
         r = await env.client.post("/auth/login", json={"email": "a@b.co", "password": "x" * 8})
+        assert r.status_code == 410
+        r = await env.client.post("/auth/login", json={"email": "a@example.test", "password": "x" * 8})
         assert r.status_code == 401
         r = await env.client.post("/auth/register", json={
             "full_name": "xx", "email": "a@b.co", "password": "x" * 8})

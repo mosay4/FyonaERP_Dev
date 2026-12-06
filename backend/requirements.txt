@@ -54,12 +54,12 @@ tenacity==9.0.0
 psutil==6.1.1
 
 # ── Crypto (JWT signatures; also for encrypting runtime config secrets) ──
-cryptography>=43.0.0
+cryptography==50.0.2
 # google-auth (firebase-admin) pulls pyasn1; pin a fixed release (security 06-12)
 pyasn1>=0.6.5
 pyasn1-modules>=0.4.2
 
 # ── Payments ──
-stripe>=11.0.0,<13.0.0
+stripe==12.5.2
 
 

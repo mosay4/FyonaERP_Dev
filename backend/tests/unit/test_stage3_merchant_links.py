@@ -11,12 +11,14 @@ from app.domain.entities.auth_entities import Organization, User
 from app.domain.entities.business_entities import Customer, Supplier
 from app.domain.entities.notification_entities import AppNotification
 from app.domain.entities.push_entities import DeviceToken
-from app.domain.services import merchant_link_service as svc, push_service
+from app.domain.services import merchant_link_service as svc, push_service, section_entitlements
 
 
 async def seed(db, kind='customer'):
     merchant = Organization(id=uuid4(), name='Merchant', slug=uuid4().hex)
     personal = Organization(id=uuid4(), name='Personal', slug=uuid4().hex)
+    # Linking needs a running FYONA subscription on the invited side (owner 06-12).
+    section_entitlements.activate(personal, 'personal', days=2)
     db.add_all([merchant, personal])
     await db.flush()
     owner = User(id=uuid4(), organization_id=merchant.id, role='owner',
