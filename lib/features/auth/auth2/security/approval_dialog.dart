@@ -183,7 +183,7 @@ class _ApprovalDialogState extends ConsumerState<ApprovalDialog> {
             ),
             const SizedBox(height: 12),
             Text(
-              a2(context, 'approvalTitle'),
+              a2(context, a.isPasswordChange ? 'approvalTitlePw' : 'approvalTitle'),
               textAlign: TextAlign.center,
               style: TextStyle(
                 fontFamily: 'Cairo',
@@ -193,7 +193,7 @@ class _ApprovalDialogState extends ConsumerState<ApprovalDialog> {
               ),
             ),
             Text(
-              a2(context, 'approvalSubtitle'),
+              a2(context, a.isPasswordChange ? 'approvalSubtitlePw' : 'approvalSubtitle'),
               textAlign: TextAlign.center,
               style: TextStyle(
                 fontFamily: 'Cairo',
@@ -292,7 +292,7 @@ class _ApprovalDialogState extends ConsumerState<ApprovalDialog> {
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      a2(context, 'approvalWarning'),
+                      a2(context, a.isPasswordChange ? 'approvalWarningPw' : 'approvalWarning'),
                       style: const TextStyle(
                         fontFamily: 'Cairo',
                         fontSize: 12,

@@ -21,6 +21,7 @@ abstract final class ProofPurpose {
   static const register = 'register';
   static const accountVerify = 'account_verify';
   static const accountDelete = 'account_delete';
+  static const passwordChange = 'password_change';
 }
 
 class EnrolledDevice {
@@ -219,6 +220,38 @@ class Auth2Service {
   Future<List<TrustedDevice>> devices() => bound(api.devices);
 
   Future<List<PendingApproval>> pendingApprovals() => bound(api.pendingApprovals);
+
+  Future<PasswordChangeOptions> passwordChangeOptions() =>
+      bound(api.passwordChangeOptions);
+
+  /// A secondary device asks the primary device for a code.
+  Future<OtpChallenge> passwordChangeCode() => bound(api.passwordChangeCode);
+
+  /// Changes the password. [mode]: `current` (old password), `primary`
+  /// (this is the primary device) or `code` (the primary device's code).
+  /// Returns whether every device (this one too) was signed out.
+  Future<bool> passwordChange({
+    required String mode,
+    required String newPassword,
+    String? currentPassword,
+    String? challengeId,
+    String? code,
+    bool signOutAll = false,
+  }) =>
+      bound(() async {
+        DeviceProof? p;
+        if (mode != 'current') p = await proof(ProofPurpose.passwordChange);
+        return api.passwordChange(
+          mode: mode,
+          newPassword: newPassword,
+          currentPassword: currentPassword,
+          challengeId: challengeId,
+          code: code,
+          signOutAll: signOutAll,
+          nonce: p?.nonce,
+          signature: p?.signature,
+        );
+      });
 
   Future<OtpChallenge> phoneChangeStart({
     required String newPhoneE164,

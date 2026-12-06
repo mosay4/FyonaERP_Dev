@@ -111,6 +111,20 @@ abstract class Auth2Api {
 
   Future<List<PendingApproval>> pendingApprovals();
 
+  /// Password change from its own page (owner 06-12).
+  Future<PasswordChangeOptions> passwordChangeOptions();
+  Future<OtpChallenge> passwordChangeCode();
+  Future<bool> passwordChange({
+    required String mode,
+    required String newPassword,
+    String? currentPassword,
+    String? challengeId,
+    String? code,
+    bool signOutAll = false,
+    String? nonce,
+    String? signature,
+  });
+
   Future<ApprovalCode> approvalCode(
     String approvalId, {
     required String nonce,
@@ -447,6 +461,41 @@ class DioAuth2Api implements Auth2Api {
         'nonce': nonce,
         'signature': signature,
       }));
+
+  @override
+  Future<PasswordChangeOptions> passwordChangeOptions() async {
+    final data = await _getRaw('$_p/password/change/options');
+    return PasswordChangeOptions.fromJson(
+        data is Map ? Map<String, dynamic>.from(data) : const {});
+  }
+
+  @override
+  Future<OtpChallenge> passwordChangeCode() async =>
+      OtpChallenge.fromJson(await _post('$_p/password/change/code'));
+
+  @override
+  Future<bool> passwordChange({
+    required String mode,
+    required String newPassword,
+    String? currentPassword,
+    String? challengeId,
+    String? code,
+    bool signOutAll = false,
+    String? nonce,
+    String? signature,
+  }) async {
+    final j = await _post('$_p/password/change', {
+      'mode': mode,
+      'new_password': newPassword,
+      if (currentPassword != null) 'current_password': currentPassword,
+      if (challengeId != null) 'challenge_id': challengeId,
+      if (code != null) 'code': code,
+      'sign_out_all': signOutAll,
+      if (nonce != null) 'nonce': nonce,
+      if (signature != null) 'signature': signature,
+    });
+    return j['logout_all'] == true;
+  }
 
   @override
   Future<List<PendingApproval>> pendingApprovals() async {

@@ -272,7 +272,8 @@ class FcmService {
     if (id.isEmpty) return;
     try {
       await _ref.read(notificationServiceProvider).showSecurityNotification(
-            title: auth2T('approvalNotifTitle'),
+            title: auth2T(data['kind'] == 'password_change'
+                ? 'approvalTitlePw' : 'approvalNotifTitle'),
             body: auth2T('approvalNotifBody'),
             payload: approvalRoute(id),
           );

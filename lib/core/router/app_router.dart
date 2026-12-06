@@ -59,7 +59,7 @@ import '../../features/auth/auth2/security/devices_page.dart';
 import '../../features/auth/auth2/account_verification.dart';
 import '../../features/auth/presentation/pages/account_verify_page.dart';
 import '../../features/auth/presentation/pages/forgot_password_page.dart';
-import '../../features/auth/presentation/pages/change_password_page.dart';
+import '../../features/auth/auth2/security/change_password_page.dart';
 import '../../features/auth/presentation/pages/choose_usage_page.dart';
 import '../../features/auth/presentation/pages/sessions_page.dart';
 import '../../features/auth/presentation/providers/auth_provider.dart';

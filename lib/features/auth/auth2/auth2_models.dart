@@ -204,7 +204,14 @@ class PendingApproval {
   final DateTime createdAt;
   final DateTime expiresAt;
 
+  /// `new_device` (a sign-in) or `password_change` (a secondary device asks
+  /// the primary device for a code to change the password, owner 06-12).
+  final String kind;
+
+  bool get isPasswordChange => kind == 'password_change';
+
   const PendingApproval({
+    this.kind = 'new_device',
     required this.approvalId,
     required this.deviceName,
     required this.deviceModel,
@@ -227,6 +234,7 @@ class PendingApproval {
             created.add(const Duration(minutes: 5));
     final loc = j['location_hint']?.toString().trim();
     return PendingApproval(
+      kind: (j['kind'] ?? 'new_device').toString(),
       approvalId: (j['approval_id'] ?? '').toString(),
       deviceName: (d['name'] ?? '').toString(),
       deviceModel: (d['model'] ?? '').toString(),
@@ -316,4 +324,37 @@ class TrustedDevice {
         current: current,
         primaryClaimUntil: primaryClaimUntil,
       );
+}
+
+
+/// What this device may use to change the password (owner 06-12).
+class PasswordChangeOptions {
+  final bool isPrimary;
+  final bool canCode;
+  final bool hasPassword;
+  final String? primaryName;
+  final String? phoneHint;
+
+  const PasswordChangeOptions({
+    required this.isPrimary,
+    required this.canCode,
+    required this.hasPassword,
+    this.primaryName,
+    this.phoneHint,
+  });
+
+  factory PasswordChangeOptions.fromJson(Map<String, dynamic> j) {
+    String? text(Object? v) {
+      final t = v?.toString().trim() ?? '';
+      return t.isEmpty ? null : t;
+    }
+
+    return PasswordChangeOptions(
+      isPrimary: j['is_primary'] == true,
+      canCode: j['can_code'] == true,
+      hasPassword: j['has_password'] != false,
+      primaryName: text(j['primary_name']),
+      phoneHint: text(j['phone_hint']),
+    );
+  }
 }

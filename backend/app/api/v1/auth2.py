@@ -974,6 +974,9 @@ async def refresh(body: RefreshIn, request: Request, db: AsyncSession = Depends(
 
 
 # ── Primary-device approvals ──
+APPROVAL_PURPOSES = ("new_device", "password_change")
+
+
 def _device_first(ch: OtpChallenge) -> bool:
     """Sent to the trusted devices first. After 60 s the phone cycle takes
     over (channel → whatsapp/sms) but the trusted device can still approve."""
@@ -982,7 +985,7 @@ def _device_first(ch: OtpChallenge) -> bool:
 
 async def _approval(db: AsyncSession, user_id: UUID, approval_id: str) -> OtpChallenge:
     ch = await engine.get(db, approval_id, lock=True)
-    if (ch is None or ch.user_id != user_id or ch.purpose != "new_device"
+    if (ch is None or ch.user_id != user_id or ch.purpose not in APPROVAL_PURPOSES
             or not _device_first(ch) or ch.status in engine.TERMINAL
             or ch.status_reason == "denied"):
         raise AuthError("approval_not_found", 404)
@@ -999,7 +1002,7 @@ async def approvals_pending(request: Request, user_id: UUID = Depends(get_curren
         caller = await _caller(db, request, user_id, sid)
         now = engine.utcnow()
         rows = (await db.execute(select(OtpChallenge).where(
-            OtpChallenge.user_id == user_id, OtpChallenge.purpose == "new_device",
+            OtpChallenge.user_id == user_id, OtpChallenge.purpose.in_(APPROVAL_PURPOSES),
             OtpChallenge.status.in_(("queued", "sent", "delivered", "fallback_sms", "failed")),
             OtpChallenge.expires_at > now).order_by(OtpChallenge.created_at.desc()))).scalars().all()
         out = []
@@ -1007,9 +1010,13 @@ async def approvals_pending(request: Request, user_id: UUID = Depends(get_curren
             if (not _device_first(ch) or ch.status_reason == "denied"
                     or ch.device_id == caller.device_id):
                 continue
+            # A password change code is shown on the primary device only.
+            if ch.purpose == "password_change" and not caller.is_primary:
+                continue
             ctx = ch.context or {}
             out.append({
                 "approval_id": str(ch.id),
+                "kind": ch.purpose,
                 "device": ctx.get("device") or {},
                 "location_hint": ctx.get("location_hint"),
                 "created_at": engine._aw(ch.created_at).isoformat(),
@@ -1031,6 +1038,8 @@ async def approval_code(approval_id: str, body: ProofIn, request: Request,
                      purpose="approval_code", nonce=body.nonce, signature=body.signature)
         ch = await _approval(db, user_id, approval_id)
         if ch.device_id == caller.device_id:
+            raise AuthError("approval_not_found", 404)
+        if ch.purpose == "password_change" and not caller.is_primary:
             raise AuthError("approval_not_found", 404)
         code = engine.reveal_code(ch)
         if not code:
@@ -1588,6 +1597,128 @@ async def password_reset(body: ResetIn, request: Request, db: AsyncSession = Dep
             out.update(await _issue(db, request, user, device))
             out["signed_in"] = True
         return out
+    except (AuthError, OtpError) as err:
+        _raise(err)
+
+
+# ── Password change from inside the app (owner 06-12) ──
+class PasswordChangeIn(BaseModel):
+    """mode: current = the old password; primary = this is the primary
+    device (no old password, no code); code = the code the primary device
+    shows (a secondary device that forgot the password)."""
+    mode: str = Field(pattern="^(current|primary|code)$")
+    new_password: str
+    current_password: Optional[str] = None
+    challenge_id: Optional[str] = None
+    code: Optional[str] = None
+    sign_out_all: bool = False
+    nonce: Optional[str] = None
+    signature: Optional[str] = None
+
+
+@router.get("/password/change/options")
+async def password_change_options(request: Request,
+                                  user_id: UUID = Depends(get_current_user_uuid),
+                                  sid: Optional[UUID] = Depends(get_current_session_id),
+                                  db: AsyncSession = Depends(get_db)):
+    """What this device may use: the primary device changes the password
+    directly; another device needs the old password or the primary's code."""
+    try:
+        caller = await _caller(db, request, user_id, sid)
+        primary = await a2.primary_device(db, user_id)
+        user = await db.get(User, user_id)
+        return {
+            "is_primary": bool(caller.is_primary),
+            "primary_name": (primary.name or primary.model or "") if primary is not None
+            and primary.device_id != caller.device_id else None,
+            "can_code": bool(primary is not None and a2.device_is_trusted(primary)
+                             and primary.device_id != caller.device_id),
+            "has_password": bool(user and user.password_hash),
+            "phone_hint": phone_hint(user.phone_e164) if user else None,
+        }
+    except (AuthError, OtpError) as err:
+        _raise(err)
+
+
+@router.post("/password/change/code")
+async def password_change_code(request: Request,
+                               user_id: UUID = Depends(get_current_user_uuid),
+                               sid: Optional[UUID] = Depends(get_current_session_id),
+                               db: AsyncSession = Depends(get_db)):
+    """A secondary device asks the primary device for a code."""
+    try:
+        caller = await _caller(db, request, user_id, sid)
+        if caller.is_primary:
+            raise OtpError("channel_not_allowed")
+        primary = await a2.primary_device(db, user_id)
+        if primary is None or not a2.device_is_trusted(primary) \
+                or primary.device_id == caller.device_id:
+            raise AuthError("no_primary_device", 409)
+        user = await db.get(User, user_id)
+        context = {"device": {"name": caller.name, "model": caller.model,
+                              "os": caller.os, "os_version": caller.os_version},
+                   "location_hint": await _location_hint(_ip(request))}
+        ch = await engine.start(
+            db, purpose="password_change", phone_e164=user.phone_e164, channel="device",
+            locale=user.preferred_language or "ar", user_id=user.id, ip=_ip(request),
+            device_id=caller.device_id,
+            idempotency_key=f"pwc:{caller.device_id}:{int(a2.utcnow().timestamp() // 60)}",
+            payload={"kind": "password_change", "user_id": str(user.id)},
+            context=context, country=user.phone_country)
+        out = await _otp_started(db, ch)
+        out["primary_name"] = primary.name or primary.model or ""
+        return out
+    except (AuthError, OtpError) as err:
+        _raise(err)
+
+
+@router.post("/password/change")
+async def password_change(body: PasswordChangeIn, request: Request,
+                          user_id: UUID = Depends(get_current_user_uuid),
+                          sid: Optional[UUID] = Depends(get_current_session_id),
+                          db: AsyncSession = Depends(get_db)):
+    try:
+        a2.check_password_policy(body.new_password)
+        caller = await _caller(db, request, user_id, sid)
+        user = await db.get(User, user_id)
+        if user is None or user.status != "active":
+            raise AuthError("account_inactive", 403)
+        if body.mode == "current":
+            if not user.password_hash or not body.current_password \
+                    or not verify_password(body.current_password, user.password_hash):
+                raise AuthError("invalid_credentials", 401)
+        else:
+            # Both other ways need this device's own key (a stolen access
+            # token alone can never change the password).
+            await _proof(db, public_key=caller.public_key, device_id=caller.device_id,
+                         purpose="password_change", nonce=body.nonce, signature=body.signature)
+            if body.mode == "primary":
+                if not caller.is_primary:
+                    raise AuthError("not_primary", 403)
+            else:
+                if not body.challenge_id or not body.code:
+                    raise OtpError("otp_invalid")
+                ch, payload, _phone = await engine.verify(
+                    db, body.challenge_id, body.code, purposes={"password_change"})
+                if payload.get("user_id") != str(user_id) or ch.device_id != caller.device_id:
+                    raise OtpError("otp_not_found", 404)
+        now = a2.utcnow()
+        user.password_hash = hash_password(body.new_password)
+        user.updated_at = now
+        if body.sign_out_all:
+            user.tokens_valid_after = now.replace(microsecond=0)
+            await _svc(db)._session_repo.deactivate_all_for_user(user_id)
+        await db.flush()
+        from app.api.v1.auth import _end_other_sessions_keep_main, _password_changed_notice
+        if not body.sign_out_all:
+            await _end_other_sessions_keep_main(db, user_id, sid)
+        await db.commit()
+        await _password_changed_notice(db, user_id, body.sign_out_all,
+                                       caller.name or caller.model)
+        logger.info("auth2_password_changed", user_id=str(user_id), mode=body.mode,
+                    sign_out_all=body.sign_out_all)
+        return {"ok": True, "logout_all": body.sign_out_all,
+                "message_ar": "تم تغيير كلمة المرور", "message_en": "Password changed"}
     except (AuthError, OtpError) as err:
         _raise(err)
 

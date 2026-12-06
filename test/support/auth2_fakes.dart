@@ -309,6 +309,41 @@ class FakeAuth2Api implements Auth2Api {
     return fakeAuthenticated(primary: true);
   }
 
+  PasswordChangeOptions pwOptions = const PasswordChangeOptions(
+      isPrimary: true, canCode: false, hasPassword: true);
+
+  @override
+  Future<PasswordChangeOptions> passwordChangeOptions() async {
+    calls.add(ApiCall('passwordChangeOptions', {}));
+    return pwOptions;
+  }
+
+  @override
+  Future<OtpChallenge> passwordChangeCode() async {
+    calls.add(ApiCall('passwordChangeCode', {}));
+    return fakeChallenge(id: 'pwc-1', channel: 'device');
+  }
+
+  @override
+  Future<bool> passwordChange({
+    required String mode,
+    required String newPassword,
+    String? currentPassword,
+    String? challengeId,
+    String? code,
+    bool signOutAll = false,
+    String? nonce,
+    String? signature,
+  }) async {
+    calls.add(ApiCall('passwordChange', {
+      'mode': mode, 'new_password': newPassword, 'current_password': currentPassword,
+      'challenge_id': challengeId, 'code': code, 'sign_out_all': signOutAll,
+      'nonce': nonce, 'signature': signature,
+    }));
+    if (code != null) _check(code);
+    return signOutAll;
+  }
+
   @override
   Future<List<PendingApproval>> pendingApprovals() async {
     calls.add(ApiCall('pendingApprovals', {}));

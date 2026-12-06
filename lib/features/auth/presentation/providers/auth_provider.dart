@@ -129,69 +129,38 @@ class AuthNotifier extends StateNotifier<AuthState> {
     _checkSession();
   }
 
-  /// A 401 with a dead refresh token does NOT mean "ask for email+password".
-  /// Unless the user explicitly logged out, the session is parked in the
-  /// [AuthStatus.sessionExpired] re-entry gate (fingerprint / stored
-  /// password only) whenever recovery material exists on this device.
+  /// The server ended this session (owner 06-12): kicked from «Sessions &
+  /// devices», the password changed elsewhere, «sign out of all devices», an
+  /// expired sign-in… The device goes straight to the sign-in screen — never
+  /// to the lock / re-entry gate, which is only for the idle time-out.
   Future<void> _handleSessionExpired() async {
     _sessionPassword = null;
     try {
       _ref.read(sessionTimeoutProvider.notifier).unlock();
     } catch (_) {}
-    if (!state.isAuthenticated) return;
-    UserModel? displayUser = state.user ?? await _snapshotUser();
-    if (await _hasRecoveryMaterial()) {
-      state = state.copyWith(
-        status: AuthStatus.sessionExpired,
-        user: displayUser,
-        isLoading: false,
-        error: null,
-      );
-    } else {
-      state = const AuthState(status: AuthStatus.unauthenticated);
-    }
+    if (!state.isAuthenticated && state.status != AuthStatus.sessionExpired) return;
+    await _signOutToLogin();
   }
 
-  /// True when this device can re-enter without typing email+password:
-  /// a fingerprint snapshot or saved biometric credentials exist.
-  Future<bool> _hasRecoveryMaterial() async {
+  Future<void> _signOutToLogin() async {
     try {
-      if (await _localDataSource.hasBiometricSnapshot()) return true;
-      final email = await _localDataSource.getBiometricEmail();
-      final password = await _localDataSource.getBiometricPassword();
-      return email != null &&
-          email.isNotEmpty &&
-          password != null &&
-          password.isNotEmpty;
-    } catch (_) {
-      return false;
-    }
-  }
-
-  Future<UserModel?> _snapshotUser() async {
+      await _localDataSource.clearAuth();
+    } catch (_) {}
     try {
-      final raw = await _localDataSource.getBiometricSnapshotUser();
-      if (raw == null || raw.isEmpty) return null;
-      return UserModel.fromJson(jsonDecode(raw) as Map<String, dynamic>);
-    } catch (_) {
-      return null;
-    }
+      await _localDataSource.clearBiometricSnapshot();
+    } catch (_) {}
+    try {
+      await PersonalLedger.deactivate();
+    } catch (_) {}
+    state = AuthState(
+      status: AuthStatus.unauthenticated,
+      error: auth2T('sessionEndedRemotely'),
+    );
   }
 
-  /// Park in the re-entry gate when recovery exists, else full logout state.
-  Future<void> _enterExpiredOrLoggedOut() async {
-    final displayUser = state.user ?? await _snapshotUser();
-    if (await _hasRecoveryMaterial()) {
-      state = state.copyWith(
-        status: AuthStatus.sessionExpired,
-        user: displayUser,
-        isLoading: false,
-        error: null,
-      );
-    } else {
-      state = const AuthState(status: AuthStatus.unauthenticated);
-    }
-  }
+  /// The saved session is gone (the server ended it): the sign-in screen
+  /// (owner 06-12), never the lock gate.
+  Future<void> _enterExpiredOrLoggedOut() => _signOutToLogin();
 
   /// Verifies a password against the in-memory session password, falling back
   /// to the stored biometric credentials when available.

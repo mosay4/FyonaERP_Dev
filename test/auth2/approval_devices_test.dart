@@ -8,6 +8,7 @@ import 'package:fyona_flutter/features/auth/auth2/auth2_api.dart';
 import 'package:fyona_flutter/features/auth/auth2/auth2_models.dart';
 import 'package:fyona_flutter/features/auth/auth2/security/approval_dialog.dart';
 import 'package:fyona_flutter/features/auth/auth2/security/approvals_page.dart';
+import 'package:fyona_flutter/features/auth/auth2/security/change_password_page.dart';
 import 'package:fyona_flutter/features/auth/auth2/security/change_phone_page.dart';
 import 'package:fyona_flutter/features/auth/auth2/security/devices_page.dart';
 import 'package:fyona_flutter/features/auth/di/auth_providers.dart';
@@ -359,6 +360,59 @@ void main() {
       await tester.tap(find.byKey(const Key('claim_cancel')));
       await pumpFor(tester);
       expect(api.names(), contains('cancelClaimPrimary'));
+    });
+  });
+
+  group('change password page (owner 06-12)', () {
+    testWidgets('primary device: new password twice, no old password, no code', (tester) async {
+      final api = FakeAuth2Api();
+      await _pumpPage(tester, const ChangePasswordPage(), api);
+      await pumpFor(tester);
+      expect(find.byKey(const Key('pw_current')), findsNothing);
+      expect(find.byKey(const Key('pw_way_forgot')), findsNothing);
+      await tester.enterText(find.byKey(const Key('pw_new')), 'N3w-Passw0rd!');
+      await tester.enterText(find.byKey(const Key('pw_confirm')), 'N3w-Passw0rd!');
+      await tester.ensureVisible(find.byKey(const Key('pw_submit')));
+      await tester.tap(find.byKey(const Key('pw_submit')));
+      await pumpFor(tester);
+      final call = api.last('passwordChange').args;
+      expect(call['mode'], 'primary');
+      expect(call['current_password'], isNull);
+      expect(call['nonce'], isNotNull); // the device key proves it
+      expect(find.byKey(const Key('pw_done')), findsOneWidget);
+    });
+
+    testWidgets('secondary device: old password, or a code from the primary device', (tester) async {
+      final api = FakeAuth2Api()
+        ..pwOptions = const PasswordChangeOptions(
+            isPrimary: false, canCode: true, hasPassword: true, primaryName: 'iPhone 15');
+      await _pumpPage(tester, const ChangePasswordPage(), api);
+      await pumpFor(tester);
+      expect(find.byKey(const Key('pw_current')), findsOneWidget);
+      // Mismatch is caught before any call.
+      await tester.enterText(find.byKey(const Key('pw_current')), 'Old-Passw0rd!');
+      await tester.enterText(find.byKey(const Key('pw_new')), 'N3w-Passw0rd!');
+      await tester.enterText(find.byKey(const Key('pw_confirm')), 'Other-Passw0rd!');
+      await tester.ensureVisible(find.byKey(const Key('pw_submit')));
+      await tester.tap(find.byKey(const Key('pw_submit')));
+      await pumpFor(tester);
+      expect(api.names(), isNot(contains('passwordChange')));
+      // Forgot: the code goes to the primary device.
+      await tester.tap(find.byKey(const Key('pw_way_forgot')));
+      await pumpFor(tester);
+      expect(find.byKey(const Key('pw_current')), findsNothing);
+      await tester.enterText(find.byKey(const Key('pw_confirm')), 'N3w-Passw0rd!');
+      await tester.ensureVisible(find.byKey(const Key('pw_submit')));
+      await tester.tap(find.byKey(const Key('pw_submit')));
+      await pumpFor(tester);
+      expect(api.names(), contains('passwordChangeCode'));
+      expect(find.byKey(const Key('otp_input')), findsOneWidget);
+      await tester.enterText(find.byKey(const Key('otp_input')), api.validCode);
+      await pumpFor(tester);
+      final call = api.last('passwordChange').args;
+      expect(call['mode'], 'code');
+      expect(call['code'], api.validCode);
+      expect(find.byKey(const Key('pw_done')), findsOneWidget);
     });
   });
 

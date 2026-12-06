@@ -62,6 +62,8 @@ MESSAGES = {
     "identity_linked": ("حساب Google أو Apple هذا مربوط بحساب FYONA ثاني", "This Google or Apple account is linked to another FYONA account."),
     "provider_not_supported": ("طريقة الدخول غير مدعومة", "Sign-in method not supported."),
     "not_primary": ("هذا الإجراء متاح من الجهاز الرئيسي فقط", "Only the primary device can do this."),
+    "no_primary_device": ("لا يوجد جهاز رئيسي آخر يستقبل الرمز. أدخل كلمة المرور الحالية أو استخدم «نسيت كلمة المرور» برقم الهاتف",
+                          "No other primary device can receive the code. Use the current password or reset it by phone."),
     "cannot_revoke_primary": ("لا يمكن إلغاء الجهاز الرئيسي. انقل صفة الرئيسي أولاً",
                               "The primary device cannot be revoked. Transfer primary first."),
     "device_not_found": ("الجهاز غير موجود", "Device not found."),

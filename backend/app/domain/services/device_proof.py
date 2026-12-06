@@ -27,7 +27,7 @@ PURPOSES = frozenset({
     "register_verify", "login", "login_verify", "social", "social_phone_verify",
     "refresh", "approval_code", "make_primary", "phone_change", "claim_primary",
     "account_delete", "social_link", "enroll", "password_reset",
-    "register", "account_verify",
+    "register", "account_verify", "password_change",
 })
 
 

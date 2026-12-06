@@ -215,36 +215,6 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
     );
   }
 
-  void _changePwd() {
-    final l10n = AppLocalizations.of(context);
-    final old = _oldPwdCtrl.text.trim();
-    final nw = _newPwdCtrl.text;
-    final confirm = _confirmPwdCtrl.text;
-    if (old.isEmpty || nw.isEmpty || confirm.isEmpty) {
-      _snack(l10n.translate('profileFillAll'), bg: AppColors.warning);
-      return;
-    }
-    if (nw != confirm) {
-      _snack(l10n.translate('passwordMismatch'), bg: AppColors.warning);
-      return;
-    }
-    if (nw.length < 8) {
-      _snack(l10n.translate('passwordTooShort'), bg: AppColors.warning);
-      return;
-    }
-    ref
-        .read(authProvider.notifier)
-        .changePassword(
-          currentPassword: old,
-          newPassword: nw,
-          confirmNewPassword: confirm,
-        );
-    _oldPwdCtrl.clear();
-    _newPwdCtrl.clear();
-    _confirmPwdCtrl.clear();
-    _snack(l10n.translate('profilePwdChanged'));
-  }
-
   Future<void> _pickAvatar() async {
     Uint8List? raw;
     try {
@@ -1251,13 +1221,15 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
         : (user?.phoneMasked ?? '');
     final hasPhone = phoneDisplay.isNotEmpty;
     return GestureDetector(
-      onTap: () async {
-        // A verified number is changed through the OTP flow (new number
-        // verified first); only a missing number uses the entry page.
-        await context.push(
-            hasPhone ? RouteNames.changePhone : RouteNames.phoneEntry);
-        if (mounted) setState(() {});
-      },
+      // Owner 06-12: the number is changed in one place only (Account
+      // security → change phone). Here it is shown read-only; only a
+      // missing number can still be added from here.
+      onTap: hasPhone
+          ? null
+          : () async {
+              await context.push(RouteNames.phoneEntry);
+              if (mounted) setState(() {});
+            },
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
         decoration: BoxDecoration(
@@ -1303,19 +1275,20 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
                       ),
                     ),
             ),
-            Container(
-              width: 22,
-              height: 22,
-              decoration: BoxDecoration(
-                color: Colors.white.withAlpha(25),
-                borderRadius: BorderRadius.circular(6),
+            if (!hasPhone)
+              Container(
+                width: 22,
+                height: 22,
+                decoration: BoxDecoration(
+                  color: Colors.white.withAlpha(25),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Icon(
+                  Icons.add,
+                  size: 12,
+                  color: Colors.white.withAlpha(180),
+                ),
               ),
-              child: Icon(
-                hasPhone ? Icons.edit_outlined : Icons.add,
-                size: 12,
-                color: Colors.white.withAlpha(180),
-              ),
-            ),
           ],
         ),
       ),
@@ -2052,14 +2025,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
               size: 18, color: AppColors.textDisabled),
           onTap: () => context.push(RouteNames.changePhone),
         ),
-        _settingsTile(
-          HugeIcons.strokeRoundedSecurityLock,
-          a2(context, 'devicesTile'),
-          AppColors.info,
-          trailing: const Icon(Icons.chevron_right,
-              size: 18, color: AppColors.textDisabled),
-          onTap: () => context.push(RouteNames.securityDevices),
-        ),
+        // Trusted devices live only inside «Sessions & devices» (owner 06-12).
       ],
     );
   }
@@ -3162,114 +3128,17 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
     );
   }
 
+  /// Owner 06-12: the password changes on its own page (the inline form
+  /// squeezed its buttons); the page decides primary / old password / code.
   Widget _buildChangePwdTile() {
     final l10n = AppLocalizations.of(context);
-    return ExpansionTile(
-      tilePadding: EdgeInsets.symmetric(horizontal: 16, vertical: 0),
-      childrenPadding: EdgeInsets.fromLTRB(16, 0, 16, 16),
-      shape: Border(),
-      collapsedShape: Border(),
-      leading: HugeIcon(
-        icon: HugeIcons.strokeRoundedLock,
-        size: 20,
-        color: AppColors.warning,
-      ),
-      title: Text(
-        l10n.translate('changePasswordTitle'),
-        style: TextStyle(
-          fontFamily: 'Cairo',
-          fontSize: R.fontSize(context, 14),
-          color: AppColors.textPrimary,
-        ),
-      ),
-      children: [
-        FyonaTextField(
-          controller: _oldPwdCtrl,
-          obscureText: true,
-          textAlign: TextAlign.right,
-          style: TextStyle(
-            fontFamily: 'Cairo',
-            fontSize: R.fontSize(context, 14),
-            color: AppColors.textPrimary,
-          ),
-          decoration: InputDecoration(
-            labelText: l10n.translate('currentPasswordLabel'),
-            labelStyle: TextStyle(
-              fontFamily: 'Cairo',
-              fontSize: R.fontSize(context, 13),
-              color: AppColors.textSecondary,
-            ),
-            filled: true,
-            fillColor: AppColors.surfaceVariant,
-            border: OutlineInputBorder(borderSide: BorderSide.none),
-            contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-          ),
-        ),
-        SizedBox(height: 8),
-        FyonaTextField(
-          controller: _newPwdCtrl,
-          obscureText: true,
-          textAlign: TextAlign.right,
-          style: TextStyle(
-            fontFamily: 'Cairo',
-            fontSize: R.fontSize(context, 14),
-            color: AppColors.textPrimary,
-          ),
-          decoration: InputDecoration(
-            labelText: l10n.translate('newPasswordLabel'),
-            hintText: l10n.translate('profilePwdHint'),
-            hintStyle: TextStyle(
-              fontFamily: 'Cairo',
-              fontSize: R.fontSize(context, 12),
-              color: AppColors.textDisabled,
-            ),
-            filled: true,
-            fillColor: AppColors.surfaceVariant,
-            border: OutlineInputBorder(borderSide: BorderSide.none),
-            contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-          ),
-        ),
-        SizedBox(height: 8),
-        FyonaTextField(
-          controller: _confirmPwdCtrl,
-          obscureText: true,
-          textAlign: TextAlign.right,
-          style: TextStyle(
-            fontFamily: 'Cairo',
-            fontSize: R.fontSize(context, 14),
-            color: AppColors.textPrimary,
-          ),
-          decoration: InputDecoration(
-            labelText: l10n.translate('confirmPassword'),
-            labelStyle: TextStyle(
-              fontFamily: 'Cairo',
-              fontSize: R.fontSize(context, 13),
-              color: AppColors.textSecondary,
-            ),
-            filled: true,
-            fillColor: AppColors.surfaceVariant,
-            border: OutlineInputBorder(borderSide: BorderSide.none),
-            contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-          ),
-        ),
-        const SizedBox(height: 12),
-        SizedBox(
-          width: double.infinity,
-          child: ElevatedButton.icon(
-            onPressed: _changePwd,
-            icon: HugeIcon(
-              icon: HugeIcons.strokeRoundedKey01,
-              size: 16,
-              color: Colors.white,
-            ),
-            label: Text(
-              l10n.translate('changePasswordTitle'),
-              style: TextStyle(fontFamily: 'Cairo', color: Colors.white),
-            ),
-            style: ElevatedButton.styleFrom(backgroundColor: AppColors.warning),
-          ),
-        ),
-      ],
+    return _settingsTile(
+      HugeIcons.strokeRoundedSquareLock02,
+      l10n.translate('changePasswordTitle'),
+      AppColors.warning,
+      trailing: const Icon(Icons.chevron_right,
+          size: 18, color: AppColors.textDisabled),
+      onTap: () => context.push(RouteNames.changePassword),
     );
   }
 

@@ -72,7 +72,11 @@ from .secrets_box import (
 logger = get_logger("otp_engine")
 
 PURPOSES = frozenset({"signup", "phone_change", "new_device", "password_reset",
-                      "account_verify"})
+                      "account_verify", "password_change"})
+# Codes shown on the account's own trusted device only (never a paid message):
+# password_change = a secondary device changes the password with a code the
+# PRIMARY device shows (owner 06-12).
+DEVICE_ONLY_PURPOSES = frozenset({"password_change"})
 # Fixed plan (WhatsApp, WhatsApp, SMS, WhatsApp, then stop).
 SMS_PURPOSES = frozenset({"signup", "phone_change", "password_reset", "account_verify"})
 # Purposes that may get an SMS at all (new_device: inside its repeating cycle).
@@ -533,7 +537,9 @@ async def start(
     if channel == "sms":
         # A challenge always starts on WhatsApp (or the device channel).
         raise OtpError("sms_not_allowed")
-    if channel == "device" and purpose != "new_device":
+    if channel == "device" and purpose not in ("new_device", "password_change"):
+        raise OtpError("channel_not_allowed")
+    if purpose in DEVICE_ONLY_PURPOSES and channel != "device":
         raise OtpError("channel_not_allowed")
     now = utcnow()
     ph = phone_hash(phone_e164)
@@ -766,7 +772,10 @@ async def resend(db: AsyncSession, ch: OtpChallenge, channel: Optional[str] = No
         await _event(db, ch.id, "sms_requested", SMS)
         await db.flush()
         return ch
-    if channel == "device" and (ch.purpose != "new_device" or not has_trusted_device):
+    if ch.purpose in DEVICE_ONLY_PURPOSES and channel != "device":
+        raise OtpError("channel_not_allowed")
+    if channel == "device" and (ch.purpose not in ("new_device", "password_change")
+                                or not has_trusted_device):
         raise OtpError("channel_not_allowed")
     if channel == "whatsapp" and ch.channel == "device" and ch.purpose == "new_device":
         # "I don't have my phone" (owner 05-12): the phone cycle starts now
@@ -963,7 +972,7 @@ async def deny(db: AsyncSession, ch: OtpChallenge) -> None:
 def reveal_code(ch: OtpChallenge) -> Optional[str]:
     """Plain code for the authenticated device channel (approvals only). The
     trusted device may still approve after the phone cycle took over."""
-    if ch.purpose != "new_device" or ch.status in TERMINAL or ch.status_reason == "denied":
+    if ch.purpose not in ("new_device", "password_change") or ch.status in TERMINAL or ch.status_reason == "denied":
         return None
     device_first = isinstance(ch.context, dict) and bool(ch.context.get("device_first"))
     if ch.channel != "device" and not device_first:
@@ -1074,8 +1083,10 @@ async def _step_once(db: AsyncSession, ch: OtpChallenge) -> bool:
             await _dispatch_device(db, ch, now)
             await db.commit()
             return False
-        # Not approved on a trusted device in time: the phone cycle starts.
-        if not await _begin_phone_cycle(db, ch, now, reason="device_timeout"):
+        # Not approved on a trusted device in time: the phone cycle starts
+        # (never for a device-only code: it simply expires).
+        if ch.purpose in DEVICE_ONLY_PURPOSES or not await _begin_phone_cycle(
+                db, ch, now, reason="device_timeout"):
             ch.next_action_at = None
         await db.commit()
         return ch.channel != "device"
