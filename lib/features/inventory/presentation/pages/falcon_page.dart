@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:fl_chart/fl_chart.dart';
 import 'package:go_router/go_router.dart';
 
+import 'package:flutter/foundation.dart' show kReleaseMode;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -82,8 +83,7 @@ class _FalconPageState extends ConsumerState<FalconPage>
   /// Override for test environments to speed up the 4s minimum thinking time.
   static Duration get _thinkingMinDelay {
     // In test environments, use a shorter delay to avoid pending timers.
-    final binding = WidgetsBinding.instance;
-    if (binding.runtimeType.toString().contains('Test')) {
+    if (_isTestEnv) {
       return const Duration(milliseconds: 100);
     }
     return const Duration(seconds: 4);
@@ -97,8 +97,10 @@ class _FalconPageState extends ConsumerState<FalconPage>
   static Duration get _glideDelay =>
       _isTestEnv ? const Duration(milliseconds: 80) : const Duration(milliseconds: 380);
 
+  // A release build is never a test (obfuscated type names are random
+  // letters and must not be able to switch the motion timings).
   static bool get _isTestEnv =>
-      WidgetsBinding.instance.runtimeType.toString().contains('Test');
+      !kReleaseMode && WidgetsBinding.instance.runtimeType.toString().contains('Test');
 
   /// In-process session identity (isolation per user+scope).
   late final String _userId = ref.read(currentUserIdProvider);

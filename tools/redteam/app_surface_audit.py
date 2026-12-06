@@ -100,7 +100,17 @@ def obfuscation_hazards():
     pat = re.compile(r"runtimeType\.toString\(\)\s*(==|\.contains|\.startsWith|\.endsWith)")
     for p in (ROOT / "lib").rglob("*.dart"):
         for no, line in enumerate(p.read_text(encoding="utf-8", errors="ignore").splitlines(), 1):
-            if pat.search(line) and "Test" not in line:
+            if not pat.search(line):
+                continue
+            # Test-binding checks: a full binding name cannot collide with an
+            # obfuscated name; a short fragment ("Test") can, unless the
+            # release build is excluded (kReleaseMode).
+            if "TestWidgetsFlutterBinding" in line or "kReleaseMode" in line:
+                continue
+            if "Test" in line:
+                add("medium", "obfuscation", f"{p.relative_to(ROOT)}:{no}",
+                    "test detection by a short class-name fragment; guard with kReleaseMode")
+            else:
                 add("high", "obfuscation", f"{p.relative_to(ROOT)}:{no}",
                     "logic depends on a class name; breaks in the obfuscated release")
 
