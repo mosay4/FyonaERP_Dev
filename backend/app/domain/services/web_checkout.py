@@ -73,15 +73,20 @@ class WebCheckout(PaymentService):
     def _intent_out(self, *, intent, amount_minor: int, currency: str, plan: Plan, ref: str) -> dict:
         minor = self.STRIPE_CURRENCY_MINOR_UNITS.get(currency.lower(), 100)
         return {"status": "ready", "client_secret": intent.client_secret,
+                "saves_card": bool(getattr(intent, "setup_future_usage", None)),
                 "payment_intent": intent.id, "ref": ref,
                 "amount": float(amount_minor) / minor, "currency": currency.upper(),
                 "plan_name": plan.name}
 
     def _create_intent(self, stripe, *, amount_minor: int, currency: str, plan: Plan,
-                       metadata: dict, key: str):
+                       metadata: dict, key: str, customer_id: Optional[str] = None):
+        # An account's card is kept by Stripe on the account's own customer
+        # (owner 07-12: saved automatically), exactly like a card paid in the
+        # app. Saving never charges: renewal stays the account's own choice.
+        extra = {"customer": customer_id, "setup_future_usage": "off_session"} if customer_id else {}
         try:
             return stripe.PaymentIntent.create(
-                amount=int(amount_minor), currency=currency,
+                amount=int(amount_minor), currency=currency, **extra,
                 # Card only: the page shows number, expiry and CVC and nothing
                 # else. 3-D Secure is Stripe's own step when the bank asks.
                 payment_method_types=["card"],
@@ -132,6 +137,11 @@ class WebCheckout(PaymentService):
                                         plan=plan, ref=str(row.id))
             row.status = "canceled"
 
+        customer_id = None
+        try:
+            customer_id = await self.get_or_create_customer(user, org)
+        except Exception as exc:  # noqa: BLE001 - the payment itself must not fail on this
+            logger.warning("web_intent_customer_failed", error=str(exc))
         minor = self.STRIPE_CURRENCY_MINOR_UNITS.get(cur, 100)
         key = f"{WEB_KEY_PREFIX}{uuid4().hex}"
         payment = StripePayment(
@@ -145,7 +155,8 @@ class WebCheckout(PaymentService):
             metadata_=json.dumps({"period": "yearly", "channel": "web"}))
         self.db.add(payment)
         await self.db.flush()
-        intent = self._create_intent(stripe, amount_minor=amount_minor, currency=cur, plan=plan, key=key, metadata={
+        intent = self._create_intent(stripe, amount_minor=amount_minor, currency=cur, plan=plan, key=key,
+                                     customer_id=customer_id, metadata={
             "fyona_user_id": str(user.id), "fyona_org_id": str(org.id),
             "fyona_plan_id": str(plan.id), "fyona_plan_name": plan.name or "",
             "fyona_payment_id": str(payment.id), "fyona_period": "yearly",
