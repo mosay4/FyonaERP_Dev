@@ -188,6 +188,115 @@ class WebCheckout(PaymentService):
             await self.db.refresh(payment)
         return payment.status
 
+    # ── Automatic renewal asked for on the site ──
+    @staticmethod
+    def _meta(payment: StripePayment) -> dict:
+        try:
+            data = json.loads(payment.metadata_ or "{}")
+            return data if isinstance(data, dict) else {}
+        except Exception:  # noqa: BLE001
+            return {}
+
+    async def set_auto_renew_consent(self, payment: StripePayment, consent: bool) -> None:
+        """The payer's own tick on the card form, recorded before the card is
+        confirmed. Nothing is charged or scheduled here."""
+        meta = self._meta(payment)
+        if consent:
+            meta["auto_renew_consent"] = True
+            meta["auto_renew_consent_at"] = _now().isoformat()
+        else:
+            meta.pop("auto_renew_consent", None)
+            meta.pop("auto_renew_consent_at", None)
+        payment.metadata_ = json.dumps(meta)
+        await self.db.commit()
+
+    async def apply_auto_renew(self, payment: StripePayment) -> Optional[str]:
+        """After a PAID site payment whose payer agreed: bind the card that
+        just paid to the account's renewal (same path as the app's invoice
+        button). First charge is at the end of the paid period, never now.
+        Returns "on" | "pending" | "failed" | None (not asked). Safe to call
+        repeatedly and from several workers at once."""
+        meta = self._meta(payment)
+        if payment.status != "paid" or not meta.get("auto_renew_consent"):
+            return None
+        if meta.get("auto_renew") == "on":
+            return "on"
+        tries = int(meta.get("auto_renew_tries") or 0)
+        if tries >= 3:
+            return "failed"
+        user = await self.db.get(User, payment.user_id) if payment.user_id else None
+        org = await self.db.get(Organization, payment.organization_id) if payment.organization_id else None
+        if user is None or org is None:
+            return "failed"
+        payment_id, intent_id = payment.id, payment.stripe_payment_intent_id
+        # One caller at a time (page polls and the webhook arrive together):
+        # a renewal must never be created twice for one payment.
+        won = await self._begin_activation(f"autorenew:{payment_id}")
+        await self.db.commit()
+        if not won:
+            return "pending"
+        payment = await self.db.get(StripePayment, payment_id)
+        await self.db.refresh(payment)
+        if self._meta(payment).get("auto_renew") == "on":
+            return "on"
+        state = "failed"
+        try:
+            result = await self.activate_auto_renew_after_payment(user, org, payment_intent_id=intent_id)
+            state = "on" if result.get("activated") else "failed"
+        except Exception as exc:  # noqa: BLE001 - the plan itself is already active
+            logger.warning("web_auto_renew_failed", payment_id=str(payment_id), error=str(exc))
+            try:
+                await self.db.rollback()
+            except Exception:  # noqa: BLE001
+                pass
+        payment = await self.db.get(StripePayment, payment_id)
+        meta = self._meta(payment)
+        meta["auto_renew"] = state
+        meta["auto_renew_tries"] = tries + 1
+        payment.metadata_ = json.dumps(meta)
+        await self.db.commit()
+        logger.info("web_auto_renew_applied", payment_id=str(payment_id), state=state)
+        return state
+
+    async def apply_auto_renew_for_intent(self, intent_id) -> None:
+        """Webhook side: the browser may be closed when the bank answers."""
+        if not intent_id:
+            return
+        payment = await self._payment_by_intent(str(intent_id))
+        if payment is not None:
+            await self.apply_auto_renew(payment)
+
+    async def invoice_for_payment(self, payment: StripePayment) -> Optional[dict]:
+        """The invoice of a paid site payment, as the app shows it."""
+        from app.domain.entities.subscription_invoice_entities import SubscriptionInvoice
+        if payment.status != "paid" or not payment.stripe_payment_intent_id:
+            return None
+        inv = (await self.db.execute(
+            select(SubscriptionInvoice).where(
+                SubscriptionInvoice.organization_id == payment.organization_id,
+                SubscriptionInvoice.provider_payment_id == payment.stripe_payment_intent_id,
+            ).limit(1))).scalar_one_or_none()
+        if inv is None:
+            return None
+        return {"number": inv.invoice_number, "plan": inv.plan_name, "period": inv.period or "yearly",
+                "amount": float(inv.amount or 0), "currency": (inv.currency or "").upper(),
+                "start": inv.subscription_start_date.isoformat() if inv.subscription_start_date else None,
+                "end": inv.subscription_end_date.isoformat() if inv.subscription_end_date else None,
+                "card_brand": inv.card_brand,
+                "issued_at": inv.created_at.isoformat() if inv.created_at else None}
+
+    @staticmethod
+    def invoice_for_prepaid(row: WebPrepaidSubscription) -> Optional[dict]:
+        """A plan paid for a number without an account: its year starts when
+        the number registers in the app, so the receipt has no dates yet."""
+        if row.status not in ("paid", "claimed"):
+            return None
+        return {"number": f"FW-{row.id.hex[:10].upper()}", "plan": row.plan_key or row.plan_name,
+                "period": row.period or "yearly", "amount": float(row.amount or 0),
+                "currency": (row.currency or "").upper(), "start": None, "end": None,
+                "card_brand": None,
+                "issued_at": row.created_at.isoformat() if row.created_at else None}
+
     # ── A plan for a number without an account ──
     async def prepaid_waiting(self, e164: Optional[str]) -> list[WebPrepaidSubscription]:
         if not e164:

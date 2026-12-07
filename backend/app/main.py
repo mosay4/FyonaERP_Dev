@@ -182,6 +182,13 @@ async def lifespan(app: FastAPI):
         asyncio.create_task(_exclusive("personal-maintenance", _personal_maintenance.scheduler))
     except Exception:
         pass
+    # «Subscription about to end» notices (7, 3 and 1 day before).
+    try:
+        from app.workers import subscription_expiry_notices as _sub_expiry
+
+        asyncio.create_task(_exclusive("subscription-expiry-notices", _sub_expiry.scheduler))
+    except Exception:
+        pass
     # Hourly Business relay retention (90 days) and delivered clean-up.
     try:
         from app.workers import relay_maintenance as _relay_maintenance

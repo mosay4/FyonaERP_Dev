@@ -954,6 +954,13 @@ class PaymentService:
                 await self._on_checkout_completed(event.data.object, event_id)
             elif event_type == "payment_intent.succeeded":
                 await self._on_payment_intent_succeeded(event.data.object, event_id)
+                # A site payment whose payer agreed to automatic renewal.
+                try:
+                    from app.domain.services.web_checkout import WebCheckout as _Web
+                    await _Web(self.db).apply_auto_renew_for_intent(
+                        getattr(event.data.object, "id", None))
+                except Exception as exc:  # noqa: BLE001 - never fails the webhook
+                    logger.warning("web_auto_renew_hook_failed", error=str(exc))
             elif event_type == "invoice.paid":
                 # Auto-renewal lifecycle (independent layer — one-time flow untouched).
                 await self._on_renewal_paid(event.data.object)

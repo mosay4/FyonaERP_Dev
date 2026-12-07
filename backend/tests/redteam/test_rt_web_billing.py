@@ -246,3 +246,124 @@ async def test_tokens_stay_in_their_lane(world, provider):
     # The recognised number shows no name.
     me = await world["http"].get(f"{API}/web-billing/me", headers={"Authorization": f"Bearer {ta}"})
     assert me.status_code == 200 and me.json().get("name") is None, me.text
+
+
+async def _pay(world, provider, who: str, key: str, *, consent):
+    phone = await _own_number(world, who)
+    token = (await _token(world, phone))["token"]
+    h = {"Authorization": f"Bearer {token}"}
+    plan = await _plan(world, key)
+    r = await _intent(world, token, plan["id"])
+    assert r.status_code == 200, r.text
+    pid = r.json()["payment_intent"]
+    if consent is not None:
+        c = await world["http"].post(f"{API}/web-billing/auto-renew", headers=h,
+                                     json={"payment_intent": pid, "consent": consent})
+        assert c.status_code == 200, c.text
+    provider.intents[pid].status = "succeeded"
+    return pid, h
+
+
+async def test_auto_renew_only_after_consent_and_only_once(world, provider, monkeypatch):
+    """The card is bound to renewal only when the payer ticked the box, once
+    per payment, whether the page or the provider's webhook arrives first."""
+    from app.domain.services.web_checkout import WebCheckout
+    calls = []
+
+    async def fake_activate(self, user, org, invoice_no=None, payment_intent_id=None):
+        calls.append(payment_intent_id)
+        return {"activated": True}
+
+    monkeypatch.setattr(WebCheckout, "activate_auto_renew_after_payment", fake_activate)
+
+    pid, h = await _pay(world, provider, "customer", "business", consent=True)
+    from app.core.database import async_session_factory
+    polls = [world["http"].get(f"{API}/web-billing/payment", params={"payment_intent": pid}, headers=h)
+             for _ in range(4)]
+    await asyncio.gather(_deliver(provider, pid, 4), *polls)
+    async with async_session_factory() as db:
+        await WebCheckout(db).apply_auto_renew_for_intent(pid)   # the webhook's own hook
+    final = await world["http"].get(f"{API}/web-billing/payment", params={"payment_intent": pid}, headers=h)
+    body = final.json()
+    assert final.status_code == 200 and body["status"] == "paid", final.text
+    assert body["auto_renew"] == "on"
+    inv = body["invoice"]
+    assert inv and inv["number"] and inv["end"] and inv["amount"] > 0 and inv["plan"]
+    if calls.count(pid) != 1:
+        finding("race", "high", "web-billing auto-renew", f"activation asked {calls.count(pid)} times")
+    assert calls.count(pid) == 1
+
+    # No tick → never bound.
+    calls.clear()
+    pid2, h2 = await _pay(world, provider, "trusted", "personal", consent=None)
+    r = await world["http"].get(f"{API}/web-billing/payment", params={"payment_intent": pid2}, headers=h2)
+    assert r.json()["status"] == "paid" and r.json()["auto_renew"] is None and r.json()["invoice"]
+    assert calls == []
+
+    # Another number's token cannot tick the box on this payment.
+    x = await world["http"].post(f"{API}/web-billing/auto-renew", headers=h2,
+                                 json={"payment_intent": pid, "consent": True})
+    if x.status_code == 200:
+        finding("bola", "high", "POST /web-billing/auto-renew", "consent set on another account's payment")
+    assert x.status_code == 404
+
+
+async def test_a_number_without_an_account_gets_a_receipt_and_no_renewal(world, provider):
+    stranger = _phone()
+    token = (await _token(world, stranger))["token"]
+    h = {"Authorization": f"Bearer {token}"}
+    plan = await _plan(world, "personal")
+    pid = (await _intent(world, token, plan["id"])).json()["payment_intent"]
+    c = await world["http"].post(f"{API}/web-billing/auto-renew", headers=h,
+                                 json={"payment_intent": pid, "consent": True})
+    assert c.status_code == 409
+    provider.intents[pid].status = "succeeded"
+    r = await world["http"].get(f"{API}/web-billing/payment", params={"payment_intent": pid}, headers=h)
+    body = r.json()
+    assert body["status"] == "paid" and body["prepaid"] is True and body["auto_renew"] is None
+    assert body["invoice"]["number"].startswith("FW-") and body["invoice"]["start"] is None
+
+
+async def test_ending_soon_notice_is_sent_once_per_step(world, monkeypatch):
+    from app.core.database import async_session_factory
+    from app.domain.entities.auth_entities import Organization, User
+    from app.domain.entities.notification_entities import AppNotification
+    from app.domain.services import push_service, section_entitlements
+    from app.workers import subscription_expiry_notices as job
+
+    pushed = []
+
+    async def fake_push(db, *, user_id, title, body, **kw):
+        pushed.append((user_id, title))
+
+    monkeypatch.setattr(push_service, "notify_user", fake_push)
+    now = datetime.now(timezone.utc)
+    end = now + timedelta(days=2, hours=6)
+    async with async_session_factory() as db:
+        user = await db.get(User, world["ids"]["users"]["rival"])
+        org = await db.get(Organization, user.organization_id)
+        section_entitlements.activate(org, "business", start=now - timedelta(days=363), end=end)
+        org.subscription_end_date = end
+        org_id = org.id
+        await db.commit()
+
+    assert job.step_for(end, now) == 3
+    await job.run_once(now)
+    await job.run_once(now)              # the same step again: nothing new
+    async with async_session_factory() as db:
+        rows = (await db.execute(select(AppNotification).where(
+            AppNotification.organization_id == org_id,
+            AppNotification.action_payload.like("/subscription?expiring=business-%")))).scalars().all()
+    assert rows, "no notice written"
+    per_user = {}
+    for n in rows:
+        per_user[n.user_id] = per_user.get(n.user_id, 0) + 1
+    assert set(per_user.values()) == {1}
+    assert "خلال 3 أيام" in rows[0].message and "جدّد" in rows[0].message
+    assert len(pushed) == len(rows)
+    await job.run_once(now + timedelta(days=1, hours=12))   # next step (1 day)
+    async with async_session_factory() as db:
+        again = (await db.execute(select(func.count()).select_from(AppNotification).where(
+            AppNotification.organization_id == org_id,
+            AppNotification.action_payload.like("/subscription?expiring=business-%")))).scalar()
+    assert again == 2 * len(rows)

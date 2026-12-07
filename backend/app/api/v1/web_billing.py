@@ -91,6 +91,11 @@ class IntentIn(BaseModel):
     currency: str = "usd"
 
 
+class AutoRenewIn(BaseModel):
+    payment_intent: str = Field(..., min_length=8, max_length=255)
+    consent: bool = False
+
+
 class CheckoutIn(BaseModel):
     plan_id: UUID
     currency: str = "usd"
@@ -440,6 +445,26 @@ async def checkout(body: CheckoutIn, authorization: Optional[str] = Header(None)
     return out
 
 
+@router.post("/auto-renew")
+async def auto_renew(body: AutoRenewIn, authorization: Optional[str] = Header(None),
+                     db: AsyncSession = Depends(get_db)):
+    """The payer's choice «renew automatically», for one open payment of the
+    signed-in account. Recorded only; the card is bound after it is paid."""
+    subject = await _subject(db, authorization)
+    await _checkout_limiter.check(subject.key)
+    if subject.user is None:
+        raise HTTPException(status_code=409, detail={"code": "account_required"})
+    row = (await db.execute(
+        select(StripePayment).where(
+            StripePayment.user_id == subject.user.id,
+            StripePayment.stripe_payment_intent_id == body.payment_intent))).scalar_one_or_none()
+    if row is None or row.status not in ("pending", "paid"):
+        raise HTTPException(status_code=404, detail={"code": "payment_not_found"})
+    service = WebCheckout(db)
+    await service.set_auto_renew_consent(row, bool(body.consent))
+    return {"consent": bool(body.consent)}
+
+
 @router.get("/payment")
 async def payment_status(session_id: Optional[str] = Query(None, min_length=8, max_length=255),
                          payment_intent: Optional[str] = Query(None, min_length=8, max_length=255),
@@ -466,7 +491,9 @@ async def payment_status(session_id: Optional[str] = Query(None, min_length=8, m
             logger.warning("web_billing_confirm_failed", error=str(exc))
         state = "paid" if row.status in ("paid", "claimed") else row.status
         return {"status": state, "plan_name": row.plan_name, "amount": row.amount,
-                "currency": row.currency, "prepaid": True, **await _state(db, subject)}
+                "currency": row.currency, "prepaid": True,
+                "invoice": service.invoice_for_prepaid(row), "auto_renew": None,
+                **await _state(db, subject)}
     user = subject.user
     q = select(StripePayment).where(StripePayment.user_id == user.id)
     q = q.where(StripePayment.stripe_checkout_session_id == session_id if session_id
@@ -482,5 +509,15 @@ async def payment_status(session_id: Optional[str] = Query(None, min_length=8, m
                 await service.settle_payment(row)
         except Exception as exc:  # noqa: BLE001 - the webhook still activates
             logger.warning("web_billing_confirm_failed", error=str(exc))
+    renew = invoice = None
+    if row.status == "paid":
+        row_id = row.id
+        try:
+            renew = await service.apply_auto_renew(row)
+        except Exception as exc:  # noqa: BLE001 - the plan is active either way
+            logger.warning("web_auto_renew_failed", error=str(exc))
+        row = await db.get(StripePayment, row_id)
+        invoice = await service.invoice_for_payment(row)
     return {"status": row.status, "plan_name": row.plan_name, "amount": row.amount,
-            "currency": row.currency, "prepaid": False, **await _state(db, subject)}
+            "currency": row.currency, "prepaid": False, "invoice": invoice,
+            "auto_renew": renew, **await _state(db, subject)}
