@@ -1,3 +1,4 @@
+import '../../../../core/diagnostics/client_diagnostics.dart';
 import 'dart:async';
 import 'dart:io' show Platform;
 
@@ -73,6 +74,11 @@ class StoreKitAppleStore implements AppleStore {
   Future<Map<String, AppleProduct>> products(Set<String> ids) async {
     if (!supported) return const {};
     final r = await _p.queryProductDetails(ids);
+    if (r.productDetails.length < ids.length) {
+      // What the App Store answered (counts and its error code only).
+      unawaited(ClientDiagnostics.record('iap_products',
+          'found=${r.productDetails.length} missing=${r.notFoundIDs.length} err=${r.error?.code ?? '-'} ${r.error?.message ?? ''}'));
+    }
     final out = <String, AppleProduct>{};
     for (final d in r.productDetails) {
       _details[d.id] = d;

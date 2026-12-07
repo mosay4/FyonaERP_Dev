@@ -1,3 +1,6 @@
+import 'package:flutter/services.dart' show PlatformException;
+import '../../../../core/diagnostics/client_diagnostics.dart';
+import '../../../../core/network/api_endpoints.dart';
 import 'dart:async';
 
 import 'package:dio/dio.dart';
@@ -161,8 +164,22 @@ class AppleIapController extends StateNotifier<AppleIapState> {
         for (final s in (data['external_purchase_storefronts'] as List? ?? const [])) '$s'.toUpperCase(),
       };
       final available = await _store.available();
-      final storefront = available ? await _store.storefront() : '';
+      // The storefront is only a hint for the extra methods. StoreKit has no
+      // answer for it on some devices (no App Store account yet); that must
+      // never stop the plans themselves from loading.
+      var storefront = '';
+      if (available) {
+        try {
+          storefront = await _store.storefront();
+        } catch (e) {
+          unawaited(ClientDiagnostics.record('iap_storefront', _diag(e)));
+        }
+      }
       final products = available && ids.isNotEmpty ? await _store.products(ids) : const <String, AppleProduct>{};
+      if (products.isEmpty) {
+        unawaited(ClientDiagnostics.record(
+            'iap_empty', 'on=$enabled store=$available ids=${ids.length} sf=$storefront'));
+      }
       state = state.copyWith(
         loading: false, serverEnabled: enabled, storeAvailable: available, storefront: storefront,
         externalStorefronts: external, products: products, verified: true);
@@ -173,10 +190,25 @@ class AppleIapController extends StateNotifier<AppleIapState> {
             storefront: storefront,
             externalStorefronts: external,
           )));
-    } catch (_) {
+    } catch (e) {
+      unawaited(ClientDiagnostics.record('iap_load', _diag(e)));
       state = state.copyWith(loading: false);
     }
+    if (!state.ready) _report();
   }
+
+  /// Sends the recorded reasons now (they are otherwise sent on next resume).
+  void _report() {
+    try {
+      final dio = _ref.read(apiClientProvider).dio;
+      unawaited(Future<void>.delayed(const Duration(milliseconds: 300))
+          .then((_) => ClientDiagnostics.flush(dio, ApiEndpoints.pushDiagnostics))
+          .catchError((_) {}));
+    } catch (_) {}
+  }
+
+  /// Error class/code only (no user data) for the diagnostics line.
+  static String _diag(Object e) => e is PlatformException ? 'px ${e.code}' : '${e.runtimeType}';
 
   Future<void> buy(String plan) async {
     final product = applePlanProducts[plan];

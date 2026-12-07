@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'dart:async';
 
 import 'package:dio/dio.dart';
@@ -16,7 +17,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 /// StoreKit stand-in: what Apple would return, plus what the app told it.
 class FakeAppleStore implements AppleStore {
-  FakeAppleStore({this.storefrontCode = 'SAU', this.canPay = true});
+  FakeAppleStore({this.storefrontCode = 'SAU', this.canPay = true, this.storefrontFails = false});
+  final bool storefrontFails;
   final String storefrontCode;
   final bool canPay;
   final _updates = StreamController<List<AppleTxn>>.broadcast();
@@ -32,7 +34,8 @@ class FakeAppleStore implements AppleStore {
   @override
   Future<bool> available() async => canPay;
   @override
-  Future<String> storefront() async => storefrontCode;
+  Future<String> storefront() async =>
+      storefrontFails ? throw PlatformException(code: 'storekit2_failed_to_fetch_country_code') : storefrontCode;
   @override
   Future<Map<String, AppleProduct>> products(Set<String> ids) async => {
         for (final id in ids)
@@ -115,6 +118,18 @@ void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues({});
     PaymentMethodsCache.memory = null;
+  });
+
+  test('no storefront answer from StoreKit: the plans still load and can be bought', () async {
+    SharedPreferences.setMockInitialValues({});
+    final store = FakeAppleStore(storefrontFails: true);
+    final c = container(store, FakeServer());
+    addTearDown(c.dispose);
+    await c.read(appleIapProvider.notifier).load();
+    final s = c.read(appleIapProvider);
+    expect(s.products.length, 3);
+    expect(s.ready, isTrue);
+    expect(s.storefront, '');
   });
 
   test('purchase: server verifies the JWS first, then the transaction is finished', () async {
