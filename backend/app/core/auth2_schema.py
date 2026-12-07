@@ -17,6 +17,14 @@ DEVICE_TOKEN_DEDUPE_SQL = (
     "AND (d.created_at, d.id::text) > (k.created_at, k.id::text)))")
 
 
+async def _has_table(engine, name: str) -> bool:
+    async with engine.connect() as conn:
+        if conn.dialect.name != "postgresql":
+            return True
+        return bool(await conn.scalar(
+            sa.text("SELECT to_regclass(:n) IS NOT NULL"), {"n": f"public.{name}"}))
+
+
 async def install(engine) -> None:
     import app.domain.entities.auth_entities  # noqa: F401
     from app.domain.entities import auth2_entities as m
@@ -26,6 +34,10 @@ async def install(engine) -> None:
         m.OtpChallenge.__table__, m.OtpDelivery.__table__, m.OtpEvent.__table__,
         m.OtpBudget.__table__, m.PrimaryTransfer.__table__,
     ]
+    # A plan paid on the company site for a number without an account yet.
+    from app.domain.entities.payment_entities import WebPrepaidSubscription
+    if await _has_table(engine, "plans"):
+        tables.append(WebPrepaidSubscription.__table__)
     async with engine.begin() as conn:
         if conn.dialect.name == "postgresql":
             await conn.execute(sa.text(

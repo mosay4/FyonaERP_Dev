@@ -692,6 +692,12 @@ async def _emit_transfer_notifications(
             route=route, event_id=f"branch_transfer:{transfer.id}",
             domain="main", is_read=False,
         ))
+    # The receiving branch hears about it with the app closed too: a visible
+    # push, sent only once this transfer has committed.
+    from app.domain.services import push_service
+    push_service.push_after_commit(
+        db, recipients, title=title, body=body, action="open_screen",
+        action_payload=route, log_type="branch_transfer")
 
 
 async def detail(db: AsyncSession, org_id: UUID,

@@ -30,9 +30,19 @@ async def _start(env, phone=PHONE, channel=None):
     return await env.client.post("/web-billing/start", json=body)
 
 
+async def _signup(env, dev, phone=PHONE):
+    """An account made WITHOUT a code: its number is not proved yet, so the
+    site still asks for a code (a proved number is recognised at once)."""
+    r = await env.client.post("/auth2/register", json={
+        "full_name": "مشترك جديد", "phone_e164": phone, "password": "Str0ng-Passw0rd!",
+        "device": dev.payload(), **(await proof(env, dev, "register"))})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
 async def _signed_in(env, primary=None):
     primary = primary or DeviceKey(name="Main phone")
-    p_auth = await register(env, primary)
+    p_auth = await _signup(env, primary)
     r = await _start(env, channel="whatsapp")
     assert r.status_code == 200, r.text
     await drain(env)
@@ -43,13 +53,9 @@ async def _signed_in(env, primary=None):
 
 
 class TestWebBillingSignIn:
-    async def test_unknown_phone_is_refused(self, env):
-        r = await _start(env, phone=PHONE2)
-        assert r.status_code == 404 and r.json()["detail"]["code"] == "no_account"
-
     async def test_main_device_first_then_whatsapp_with_masked_hint(self, env):
         primary = DeviceKey(name="Main phone")
-        p_auth = await register(env, primary)
+        p_auth = await _signup(env, primary)
         r = await _start(env)
         assert r.status_code == 200, r.text
         body = r.json()
@@ -76,7 +82,7 @@ class TestWebBillingSignIn:
         assert r.status_code in (404, 409, 410)
 
     async def test_whatsapp_start_shows_masked_number(self, env):
-        await register(env, DeviceKey())
+        await _signup(env, DeviceKey())
         r = await _start(env, channel="whatsapp")
         body = r.json()
         assert body["channel"] == "whatsapp"
@@ -86,7 +92,7 @@ class TestWebBillingSignIn:
         assert digits[1:-2] not in hint
 
     async def test_wrong_code_and_foreign_challenge(self, env):
-        await register(env, DeviceKey())
+        await _signup(env, DeviceKey())
         start = (await _start(env, channel="whatsapp")).json()
         await drain(env)
         r = await env.client.post("/web-billing/verify",
@@ -129,7 +135,7 @@ class TestBillingToken:
 
         async def fake_checkout(self, user, org, plan_id, period="yearly", target_currency=None,
                                 idempotency_key=None, *, success_url=None, cancel_url=None,
-                                ui_mode="hosted", return_url=None):
+                                ui_mode="hosted", return_url=None, show_email=True):
             seen.update(period=period, currency=target_currency, success=success_url,
                         cancel=cancel_url, user=user.id, ui_mode=ui_mode)
             return {"checkout_url": "https://checkout.stripe.com/c/pay/x", "plan_name": "p",
@@ -160,7 +166,7 @@ class TestBillingToken:
 
         async def fake_checkout(self, user, org, plan_id, period="yearly", target_currency=None,
                                 idempotency_key=None, *, success_url=None, cancel_url=None,
-                                ui_mode="hosted", return_url=None):
+                                ui_mode="hosted", return_url=None, show_email=True):
             seen.update(ui_mode=ui_mode, return_url=return_url)
             emb = ui_mode == "embedded"
             return {"checkout_url": None if emb else "https://checkout.stripe.com/c/pay/x",

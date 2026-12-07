@@ -90,6 +90,39 @@ class StripeSubscription(Base):
     updated_at = Column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
 
+class WebPrepaidSubscription(Base):
+    """A plan paid on the company site for a number that has no FYONA
+    account yet (owner, 07-12). It waits on the number; the account that
+    later PROVES this number (verified phone) opens with the plan."""
+    __tablename__ = "web_prepaid_subscriptions"
+
+    id = Column(PG_UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    phone_e164 = Column(String(20), nullable=False, index=True)
+    plan_id = Column(PG_UUID(as_uuid=True), ForeignKey("plans.id", ondelete="SET NULL"), nullable=True)
+    plan_name = Column(String(50))
+    plan_key = Column(String(20))                       # personal | business | premium
+    period = Column(String(20), default="yearly")
+    amount = Column(Float)
+    amount_minor = Column(Integer, default=0)
+    currency = Column(String(10))
+    base_currency = Column(String(10))
+    base_amount = Column(Float)
+    exchange_rate = Column(Float)
+    fx_source = Column(String(20))
+    mode = Column(String(10), default="test")
+    stripe_payment_intent_id = Column(String(255), unique=True, index=True)
+    stripe_checkout_session_id = Column(String(255), unique=True, index=True)
+    # pending | paid | claimed | refunded | failed
+    status = Column(String(20), default="pending", index=True)
+    paid_at = Column(DateTime(timezone=True))
+    claimed_user_id = Column(PG_UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    claimed_at = Column(DateTime(timezone=True))
+    created_at = Column(DateTime(timezone=True), default=utcnow)
+    updated_at = Column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+    __table_args__ = (Index("ix_web_prepaid_phone_status", "phone_e164", "status"),)
+
+
 class StripeWebhookEvent(Base):
     """Idempotency log for Stripe webhook events.
 

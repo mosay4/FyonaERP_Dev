@@ -1426,6 +1426,11 @@ async def _verification_state(db: AsyncSession, user: User) -> dict:
     org = await db.get(Organization, user.organization_id) if user.organization_id else None
     paid = a2.paid_sections(org)
     pending = a2.verification_pending(user)
+    if pending:
+        # A plan paid on the company site waits on this number: proving the
+        # number opens it (owner, 07-12).
+        from app.domain.services.web_checkout import waiting_sections
+        paid = paid | await waiting_sections(db, user.phone_e164)
     return {"verified": not pending, "required": bool(pending and paid),
             "paid_sections": sorted(paid), "phone_e164": user.phone_e164}
 
@@ -1511,8 +1516,15 @@ async def account_verify(body: AccountVerifyIn, request: Request,
         except IntegrityError:
             raise AuthError("phone_taken", 409)
         logger.info("auth2_account_verified", user_id=str(user_id), corrected=corrected)
+        # A plan paid on the company site for this number opens now.
+        await db.commit()
+        from app.domain.services.web_checkout import claim_for_user
+        if await claim_for_user(db, user):
+            await db.refresh(user)
         svc = _svc(db)
         org = await svc._org_repo.get_by_id(user.organization_id)
+        if org is not None:
+            await db.refresh(org)
         return {"verified": True, "corrected": corrected,
                 "user": (await svc.get_user_response(user, org)).model_dump()}
     except (AuthError, OtpError) as err:

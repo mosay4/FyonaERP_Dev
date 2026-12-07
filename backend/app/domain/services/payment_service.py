@@ -561,7 +561,7 @@ class PaymentService:
                 logger.warning("stripe_price_fallback_failed", error=str(exc), price_id=price_id)
         raise ValueError("تعذر تحديد مبلغ الدفع: أسعار الصرف غير متوفرة حاليًا، حاول لاحقًا")
 
-    async def create_checkout_session(self, user: User, org: Organization, plan_id, period: str = "yearly", target_currency: Optional[str] = None, idempotency_key: Optional[str] = None, *, success_url: Optional[str] = None, cancel_url: Optional[str] = None, ui_mode: str = "hosted", return_url: Optional[str] = None) -> dict:
+    async def create_checkout_session(self, user: User, org: Organization, plan_id, period: str = "yearly", target_currency: Optional[str] = None, idempotency_key: Optional[str] = None, *, success_url: Optional[str] = None, cancel_url: Optional[str] = None, ui_mode: str = "hosted", return_url: Optional[str] = None, show_email: bool = True) -> dict:
         if ui_mode not in ("hosted", "embedded"):
             raise ValueError("ui_mode غير مدعوم")
         if ui_mode == "embedded" and not return_url:
@@ -621,7 +621,8 @@ class PaymentService:
                     },
                 },
             }],
-            client_reference_id=str(user.id), customer_email=user.email,
+            client_reference_id=str(user.id),
+            **({"customer_email": user.email} if show_email else {}),
             **page_kwargs,
             metadata={
                 "fyona_user_id": str(user.id),
@@ -990,6 +991,11 @@ class PaymentService:
         return int(actual_amount) == int(expected_minor) and str(actual_currency).lower() == str(expected_currency).lower()
 
     async def _on_checkout_completed(self, session, event_id: Optional[str] = None) -> None:
+        if ((getattr(session, "metadata", None) or {}).get("fyona_prepaid_id")):
+            # Paid on the company site for a number without an account yet.
+            from app.domain.services.web_checkout import WebCheckout
+            await WebCheckout(self.db).on_prepaid_paid(session, event_id)
+            return
         payment = await self._find_payment_by_session(getattr(session, "id", None))
         if payment and payment.status != "paid":
             # The session itself must report paid — never activate on an
@@ -1013,6 +1019,10 @@ class PaymentService:
         await self._activate_subscription(session)
 
     async def _on_payment_intent_succeeded(self, intent, event_id: Optional[str] = None) -> None:
+        if ((getattr(intent, "metadata", None) or {}).get("fyona_prepaid_id")):
+            from app.domain.services.web_checkout import WebCheckout
+            await WebCheckout(self.db).on_prepaid_paid(intent, event_id)
+            return
         intent_id = getattr(intent, "id", None)
         payment = await self._payment_by_intent(intent_id) if intent_id else None
         if payment and payment.status != "paid":
@@ -1164,6 +1174,12 @@ class PaymentService:
                 )
                 return
 
+        # ── One activation per payment, even when the webhook and the
+        # client's own confirmation arrive in the same instant ──
+        if provider_payment_id and not await self._begin_activation(provider_payment_id):
+            logger.info("stripe_activation_in_progress", provider_payment_id=provider_payment_id)
+            return
+
         # ── Activate the org subscription ──
         from app.domain.services.section_entitlements import activate, renewal_base
         renew_from = renewal_base(org, plan_name or "personal", now)
@@ -1270,6 +1286,43 @@ class PaymentService:
         await self._notify_admins_stripe_payment(org.id, user_uuid, plan_name, paid_amount, paid_currency)
 
         logger.info("subscription_activated", org_id=str(org.id), plan=plan_name, amount=paid_amount, currency=paid_currency)
+
+    async def _begin_activation(self, provider_payment_id: str) -> bool:
+        """Take the right to activate this payment. The marker row is unique
+        per payment: a second caller waits on the first one's transaction and
+        is then refused. A marker left by a run that died half-way (older
+        than two minutes, and the caller has already seen that no invoice
+        exists) is taken over so the payment is never lost."""
+        key = f"activation:{provider_payment_id}"[:255]
+        now = datetime.now(timezone.utc)
+        get_bind = getattr(self.db, "get_bind", None)
+        dialect = getattr(getattr(get_bind() if get_bind else None, "dialect", None), "name", "")
+        if dialect == "postgresql":
+            from sqlalchemy.dialects.postgresql import insert as _insert
+        else:
+            from sqlalchemy.dialects.sqlite import insert as _insert
+        # INSERT … ON CONFLICT DO NOTHING: on PostgreSQL a second caller
+        # waits here until the first one's transaction ends, then gets no row.
+        won = (await self.db.execute(
+            _insert(StripeWebhookEvent)
+            .values(event_id=key, event_type="activation", status="started", processed_at=now)
+            .on_conflict_do_nothing(index_elements=["event_id"])
+            .returning(StripeWebhookEvent.event_id)
+        )).scalar_one_or_none()
+        if won is not None:
+            return True
+        row = (await self.db.execute(
+            select(StripeWebhookEvent).where(StripeWebhookEvent.event_id == key)
+        )).scalar_one_or_none()
+        if row is None:
+            return True
+        stamp = row.processed_at
+        if stamp is not None and stamp.tzinfo is None:
+            stamp = stamp.replace(tzinfo=timezone.utc)
+        if stamp is not None and (now - stamp).total_seconds() < 120:
+            return False
+        row.processed_at = now
+        return True
 
     async def _sync_renewal_to_plan(self, org, plan_id, plan_name, period) -> None:
         """Re-point an active auto-renewal at the newly-purchased plan.
@@ -1634,6 +1687,10 @@ class PaymentService:
         if payment and payment.status == "paid":
             payment.status = "refunded"
             await self.db.commit()
+        elif payment is None and intent:
+            # A plan still waiting on a number (no account claimed it yet).
+            from app.domain.services.web_checkout import WebCheckout
+            await WebCheckout(self.db).on_prepaid_refunded(intent)
         logger.info("payment_refunded", charge_id=getattr(charge, "id", None))
 
     async def _on_subscription_updated(self, subscription) -> None:

@@ -12,6 +12,7 @@ import '../data/models/personal_models.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/router/shell_keys.dart';
 import '../../../shared/services/alarm_tap_bridge.dart';
+import '../../../shared/services/ios_reminder_bridge.dart';
 import '../../../shared/services/reminder_codec.dart';
 import '../../../shared/widgets/two_tone_icon.dart';
 import '../../../shared/widgets/two_tone_icons.dart';
@@ -239,6 +240,15 @@ class DebtReminderService {
     final now = DateTime.now();
     if (scheduled.isBefore(now)) {
       if (now.difference(scheduled).inMinutes < 30) {
+        if (IosReminderBridge.active) {
+          await IosReminderBridge.showNow(
+            id: requestCode,
+            title: AppLocalizations.t(debt.type == 'payable' ? 'debtNotifyTitlePayable' : 'debtNotifyTitleReceivable'),
+            body: _bodyFor(debt, dueDate),
+            route: ReminderCodec.debtRouteFor(debt.id),
+          );
+          return;
+        }
         // Show via notification now (will use full-screen if possible)
         try {
           await _native.invokeMethod('showImmediateAlarm', {
@@ -253,6 +263,18 @@ class DebtReminderService {
 
     final title = AppLocalizations.t(debt.type == 'payable' ? 'debtNotifyTitlePayable' : 'debtNotifyTitleReceivable');
     final body = _bodyFor(debt, dueDate);
+
+    // iPhone: a scheduled local notification (shows with the app closed).
+    if (IosReminderBridge.active) {
+      await IosReminderBridge.schedule(
+        id: requestCode,
+        millis: scheduled.millisecondsSinceEpoch,
+        title: title,
+        body: body,
+        route: ReminderCodec.debtRouteFor(debt.id),
+      );
+      return;
+    }
 
     try {
       await _native.invokeMethod('scheduleExactAlarm', {
@@ -274,6 +296,10 @@ class DebtReminderService {
     all.remove(_keyFor(debt));
     await PersonalReminderStore.write(_prefsKey, jsonEncode(all));
     await prefs.remove('$_shownKey${_keyFor(debt)}');
+    if (IosReminderBridge.active) {
+      await IosReminderBridge.cancel(ReminderCodec.debtRequestCode(debt.id));
+      return;
+    }
     try {
       await _native.invokeMethod('cancelExactAlarm',
           {'requestCode': ReminderCodec.debtRequestCode(debt.id)});
@@ -304,6 +330,16 @@ class DebtReminderService {
             DateTime(storedMillis.year, storedMillis.month,
                 storedMillis.day));
         final storedCode = (entry.value['requestCode'] as num?)?.toInt();
+        if (IosReminderBridge.active) {
+          await IosReminderBridge.schedule(
+            id: storedCode ?? ReminderCodec.debtRequestCode(debt.id),
+            millis: millis,
+            title: title,
+            body: body,
+            route: ReminderCodec.debtRouteFor(debt.id),
+          );
+          continue;
+        }
         await _native.invokeMethod('scheduleExactAlarm', {
           'millis': millis,
           'title': title,

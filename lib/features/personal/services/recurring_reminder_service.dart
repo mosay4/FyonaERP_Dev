@@ -11,6 +11,7 @@ import '../../../core/utils/currency_formatter.dart';
 import '../../../shared/services/notification_router.dart';
 import '../../../shared/services/notification_service.dart';
 import '../../../shared/services/reminder_codec.dart';
+import '../../../shared/services/ios_reminder_bridge.dart';
 import 'debt_reminder_service.dart';
 
 // ============================================================================
@@ -146,6 +147,18 @@ class RecurringReminderService {
       );
       await PersonalReminderStore.write(storeKey, jsonEncode(all));
 
+      // iPhone: a scheduled local notification (shows with the app closed).
+      if (IosReminderBridge.active) {
+        await IosReminderBridge.schedule(
+          id: rc,
+          millis: when.millisecondsSinceEpoch,
+          title: title,
+          body: body,
+          route: route,
+        );
+        return;
+      }
+
       await DebtReminderService.requestExactAlarmPermissionIfNeeded();
       await _native.invokeMethod('scheduleReminderAlarm', {
         'millis': when.millisecondsSinceEpoch,
@@ -169,6 +182,10 @@ class RecurringReminderService {
       all.remove(_storeKeyFor(id));
       await PersonalReminderStore.write(storeKey, jsonEncode(all));
     } catch (_) {}
+    if (IosReminderBridge.active) {
+      await IosReminderBridge.cancel(requestCodeFor(id));
+      return;
+    }
     try {
       await _native.invokeMethod(
           'cancelReminderAlarm', {'requestCode': requestCodeFor(id)});
@@ -192,6 +209,17 @@ class RecurringReminderService {
         try {
           final millis = (entry['millis'] as num?)?.toInt() ?? 0;
           if (millis <= 0) continue;
+          if (IosReminderBridge.active) {
+            await IosReminderBridge.schedule(
+              id: (entry['requestCode'] as num?)?.toInt() ??
+                  requestCodeFor(entry['refId']?.toString() ?? ''),
+              millis: millis,
+              title: entry['title']?.toString() ?? '',
+              body: entry['body']?.toString() ?? '',
+              route: entry['route']?.toString(),
+            );
+            continue;
+          }
           await _native.invokeMethod('scheduleReminderAlarm', {
             'millis': millis,
             'title': entry['title']?.toString() ?? '',

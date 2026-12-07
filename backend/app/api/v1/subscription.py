@@ -358,16 +358,25 @@ async def get_status(
     db: AsyncSession = Depends(get_db),
 ):
     org = await _get_org(org_id, db)
+    from app.domain.services import auth2_service as _a2
+    from app.domain.services import web_checkout as _web
+    user = await db.get(User, user_id)
+    own = bool(user is not None and user.organization_id == org.id)
+    pending = bool(own and _a2.verification_pending(user))
+    waiting: set = set()
+    if own and user.phone_e164:
+        if pending:
+            waiting = await _web.waiting_sections(db, user.phone_e164)
+        elif await _web.claim_for_user(db, user):
+            # A plan paid on the company site for this proved number has
+            # just opened (owner, 07-12): answer with the new state.
+            await db.refresh(org)
     result = await _calc_status(org, db)
     # Verification after payment (owner, 04-12), carried by the status the
     # app already polls (no extra request).
-    from app.domain.services import auth2_service as _a2
-    user = await db.get(User, user_id)
-    pending = bool(user is not None and user.organization_id == org.id
-                   and _a2.verification_pending(user))
     result["account_verification"] = {
         "verified": not pending,
-        "required": bool(pending and _a2.paid_sections(org)),
+        "required": bool(pending and (_a2.paid_sections(org) or waiting)),
     }
     return ok(result)
 

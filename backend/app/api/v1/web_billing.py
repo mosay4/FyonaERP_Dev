@@ -12,11 +12,17 @@ session and no device slot are created) -> Stripe Checkout through the same
 ``PaymentService.create_checkout_session`` the app uses (hosted redirect, or
 Stripe Embedded Checkout inside the site page -- same session, same webhook).
 Activation stays with the existing Stripe webhook. Nothing about the user is stored by the site.
+
+Owner, 07-12: a number already PROVED inside the app is recognised at once
+(no second code on the site; such a token never shows the account's name);
+a number without an account can pay too -- the plan waits on the number
+(``web_prepaid_subscriptions``) and opens with the account that later proves
+it. Prices are read live on every request. With ``WEB_BILLING_ELEMENTS`` the
+card is taken by Stripe Elements (number, expiry, CVC) on a PaymentIntent.
 """
 from __future__ import annotations
 
 import re
-import time
 from typing import Optional
 from uuid import UUID, uuid4
 
@@ -36,7 +42,10 @@ from app.domain.services.auth2_service import AuthError
 from app.domain.services.otp import engine
 from app.domain.services.otp.engine import OtpError
 from app.domain.services.otp.secrets_box import decrypt_json, phone_hash
+from app.domain.entities.payment_entities import WebPrepaidSubscription
 from app.domain.services.payment_service import PaymentService, StripeNotConfiguredError
+from app.domain.services.section_entitlements import active_subscriptions
+from app.domain.services.web_checkout import AlreadyPrepaid, WebCheckout
 
 router = APIRouter(prefix="/web-billing", tags=["Web billing"])
 logger = get_logger("web_billing")
@@ -54,8 +63,6 @@ _ip_limiter = RateLimiter(requests=20, window_seconds=3600, key_prefix="rl_webbi
 _phone_limiter = RateLimiter(requests=6, window_seconds=3600, key_prefix="rl_webbill_ph")
 _checkout_limiter = RateLimiter(requests=12, window_seconds=3600, key_prefix="rl_webbill_co")
 
-_plans_cache: dict[str, tuple[float, dict]] = {}
-_PLANS_TTL = 300.0
 
 
 class StartIn(BaseModel):
@@ -77,6 +84,11 @@ class ResendIn(BaseModel):
 class VerifyIn(BaseModel):
     challenge_id: str
     code: str = Field(..., min_length=4, max_length=8)
+
+
+class IntentIn(BaseModel):
+    plan_id: UUID
+    currency: str = "usd"
 
 
 class CheckoutIn(BaseModel):
@@ -139,16 +151,74 @@ async def _web_challenge(db: AsyncSession, challenge_id: str):
     return ch, payload
 
 
-async def _billing_user(db: AsyncSession, authorization: Optional[str]) -> User:
+class _Subject:
+    """Who a billing token speaks for: an account (``otp``: a code was
+    entered on the site; ``phone``: the number was already proved in the
+    app) or a bare number without an account (``user`` is None)."""
+
+    def __init__(self, user: Optional[User], phone: str, level: str):
+        self.user, self.phone, self.level = user, phone, level
+
+    @property
+    def key(self) -> str:
+        return str(self.user.id) if self.user is not None else f"ph:{phone_hash(self.phone)}"
+
+
+async def _subject(db: AsyncSession, authorization: Optional[str]) -> _Subject:
     raw = (authorization or "").removeprefix("Bearer ").strip()
+    expired = HTTPException(status_code=401, detail={"code": "session_expired"})
     try:
         tok = a2.read_token(TOKEN_KIND, raw)
-        user = await db.get(User, UUID(tok["sub"]))
-    except (AuthError, KeyError, ValueError):
+    except AuthError:
+        raise expired
+    if tok.get("sub"):
+        try:
+            user = await db.get(User, UUID(str(tok["sub"])))
+        except ValueError:
+            raise expired
+        if user is None or user.status != "active":
+            raise expired
+        return _Subject(user, user.phone_e164 or "", "otp" if tok.get("lvl") != "phone" else "phone")
+    phone = str(tok.get("ph") or "")
+    if not phone.startswith("+"):
+        raise expired
+    # The number got an account since: sign in again as that account.
+    if await a2.user_by_phone(db, phone) is not None:
+        raise expired
+    return _Subject(None, phone, "phone")
+
+
+async def _billing_user(db: AsyncSession, authorization: Optional[str]) -> User:
+    subject = await _subject(db, authorization)
+    if subject.user is None:
         raise HTTPException(status_code=401, detail={"code": "session_expired"})
-    if user is None or user.status != "active":
-        raise HTTPException(status_code=401, detail={"code": "session_expired"})
-    return user
+    return subject.user
+
+
+async def _state(db: AsyncSession, subject: _Subject) -> dict:
+    """What the site shows: current plan(s) of the account, or the plan
+    already waiting on a number without an account."""
+    user = subject.user
+    if user is None:
+        waiting = await WebCheckout(db).prepaid_waiting(subject.phone)
+        return {"account": "none", "name": None, "phone_hint": _hint(subject.phone),
+                "subscription": _org_view(None), "active": [],
+                "waiting": [{"key": w.plan_key} for w in waiting]}
+    org = await db.get(Organization, user.organization_id) if user.organization_id else None
+    active = []
+    if org is not None:
+        for key, value in active_subscriptions(org).items():
+            if key in PAID_KEYS:
+                active.append({"key": key, "ends_at": value.get("end_date")})
+    name = None
+    if subject.level == "otp" and getattr(user, "full_name", None):
+        name = (user.full_name or "").split(" ")[0]
+    return {"account": "user", "name": name, "phone_hint": _hint(user.phone_e164),
+            "subscription": _org_view(org), "active": active, "waiting": []}
+
+
+def _pay_ui() -> str:
+    return "elements" if (settings.WEB_BILLING_ELEMENTS and _publishable_key()) else "checkout"
 
 
 def _plan_key(plan: dict) -> Optional[str]:
@@ -177,29 +247,15 @@ def _org_view(org: Optional[Organization]) -> dict:
 # ── Public ──
 @router.get("/plans")
 async def plans(currency: str = Query("usd"), db: AsyncSession = Depends(get_db)):
+    """Read from the plans table on every request: a price changed in the
+    admin app shows on the site at once (owner, 07-12). No Stripe call."""
     cur = (currency or "usd").lower()
     if cur not in CURRENCIES:
         cur = "usd"
-    hit = _plans_cache.get(cur)
-    if hit and time.monotonic() - hit[0] < _PLANS_TTL:
-        return hit[1]
-    service = PaymentService(db)
-    rows = await service.list_plans(target_currency=cur)
-    out = []
-    for p in rows:
-        key = _plan_key(p)
-        price = p.get("quote_amount_yearly") or p.get("price_yearly") or 0
-        if key is None or not price or float(price) <= 0:
-            continue
-        out.append({"id": p["id"], "key": key, "name": p.get("name"), "name_en": p.get("name_en"),
-                    "amount": round(float(price), 2),
-                    "currency": (p.get("quote_currency") or p.get("currency") or cur).upper(),
-                    "period": "yearly"})
+    service = WebCheckout(db)
     order = {k: i for i, k in enumerate(PAID_KEYS)}
-    out.sort(key=lambda x: order.get(x["key"], 9))
-    result = {"plans": out, "enabled": bool(await service._enabled())}
-    _plans_cache[cur] = (time.monotonic(), result)
-    return result
+    out = sorted(await service.web_plans(cur), key=lambda x: order.get(x["key"], 9))
+    return {"plans": out, "enabled": bool(await service._enabled()), "pay_ui": _pay_ui()}
 
 
 @router.post("/start")
@@ -212,8 +268,23 @@ async def start(body: StartIn, request: Request, db: AsyncSession = Depends(get_
         info = a2.normalize(body.phone)
         await _phone_limiter.check(phone_hash(info.e164))
         user = await a2.user_by_phone(db, info.e164)
-        if user is None or user.status != "active":
+        if user is not None and user.status != "active":
             raise AuthError("no_account", 404)
+        if user is None:
+            # No account yet: the plan is kept on the number and opens with
+            # the account that later proves it (owner, 07-12).
+            subject = _Subject(None, info.e164, "phone")
+            token = a2.make_token(TOKEN_KIND, {"ph": info.e164}, TOKEN_TTL)
+            logger.info("web_billing_number_without_account")
+            return {"status": "signed_in", "token": token, "expires_in": TOKEN_TTL,
+                    **await _state(db, subject)}
+        if not a2.verification_pending(user):
+            # Already proved inside the app: no second code on the site.
+            subject = _Subject(user, info.e164, "phone")
+            token = a2.make_token(TOKEN_KIND, {"sub": str(user.id), "lvl": "phone"}, TOKEN_TTL)
+            logger.info("web_billing_recognised", user_id=str(user.id))
+            return {"status": "signed_in", "token": token, "expires_in": TOKEN_TTL,
+                    **await _state(db, subject)}
         web_id = f"web-{body.browser_id}"
         trusted = [d for d in await a2.trusted_devices(db, user.id) if d.device_id != web_id]
         prim = next((d for d in trusted if d.is_primary), None)
@@ -269,12 +340,10 @@ async def verify(body: VerifyIn, db: AsyncSession = Depends(get_db)):
         if user is None or user.status != "active":
             raise AuthError("account_inactive", 403)
         await db.commit()
-        org = await db.get(Organization, user.organization_id) if user.organization_id else None
-        token = a2.make_token(TOKEN_KIND, {"sub": str(user.id)}, TOKEN_TTL)
+        token = a2.make_token(TOKEN_KIND, {"sub": str(user.id), "lvl": "otp"}, TOKEN_TTL)
         logger.info("web_billing_signed_in", user_id=str(user.id))
         return {"token": token, "expires_in": TOKEN_TTL,
-                "name": (user.full_name or "").split(" ")[0] if getattr(user, "full_name", None) else None,
-                "subscription": _org_view(org)}
+                **await _state(db, _Subject(user, user.phone_e164 or "", "otp"))}
     except (AuthError, OtpError) as err:
         _fail(err)
 
@@ -282,38 +351,82 @@ async def verify(body: VerifyIn, db: AsyncSession = Depends(get_db)):
 # ── Signed in (billing token) ──
 @router.get("/me")
 async def me(authorization: Optional[str] = Header(None), db: AsyncSession = Depends(get_db)):
-    user = await _billing_user(db, authorization)
-    org = await db.get(Organization, user.organization_id) if user.organization_id else None
-    return {"name": (user.full_name or "").split(" ")[0] if getattr(user, "full_name", None) else None,
-            "subscription": _org_view(org)}
+    return await _state(db, await _subject(db, authorization))
+
+
+def _refused(exc: ValueError):
+    if isinstance(exc, AlreadyPrepaid):
+        raise HTTPException(status_code=409, detail={"code": "already_prepaid"})
+    if "Premium already includes" in str(exc):
+        raise HTTPException(status_code=409, detail={"code": "plan_included"})
+    raise HTTPException(status_code=400, detail={"code": "checkout_refused", "message": str(exc)})
+
+
+@router.post("/intent")
+async def intent(body: IntentIn, authorization: Optional[str] = Header(None),
+                 db: AsyncSession = Depends(get_db)):
+    """A PaymentIntent for the card fields (Stripe Elements) of the site."""
+    subject = await _subject(db, authorization)
+    await _checkout_limiter.check(subject.key)
+    publishable = _publishable_key()
+    if _pay_ui() != "elements" or publishable is None:
+        raise HTTPException(status_code=409, detail={"code": "elements_unavailable"})
+    cur = (body.currency or "usd").lower()
+    if cur not in CURRENCIES:
+        cur = "usd"
+    service = WebCheckout(db)
+    try:
+        if subject.user is None:
+            out = await service.intent_for_phone(subject.phone, body.plan_id, cur)
+        else:
+            user = subject.user
+            org = await db.get(Organization, user.organization_id) if user.organization_id else None
+            if org is None:
+                raise HTTPException(status_code=409, detail={"code": "no_organization"})
+            out = await service.intent_for_user(user, org, body.plan_id, cur)
+    except StripeNotConfiguredError:
+        raise HTTPException(status_code=503, detail={"code": "payments_unavailable"})
+    except ValueError as exc:
+        _refused(exc)
+    out["publishable_key"] = publishable
+    return out
 
 
 @router.post("/checkout")
 async def checkout(body: CheckoutIn, authorization: Optional[str] = Header(None),
                    db: AsyncSession = Depends(get_db)):
-    user = await _billing_user(db, authorization)
-    await _checkout_limiter.check(str(user.id))
-    org = await db.get(Organization, user.organization_id) if user.organization_id else None
-    if org is None:
-        raise HTTPException(status_code=409, detail={"code": "no_organization"})
+    subject = await _subject(db, authorization)
+    await _checkout_limiter.check(subject.key)
     cur = (body.currency or "usd").lower()
     if cur not in CURRENCIES:
         cur = "usd"
     base = settings.WEB_BILLING_URL.rstrip("/")
     publishable = _publishable_key()
     embedded = (body.ui or "").lower() == "embedded" and publishable is not None
-    service = PaymentService(db)
+    done = f"{base}/done?session_id={{CHECKOUT_SESSION_ID}}"
     try:
-        result = await service.create_checkout_session(
-            user, org, body.plan_id, "yearly", cur, f"web_{user.id}_{body.plan_id}_{uuid4().hex[:12]}",
-            success_url=f"{base}/done?session_id={{CHECKOUT_SESSION_ID}}",
-            cancel_url=f"{base}?cancelled=1",
-            ui_mode="embedded" if embedded else "hosted",
-            return_url=f"{base}/done?session_id={{CHECKOUT_SESSION_ID}}" if embedded else None)
+        if subject.user is None:
+            result = await WebCheckout(db).checkout_for_phone(
+                subject.phone, body.plan_id, cur, ui_mode="embedded" if embedded else "hosted",
+                success_url=done, cancel_url=f"{base}?cancelled=1",
+                return_url=done if embedded else None)
+        else:
+            user = subject.user
+            org = await db.get(Organization, user.organization_id) if user.organization_id else None
+            if org is None:
+                raise HTTPException(status_code=409, detail={"code": "no_organization"})
+            # The account's e-mail is shown by Stripe's form: only to someone
+            # who entered a code on the site, and never a placeholder address.
+            show_email = subject.level == "otp" and not a2.is_placeholder_email(user.email)
+            result = await PaymentService(db).create_checkout_session(
+                user, org, body.plan_id, "yearly", cur, f"web_{user.id}_{body.plan_id}_{uuid4().hex[:12]}",
+                success_url=done, cancel_url=f"{base}?cancelled=1",
+                ui_mode="embedded" if embedded else "hosted",
+                return_url=done if embedded else None, show_email=show_email)
     except StripeNotConfiguredError:
         raise HTTPException(status_code=503, detail={"code": "payments_unavailable"})
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail={"code": "checkout_refused", "message": str(exc)})
+        _refused(exc)
     out = {"ui_mode": "embedded" if embedded else "hosted",
            "checkout_url": None if embedded else result["checkout_url"],
            "session_id": result.get("session_id"),
@@ -328,20 +441,46 @@ async def checkout(body: CheckoutIn, authorization: Optional[str] = Header(None)
 
 
 @router.get("/payment")
-async def payment_status(session_id: str = Query(..., min_length=8, max_length=255),
+async def payment_status(session_id: Optional[str] = Query(None, min_length=8, max_length=255),
+                         payment_intent: Optional[str] = Query(None, min_length=8, max_length=255),
                          authorization: Optional[str] = Header(None),
                          db: AsyncSession = Depends(get_db)):
-    user = await _billing_user(db, authorization)
-    row = (await db.execute(select(StripePayment).where(
-        StripePayment.stripe_checkout_session_id == session_id,
-        StripePayment.user_id == user.id))).scalar_one_or_none()
+    """What became of one payment of the signed-in number. A payment still
+    pending is confirmed with Stripe right here (same handlers as the
+    webhook), so the plan opens at once even when the webhook is late."""
+    subject = await _subject(db, authorization)
+    if not session_id and not payment_intent:
+        raise HTTPException(status_code=422, detail={"code": "invalid_request"})
+    missing = HTTPException(status_code=404, detail={"code": "payment_not_found"})
+    service = WebCheckout(db)
+    if subject.user is None:
+        q = select(WebPrepaidSubscription).where(WebPrepaidSubscription.phone_e164 == subject.phone)
+        q = q.where(WebPrepaidSubscription.stripe_checkout_session_id == session_id if session_id
+                    else WebPrepaidSubscription.stripe_payment_intent_id == payment_intent)
+        row = (await db.execute(q)).scalar_one_or_none()
+        if row is None:
+            raise missing
+        try:
+            await service.settle_prepaid(row)
+        except Exception as exc:  # noqa: BLE001 - the webhook still records it
+            logger.warning("web_billing_confirm_failed", error=str(exc))
+        state = "paid" if row.status in ("paid", "claimed") else row.status
+        return {"status": state, "plan_name": row.plan_name, "amount": row.amount,
+                "currency": row.currency, "prepaid": True, **await _state(db, subject)}
+    user = subject.user
+    q = select(StripePayment).where(StripePayment.user_id == user.id)
+    q = q.where(StripePayment.stripe_checkout_session_id == session_id if session_id
+                else StripePayment.stripe_payment_intent_id == payment_intent)
+    row = (await db.execute(q)).scalar_one_or_none()
     if row is None:
-        raise HTTPException(status_code=404, detail={"code": "payment_not_found"})
+        raise missing
     if row.status == "pending":
         try:
-            await PaymentService(db).confirm_checkout_session(row)
+            if row.stripe_checkout_session_id:
+                await service.confirm_checkout_session(row)
+            else:
+                await service.settle_payment(row)
         except Exception as exc:  # noqa: BLE001 - the webhook still activates
             logger.warning("web_billing_confirm_failed", error=str(exc))
-    org = await db.get(Organization, user.organization_id) if user.organization_id else None
-    return {"status": row.status, "plan_name": row.plan_name,
-            "amount": row.amount, "currency": row.currency, "subscription": _org_view(org)}
+    return {"status": row.status, "plan_name": row.plan_name, "amount": row.amount,
+            "currency": row.currency, "prepaid": False, **await _state(db, subject)}

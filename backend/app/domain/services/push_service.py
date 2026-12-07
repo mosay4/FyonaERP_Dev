@@ -761,6 +761,51 @@ async def _push_visible_split(
     return merged
 
 
+def push_after_commit(
+    db: AsyncSession,
+    user_ids: Iterable[UUID],
+    *,
+    title: str,
+    body: str,
+    action: str = "open_screen",
+    action_payload: str = "notifications",
+    log_type: str = "push",
+) -> None:
+    """Visible push that leaves only once the caller's transaction has
+    COMMITTED (a rolled-back operation never notifies anyone), on a fresh
+    session of its own. For notification rows written inside a service
+    transaction. Never raises."""
+    try:
+        ids = [UUID(str(u)) for u in (user_ids or []) if u]
+    except Exception:
+        ids = []
+    if not ids:
+        return
+    from sqlalchemy import event
+
+    async def _send() -> None:
+        from app.core.database import async_session_factory
+        try:
+            async with async_session_factory() as session:
+                await push_to_users_now(session, ids, title=title, body=body, action=action,
+                                        action_payload=action_payload, log_type=log_type)
+        except Exception as exc:  # noqa: BLE001 - background must never crash the loop
+            logger.warning("fcm_after_commit_push_failed", error=str(exc), type=log_type,
+                           at=_utc_ts())
+
+    def _fire(_session) -> None:
+        try:
+            asyncio.get_running_loop().create_task(_send())
+        except Exception as exc:  # noqa: BLE001 - no running loop
+            logger.warning("fcm_after_commit_schedule_failed", error=str(exc), type=log_type,
+                           at=_utc_ts())
+
+    try:
+        event.listen(db.sync_session, "after_commit", _fire, once=True)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("fcm_after_commit_hook_failed", error=str(exc), type=log_type, at=_utc_ts())
+
+
 async def push_to_users_now(
     db: AsyncSession,
     user_ids: Iterable[UUID],

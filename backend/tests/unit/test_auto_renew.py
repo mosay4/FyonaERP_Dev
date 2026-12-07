@@ -823,6 +823,8 @@ async def test_confirm_switches_plan_personal_to_business():
     db.commit = AsyncMock()
     svc, _ = _svc(db, sdk)
     svc._get_organization = AsyncMock(return_value=org)
+    # The one-activation-per-payment guard has its own tests (real database).
+    svc._begin_activation = AsyncMock(return_value=True)
     with patch.object(ps_module(), "stripe_sdk", sdk), \
          patch("app.domain.services.push_service.notify_user",
                new=AsyncMock()), \
@@ -1207,6 +1209,8 @@ async def test_activation_binds_session_customer_to_profile():
     db.add = MagicMock(side_effect=spy_add)
     svc, _ = _svc(db, sdk)
     svc._get_organization = AsyncMock(return_value=org)
+    # The one-activation-per-payment guard has its own tests (real database).
+    svc._begin_activation = AsyncMock(return_value=True)
     with patch.object(ps_module(), "stripe_sdk", sdk), \
          patch("app.domain.services.push_service.notify_user",
                new=AsyncMock()), \
