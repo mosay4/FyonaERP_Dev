@@ -202,23 +202,33 @@ async def main():
         d1, cpu1, t1 = db_stats(), api_cpu(), time.monotonic()
         rss = api_rss_mb()
         pushes = 0
+        push_times: list = []
+        # The sender is another phone: its own connection, not one borrowed
+        # from the thousand long polls.
+        pc = httpx.AsyncClient(base_url=BASE, timeout=90)
         while time.monotonic() < stop - 30:
             h, reps = random.choice(orgs)
             oid = str(uuid.uuid4())
             expect[oid] = time.monotonic()
             try:
-                rr = await c.post("/business-relay/push", headers=h, json={"replica_id": str(reps[0]), "items": [
+                rr = await pc.post("/business-relay/push", headers=h, json={"replica_id": str(reps[0]), "items": [
                     {"id": oid, "branch_id": None, "kind": "ops", "payload": {"synthetic": pushes}}]})
                 if rr.status_code != 200:
                     err(f"push{rr.status_code}")
             except httpx.HTTPError as e:
                 err(f"push{type(e).__name__}")
+            # How long the sender waited for its own answer (07-12: the wake
+            # figure below starts before the push, so a slow push hides in it).
+            push_times.append(time.monotonic() - expect[oid])
             pushes += 1
             await asyncio.sleep(1 / RATE)
+        await pc.aclose()
         d2, cpu2, t2 = db_stats(), api_cpu(), time.monotonic()
         await asyncio.gather(*tasks)
     lat = sorted(stats["latency"])
     pct = lambda p: round(lat[min(len(lat) - 1, int(p * len(lat)))], 3) if lat else None
+    pt = sorted(push_times)
+    ppct = lambda p: round(pt[min(len(pt) - 1, int(p * len(pt)))], 3) if pt else None
     per = lambda a, b, k, s: round((b[k] - a[k]) / s, 1)
     res = {
         "orgs": ORGS, "devices_per_org": PER_ORG, "devices": devices, "requests": stats["requests"],
@@ -228,7 +238,8 @@ async def main():
                  "db_rows_written_per_s": per(d0, d1, "rows_written", t1 - t0),
                  "api_cpu_percent": round(100 * (cpu1 - cpu0) / (t1 - t0), 1)},
         "pushes": {"count": pushes, "rate_per_s": RATE, "deliveries": len(lat),
-                   "expected": pushes * (PER_ORG - 1), "wake_p50_s": pct(.5), "wake_p95_s": pct(.95),
+                   "expected": pushes * (PER_ORG - 1), "push_p50_s": ppct(.5), "push_p95_s": ppct(.95),
+                   "push_max_s": ppct(1.0), "wake_p50_s": pct(.5), "wake_p95_s": pct(.95),
                    "wake_p99_s": pct(.99), "db_xact_per_s": per(d1, d2, "xact", t2 - t1),
                    "api_cpu_percent": round(100 * (cpu2 - cpu1) / (t2 - t1), 1)},
     }

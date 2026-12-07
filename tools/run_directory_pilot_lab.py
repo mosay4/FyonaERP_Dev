@@ -322,12 +322,29 @@ if __name__ in ('__main__', '<string>') and WORKERS == 1:
         import collections, sys as _sys, threading, time as _time
         _main = threading.main_thread().ident
         _own, _incl, _n = collections.Counter(), collections.Counter(), [0]
+        _stall, _held = collections.Counter(), [None, 0.0]
         def _sample():
             last = _time.monotonic()
             while True:
                 _time.sleep(0.002)
-                f = _sys._current_frames().get(_main)
+                frames = _sys._current_frames()
+                f = frames.get(_main)
                 _n[0] += 1
+                # The server thread sits in the same Python call (not the idle
+                # loop) for 0.3 s: note where, and what every other thread does.
+                idle = f is None or f.f_code.co_name in ('run', 'run_forever', '_run_once', 'select')
+                mark = None if idle else (id(f), f.f_lasti)
+                if mark != _held[0]:
+                    _held[0], _held[1] = mark, _time.monotonic()
+                elif mark is not None and _time.monotonic() - _held[1] > 0.3:
+                    for tid, of in frames.items():
+                        if tid == threading.get_ident():
+                            continue
+                        chain, depth = [], 0
+                        while of is not None and depth < 9:
+                            chain.append(f'{of.f_code.co_filename.rsplit("site-packages/", 1)[-1].rsplit("/lib/python3.12/", 1)[-1].rsplit("/backend/", 1)[-1]}:{of.f_code.co_name}')
+                            of, depth = of.f_back, depth + 1
+                        _stall[('SERVER ' if tid == _main else 'other  ') + ' < '.join(chain)] += 1
                 seen, top = set(), True
                 while f is not None:
                     k = f'{f.f_code.co_filename.rsplit("site-packages/", 1)[-1]}:{f.f_code.co_name}'
@@ -345,6 +362,8 @@ if __name__ in ('__main__', '<string>') and WORKERS == 1:
                         out.writelines(f'{c} {k}\\n' for k, c in _own.most_common(60))
                         out.write('== inclusive\\n')
                         out.writelines(f'{c} {k}\\n' for k, c in _incl.most_common(150))
+                        out.write('== every thread while the server thread was stuck in one call\\n')
+                        out.writelines(f'{c} {k}\\n' for k, c in _stall.most_common(25))
         threading.Thread(target=_sample, daemon=True).start()
     uvicorn.run(main.app, host='127.0.0.1', port=int(os.environ['FYONA_QA_API_PORT']),
                 forwarded_allow_ips='127.0.0.1,187.77.84.224',
