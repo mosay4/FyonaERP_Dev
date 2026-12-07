@@ -439,6 +439,14 @@ void main() {
     await owner.db.markEmployeeServer(owner.directory, employee['id'] as String, linkedUserId: staffId);
     await relay.sync([owner, staff]);
     expect(await staff.db.memberPermissions(staffAccess, staffId), {'customers': true, 'sales': true});
+    // The employee's device holds its own file (name, photo) from the sync.
+    expect((await staff.db.memberRecord(staffAccess, staffId))?['full_name'], 'خالد');
+    // Owner 07-12 (employees page kept reloading): the list marks every
+    // linked employee again at each refresh. The same values write nothing,
+    // so no operation is made for the other devices to fetch.
+    expect(await owner.db.syncOutbox(), isEmpty);
+    await owner.db.markEmployeeServer(owner.directory, employee['id'] as String, linkedUserId: staffId);
+    expect(await owner.db.syncOutbox(), isEmpty);
 
     // Both offline: the owner removes «customers»; then the employee adds one.
     await owner.db.updateLocalEmployee(owner.directory, employee['id'] as String, {

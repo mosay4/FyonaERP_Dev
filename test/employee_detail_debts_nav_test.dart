@@ -43,7 +43,10 @@ void main() {
     branches = [];
     container.invalidate(employeesProvider);
     await tester.pumpAndSettle();
-    expect(find.text('No branches are currently assigned.'), findsOneWidget);
+    // Never «no branches»: an employee belongs to the main branch at least
+    // (owner 07-12).
+    expect(find.text('No branches are currently assigned.'), findsNothing);
+    expect(find.text('Main branch'), findsOneWidget);
     expect(find.text('Assigned Second'), findsNothing);
     expect(tester.takeException(), isNull);
   });

@@ -67,6 +67,9 @@ class _EmployeesPageState extends ConsumerState<EmployeesPage> {
               ],
       ),
       body: async.when(
+        // The list on screen stays while a newer one is read (it used to go
+        // blank at every refresh).
+        skipLoadingOnReload: true,
         loading: () => const SizedBox.shrink(), // device read: no loading screen
         error: (e, _) => Center(
           child: Text(

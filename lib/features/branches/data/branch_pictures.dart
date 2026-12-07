@@ -13,6 +13,7 @@ import '../../../core/network/api_client.dart' show dioProvider;
 import '../../../core/services/connectivity_service.dart';
 import '../../../core/utils/server_image_url.dart';
 import 'branch_api.dart';
+import 'branch_epoch.dart';
 
 /// Branch pictures live on the device.
 ///
@@ -179,6 +180,11 @@ final branchPictureSyncProvider = Provider<void>((ref) {
   Future<void> run() async {
     final api = ref.read(branchApiProvider);
     final rows = <String, Map<String, dynamic>>{};
+    // Pictures the store's devices sent to this one (an employee's phone has
+    // no other moment to collect them).
+    if (ref.read(connectivityServiceProvider).isOnline) {
+      await api.receiveBranchUpdates();
+    }
     try {
       for (final company in await api.cachedAccess() ?? const []) {
         for (final branch in (company['branches'] as List? ?? const [])) {
@@ -214,6 +220,8 @@ final branchPictureSyncProvider = Provider<void>((ref) {
   if (ref.exists(savedBranchListProvider)) {
     ref.listen(savedBranchListProvider, (_, _) => unawaited(run()));
   }
+  // Entering a store's workspace: its pictures are asked for right away.
+  ref.listen(branchEpochProvider, (_, _) => unawaited(run()));
   // Back online: bring any changed picture (downloads only new versions).
   final subscription = ref
       .read(connectivityServiceProvider)

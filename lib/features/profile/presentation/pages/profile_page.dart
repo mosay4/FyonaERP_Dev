@@ -536,6 +536,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
             child: EmployeeAvatar(
               photo: employee['photo_url'] as String?,
               size: 88,
+              onColor: true,
             ),
           ),
           const SizedBox(height: 14),

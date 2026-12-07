@@ -9,6 +9,7 @@ import '../../../../shared/widgets/styled_snack.dart';
 import '../../data/employee_api.dart';
 import '../../data/employee_branch_context.dart';
 import '../../../branches/data/branch_api.dart';
+import '../../../branches/data/branch_pictures.dart';
 import '../../data/employee_permissions.dart';
 import '../providers/employee_providers.dart';
 import '../widgets/employee_avatar.dart';
@@ -326,7 +327,7 @@ class EmployeeDetailPage extends ConsumerWidget {
               const SizedBox(height: 16),
               _permissionsCard(context, e),
               const SizedBox(height: 14),
-              _responsibleBranches(context, e),
+              _responsibleBranches(context, ref, e),
               if ('${e['user_name'] ?? ''}'.isNotEmpty) ...[
                 const SizedBox(height: 12),
                 Text(
@@ -377,25 +378,133 @@ class EmployeeDetailPage extends ConsumerWidget {
     ),
   );
 
-  Widget _responsibleBranches(BuildContext context, Map e) {
+  /// The branches this employee works in. Never empty: an employee always
+  /// belongs to the store's main branch at least (owner 07-12).
+  List<Map> _employeeBranches(WidgetRef ref, Map e) {
+    final managed = (e['managed_branches'] as List? ?? const [])
+        .whereType<Map>()
+        .toList();
+    if (managed.isNotEmpty) return managed;
+    final known = [
+      for (final row
+          in ref.watch(savedBranchListProvider).valueOrNull ??
+              const <Map<String, dynamic>>[])
+        if (row['is_archived'] != true && row['is_active'] != false) row,
+    ];
+    final ids = {
+      for (final id in e['branch_ids'] as List? ?? const []) '$id',
+    };
+    final linked = known.where((b) => ids.contains('${b['id']}')).toList();
+    if (linked.isNotEmpty) return linked;
+    final main =
+        known.where((b) => b['is_default'] == true).firstOrNull ??
+        known.where((b) => '${b['id']}' == BranchScope.branchId).firstOrNull;
+    return [
+      main ??
+          {
+            'id': BranchScope.branchId,
+            'name': BranchScope.branchName,
+          },
+    ];
+  }
+
+  Widget _responsibleBranches(BuildContext context, WidgetRef ref, Map e) {
     final ar = Localizations.localeOf(context).languageCode == 'ar';
-    final branches = (e['managed_branches'] as List? ?? const []).whereType<Map>();
-    return Container(padding: const EdgeInsets.all(14), decoration: BoxDecoration(
-      color: AppColors.surface, borderRadius: BorderRadius.circular(16), border: Border.all(color: AppColors.border)),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Row(children: [const Icon(Icons.storefront_rounded, color: AppColors.primary, size: 20),
-          const SizedBox(width: 8), Expanded(child: Text(ar ? 'الفروع المسؤول عليها الموظف' : 'Assigned branches',
-            style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.w800)))]),
-        const SizedBox(height: 10),
-        if (branches.isEmpty) Text(ar ? 'لا توجد فروع مرتبطة بهذا الموظف حالياً' : 'No branches are currently assigned.',
-          style: TextStyle(fontFamily: 'Cairo', color: AppColors.textSecondary, fontSize: 11)),
-        for (final branch in branches) Padding(padding: const EdgeInsets.symmetric(vertical: 5),
-          child: Row(children: [const Icon(Icons.check_circle_outline_rounded, color: AppColors.success, size: 17),
-            const SizedBox(width: 8), Expanded(child: Text('${branch['name'] ?? ''}',
-              style: const TextStyle(fontFamily: 'Cairo', fontSize: 12)))])),
-        if (branches.isNotEmpty && e['status'] != 'linked') Text(ar ? 'تُفعّل بعد موافقة الموظف على الربط' : 'Access starts after accepting the invitation.',
-          style: TextStyle(fontFamily: 'Cairo', color: AppColors.textSecondary, fontSize: 10)),
-      ]));
+    final branches = _employeeBranches(ref, e);
+    Widget picture(Map branch) {
+      final fallback = Container(
+        width: 34,
+        height: 34,
+        decoration: BoxDecoration(
+          color: AppColors.primary.withAlpha(18),
+          shape: BoxShape.circle,
+        ),
+        child: const Icon(
+          Icons.storefront_rounded,
+          size: 18,
+          color: AppColors.primary,
+        ),
+      );
+      return ClipOval(
+        child: BranchPicture(
+          branchId: branch['id']?.toString(),
+          size: 34,
+          fallback: fallback,
+        ),
+      );
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: AppColors.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(
+                Icons.storefront_rounded,
+                color: AppColors.primary,
+                size: 20,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  ar ? 'الفروع المسؤول عليها الموظف' : 'Assigned branches',
+                  style: const TextStyle(
+                    fontFamily: 'Cairo',
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          for (final branch in branches)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 5),
+              child: Row(
+                children: [
+                  picture(branch),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      '${branch['name'] ?? ''}'.trim().isEmpty
+                          ? (ar ? 'الفرع الرئيسي' : 'Main branch')
+                          : '${branch['name']}',
+                      style: const TextStyle(
+                        fontFamily: 'Cairo',
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                  const Icon(
+                    Icons.check_circle_rounded,
+                    color: AppColors.success,
+                    size: 17,
+                  ),
+                ],
+              ),
+            ),
+          if (e['status'] != 'linked')
+            Text(
+              ar
+                  ? 'تُفعّل بعد موافقة الموظف على الربط'
+                  : 'Access starts after accepting the invitation.',
+              style: TextStyle(
+                fontFamily: 'Cairo',
+                color: AppColors.textSecondary,
+                fontSize: 10,
+              ),
+            ),
+        ],
+      ),
+    );
   }
 
   Widget _permissionsCard(BuildContext context, Map e) {

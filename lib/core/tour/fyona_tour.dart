@@ -242,6 +242,12 @@ class _TourOverlayState extends State<_TourOverlay> with TickerProviderStateMixi
   }
 
   Rect? _hole() {
+    // The frame follows its button: a page that finishes loading, a row that
+    // grows or a list that moves after the first measure used to leave the
+    // frame beside the button (owner 07-12). Read on every painted frame.
+    final anchor = _ready ? _step.anchor : null;
+    final live = anchor == null ? null : TourAnchor.rectOf(anchor)?.inflate(6);
+    if (live != null && _to != null) _to = live;
     final t = Curves.easeInOutCubic.transform(_move.value);
     if (_from == null) return _to;
     if (_to == null) return _from;

@@ -119,7 +119,11 @@ final employeeDeviceCopyProvider =
 final _runtime = Provider.autoDispose<void>((ref) {
   if (!employeeDeviceFinanceEnabled) return;
   final member = ref.watch(employeeDeviceSelectionProvider);
-  final owner = ref.watch(businessLocalLedgerScopeProvider);
+  // An employee's device in the store's workspace reads its own records
+  // from the synced ledger: it has nothing to publish (it asked as an owner
+  // and was refused every minute).
+  final selected = ref.watch(businessLocalLedgerScopeProvider);
+  final owner = selected?.member == true ? null : selected;
   if (owner == null && member == null) return;
   final container = ref.container;
   final server = member?.server ?? owner!.workspace.server;

@@ -7,9 +7,18 @@ import '../../../../shared/widgets/secure_image.dart';
 
 class EmployeeAvatar extends StatelessWidget {
   static final Map<String, Uint8List> _decoded = {};
-  const EmployeeAvatar({super.key, this.photo, this.size = 56});
+  const EmployeeAvatar({
+    super.key,
+    this.photo,
+    this.size = 56,
+    this.onColor = false,
+  });
   final String? photo;
   final double size;
+
+  /// On a coloured card: the «no photo» person is drawn in white (the usual
+  /// red one disappeared on the red header and left an empty circle).
+  final bool onColor;
 
   @override
   Widget build(BuildContext context) {
@@ -29,13 +38,15 @@ class EmployeeAvatar extends StatelessWidget {
       width: size,
       height: size,
       decoration: BoxDecoration(
-        color: AppColors.primary.withAlpha(18),
+        color: onColor
+            ? Colors.white.withAlpha(46)
+            : AppColors.primary.withAlpha(18),
         shape: BoxShape.circle,
       ),
       child: Icon(
         Icons.person_rounded,
         size: size * .58,
-        color: AppColors.primary,
+        color: onColor ? Colors.white : AppColors.primary,
       ),
     );
     if (bytes != null) {

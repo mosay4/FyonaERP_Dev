@@ -214,21 +214,31 @@ async def my_invites(
     return ok(await svc.user_invites(db, user_id))
 
 
-@router.post("/me/merchant-invites/{link_id}/accept", summary="قبول الدعوة")
-async def accept_invite(
-    link_id: UUID,
-    user_id: UUID = Depends(get_current_user_uuid),
-    db: AsyncSession = Depends(get_db),
-):
+async def _answer_invite(db: AsyncSession, user_id: UUID, link_id: UUID, accept: bool):
     try:
-        res = await svc.respond(db, user_id, link_id, True)
+        res = await svc.respond(db, user_id, link_id, accept)
     except ValueError as exc:
+        # The reason goes to the log: the app only says «try again», and a
+        # refusal nobody could explain hid a real fault for days (07-12).
+        import structlog
+        structlog.get_logger().warning(
+            "merchant_invite_answer_refused", link_id=str(link_id),
+            user_id=str(user_id), accept=accept, reason=str(exc))
         raise HTTPException(status_code=400, detail=str(exc))
     push = res.pop("_push", None)
     await db.commit()
     from ...domain.services.invitation_response_service import deliver
     await deliver(db, push)
     return ok(res)
+
+
+@router.post("/me/merchant-invites/{link_id}/accept", summary="قبول الدعوة")
+async def accept_invite(
+    link_id: UUID,
+    user_id: UUID = Depends(get_current_user_uuid),
+    db: AsyncSession = Depends(get_db),
+):
+    return await _answer_invite(db, user_id, link_id, True)
 
 
 @router.post("/me/merchant-invites/{link_id}/reject", summary="رفض الدعوة")
@@ -237,15 +247,7 @@ async def reject_invite(
     user_id: UUID = Depends(get_current_user_uuid),
     db: AsyncSession = Depends(get_db),
 ):
-    try:
-        res = await svc.respond(db, user_id, link_id, False)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
-    push = res.pop("_push", None)
-    await db.commit()
-    from ...domain.services.invitation_response_service import deliver
-    await deliver(db, push)
-    return ok(res)
+    return await _answer_invite(db, user_id, link_id, False)
 
 
 @router.post("/me/merchant-links/{link_id}/unlink", summary="إلغاء الربط من الحساب الشخصي")

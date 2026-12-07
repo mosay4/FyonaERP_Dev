@@ -6,6 +6,7 @@ import '../../core_business/data/local_directory/directory_scope.dart';
 import 'package:dio/dio.dart';
 
 import 'employee_local_finance.dart';
+import 'employment_cache.dart';
 
 class EmployeeApi {
   static String message(Object e) {
@@ -40,11 +41,64 @@ class EmployeeApi {
     this._client, {
     EmployeeLocalFinance? Function()? localFinance,
     bool Function()? employeeDeviceSelected,
+    String? Function()? account,
+    bool Function()? online,
+    void Function()? onEmployeeLinked,
   }) : _localFinance = localFinance,
-       _employeeDeviceSelected = employeeDeviceSelected;
+       _onEmployeeLinked = onEmployeeLinked,
+       _employeeDeviceSelected = employeeDeviceSelected,
+       _account = account,
+       _online = online;
   final ApiClient _client;
   final EmployeeLocalFinance? Function()? _localFinance;
   final bool Function()? _employeeDeviceSelected;
+  final String? Function()? _account;
+  final bool Function()? _online;
+
+  /// An employee's account has just joined the store (first time seen here).
+  final void Function()? _onEmployeeLinked;
+
+  static bool _unreachable(Object e) =>
+      e is DioException &&
+      (e.type == DioExceptionType.connectionError ||
+          e.type == DioExceptionType.connectionTimeout ||
+          e.type == DioExceptionType.sendTimeout ||
+          e.type == DioExceptionType.receiveTimeout ||
+          e.response == null && e.type == DioExceptionType.unknown);
+
+  /// The employee's own employment reads: the live answer when the server is
+  /// reachable (and it becomes the device copy); without internet the copy,
+  /// at once — never a wait for a request that cannot arrive.
+  Future<T> _employment<T extends Object>(
+    String name,
+    Future<T> Function() live,
+    T? Function(Object? saved) decode,
+  ) async {
+    final account = _account?.call();
+    if (_online?.call() == false) {
+      final saved = decode(await EmploymentCache.read(account, name));
+      if (saved != null) return saved;
+    }
+    try {
+      final value = await live();
+      // Only for the account that asked (a sign-out mid-request).
+      if (account == _account?.call()) {
+        await EmploymentCache.write(account, name, value);
+      }
+      return value;
+    } catch (e) {
+      if (!_unreachable(e)) rethrow;
+      final saved = decode(await EmploymentCache.read(account, name));
+      if (saved == null) rethrow;
+      return saved;
+    }
+  }
+
+  /// The saved employment list, never the network.
+  Future<List<Map<String, dynamic>>?> savedInvitations() async =>
+      EmploymentCache.rows(
+        await EmploymentCache.read(_account?.call(), 'invitations'),
+      );
 
   EmployeeLocalFinance? _managementSource() {
     if (_employeeDeviceSelected?.call() == true)
@@ -93,8 +147,16 @@ class EmployeeApi {
     }
     final r = await _client.get('/employees');
     final server = ((_data(r.data)['employees'] as List?) ?? const []).whereType<Map>().toList();
+    final linkedHere = {
+      for (final row in await local.employees())
+        '${row['id']}': row['linked_user_id'],
+    };
+    var joined = false;
     for (final e in server) {
       if (e['linked_user_id'] == null) continue;
+      joined |=
+          linkedHere.containsKey('${e['id']}') &&
+          linkedHere['${e['id']}'] != '${e['linked_user_id']}';
       try {
         await local.markEmployeeServer(
           '${e['id']}',
@@ -104,6 +166,7 @@ class EmployeeApi {
         );
       } catch (_) {}
     }
+    if (joined) _onEmployeeLinked?.call();
     return server;
   }
 
@@ -263,13 +326,14 @@ class EmployeeApi {
     return _data(r.data);
   }
 
-  Future<List<Map<String, dynamic>>> myInvitations() async {
-    final r = await _client.get('/employees/invitations/me');
-    return ((_data(r.data)['invitations'] as List?) ?? const [])
-        .whereType<Map>()
-        .map((e) => Map<String, dynamic>.from(e))
-        .toList();
-  }
+  Future<List<Map<String, dynamic>>> myInvitations() =>
+      _employment('invitations', () async {
+        final r = await _client.get('/employees/invitations/me');
+        return ((_data(r.data)['invitations'] as List?) ?? const [])
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList();
+      }, EmploymentCache.rows);
 
   Future<Map<String, dynamic>> respond(String id, bool accept) async {
     final r = await _client.post(
@@ -291,20 +355,36 @@ class EmployeeApi {
     return _data(r.data);
   }
 
+  static Map<String, dynamic>? _map(Object? saved) =>
+      saved is Map && saved.isNotEmpty ? Map<String, dynamic>.from(saved) : null;
+
   Future<Map<String, dynamic>> invitation(String id) async {
-    final r = await _client.get('/employees/invitations/$id');
-    return _data(r.data);
+    try {
+      return await _employment('invitation_$id', () async {
+        final r = await _client.get('/employees/invitations/$id');
+        return _data(r.data);
+      }, _map);
+    } catch (e) {
+      if (!_unreachable(e)) rethrow;
+      // Never opened alone before: the row of the saved list is the same.
+      final row = (await savedInvitations())
+          ?.where((row) => '${row['id']}' == id)
+          .firstOrNull;
+      if (row == null) rethrow;
+      return row;
+    }
   }
 
-  Future<Map<String, dynamic>> myProfile({String? organizationId}) async {
-    final r = await _client.get(
-      '/employees/me/profile',
-      queryParameters: {
-        if (organizationId != null) 'organization_id': organizationId,
-      },
-    );
-    return _data(r.data);
-  }
+  Future<Map<String, dynamic>> myProfile({String? organizationId}) =>
+      _employment('profile_${organizationId ?? 'own'}', () async {
+        final r = await _client.get(
+          '/employees/me/profile',
+          queryParameters: {
+            if (organizationId != null) 'organization_id': organizationId,
+          },
+        );
+        return _data(r.data);
+      }, _map);
 
   Future<void> heartbeat({bool online = true, String? scopeToken}) async {
     try {

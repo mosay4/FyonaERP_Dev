@@ -151,12 +151,13 @@ def report_allowed(permissions, path):
         return False
     if path.endswith('/inventory'):
         return allowed(permissions, 'inventory')
+    # A report follows its own section: debts stay readable with Banks off.
+    if path.endswith('/debts'):
+        return allowed(permissions, 'debts.details')
     if not allowed(permissions, 'banks.balances'):
         return False
     if path.endswith('/money'):
         return allowed(permissions, 'banks.details') and allowed(permissions, 'transactions')
-    if path.endswith('/debts'):
-        return allowed(permissions, 'debts.details')
     # Combined reports include sales, purchases, income, expenses and debt
     # totals. Do not reveal a denied source through a precomputed aggregate.
     return all(allowed(permissions, key) for key in (

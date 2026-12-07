@@ -134,18 +134,37 @@ void main() {
   );
 
   testWidgets(
-    'hidden bank balances remove financial report cards and nested home totals',
+    'hidden bank balances remove the money reports only (owner 07-12)',
     (tester) async {
+      // A report follows its own section: with the banks hidden the debts,
+      // sales and inventory reports stay; the money report and the summary
+      // that adds bank money together go.
       await host(tester, const ReportsHubPage(), {'banks.balances': false});
       final l10n = AppLocalizations(const Locale('ar'));
       await l10n.load();
-      expect(find.text(l10n.translate('repInventory')), findsOneWidget);
-      for (final key in [
-        'repMoney',
-        'repSalesPurchases',
-        'repDebts',
-        'repOverview',
-      ]) {
+      for (final key in ['repInventory', 'repSalesPurchases', 'repDebts']) {
+        expect(find.text(l10n.translate(key)), findsOneWidget, reason: key);
+      }
+      for (final key in ['repMoney', 'repOverview']) {
+        expect(find.text(l10n.translate(key)), findsNothing, reason: key);
+      }
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'banks and inventory switched off: debts and sales reports still open',
+    (tester) async {
+      await host(tester, const ReportsHubPage(), {
+        'banks': false,
+        'inventory': false,
+      });
+      final l10n = AppLocalizations(const Locale('ar'));
+      await l10n.load();
+      for (final key in ['repSalesPurchases', 'repDebts']) {
+        expect(find.text(l10n.translate(key)), findsOneWidget, reason: key);
+      }
+      for (final key in ['repMoney', 'repInventory', 'repOverview']) {
         expect(find.text(l10n.translate(key)), findsNothing, reason: key);
       }
       expect(tester.takeException(), isNull);

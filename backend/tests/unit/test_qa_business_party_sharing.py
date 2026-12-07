@@ -290,6 +290,7 @@ async def test_a_new_account_merchant_invites_from_its_main_branch(engine, monke
     maker = async_sessionmaker(engine, expire_on_commit=False)
     code = str(uuid4().int)[-6:]
     target, personal_org, sid = uuid4(), uuid4(), uuid4()
+    other, other_code = uuid4(), str(uuid4().int)[-12:-6]
     async with maker.begin() as db:
         section_entitlements.activate(await db.get(Organization, org), "business", days=2)
         db.add(Organization(id=personal_org, name="Synthetic recipient org", slug=personal_org.hex))
@@ -297,6 +298,8 @@ async def test_a_new_account_merchant_invites_from_its_main_branch(engine, monke
         db.add(User(id=target, organization_id=personal_org, email=f"{target.hex}@example.test",
                     role="owner", status="active", full_name="Synthetic partner", public_code=code))
         section_entitlements.activate(await db.get(Organization, personal_org), "personal", days=2)
+        db.add(User(id=other, organization_id=personal_org, email=f"{other.hex}@example.test",
+                    role="owner", status="active", full_name="Synthetic supplier", public_code=other_code))
         db.add(UserSession(id=sid, user_id=owner, refresh_token=f"fixture-{sid}",
                            expires_at=datetime.now(timezone.utc) + timedelta(days=1), is_active=True))
     app = FastAPI()
@@ -315,10 +318,30 @@ async def test_a_new_account_merchant_invites_from_its_main_branch(engine, monke
                             headers=merchant, json={"code": code})
         assert r.status_code == 200, r.text
         assert r.json()["data"]["status"] == "pending"
+        second = await http.post(f"/api/v1/business/party-sharing/supplier/{uuid4()}/invite",
+                                 headers=merchant, json={"code": other_code})
+        assert second.status_code == 200, second.text
     async with maker() as db:
         row = await db.get(Branch, main)
         assert await business_local_mode.ledger_owner(db, row) == owner
         assert await finance.registered_account(db, row) == owner
+    # Owner 07-12: the invited customer/supplier got «صار خطأ» on BOTH accept
+    # and reject. The recipient check rebuilt the merchant without the
+    # account's opening date, so the «new accounts» rule (this merchant is
+    # not on the invite list) always answered «not available».
+    async with maker() as db:
+        pending = {link.party_kind: link.id for link in (await db.execute(
+            select(MerchantLink).where(MerchantLink.external_user_id.in_([target, other])))).scalars()}
+    assert set(pending) == {"customer", "supplier"}
+    async with maker.begin() as db:
+        assert (await links.respond(db, target, pending["customer"], True))["status"] == "accepted"
+    async with maker.begin() as db:
+        assert (await links.respond(db, other, pending["supplier"], False))["status"] == "rejected"
+    async with maker() as db:
+        told = (await db.execute(select(AppNotification.message).where(
+            AppNotification.user_id == owner))).scalars().all()
+        assert any("وافق على دعوتك" in m for m in told), told
+        assert any("رفض دعوتك" in m for m in told), told
 
 
 @pytest.mark.asyncio

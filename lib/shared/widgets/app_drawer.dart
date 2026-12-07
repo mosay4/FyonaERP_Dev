@@ -154,10 +154,8 @@ class _AppDrawerState extends ConsumerState<AppDrawer> {
         !user.isPlatformAdmin)
       return true;
     if (_isEmployeeWorkspace()) return true;
-    final rows = ref.watch(myInvitationsProvider).valueOrNull ?? const [];
-    return rows.any(
-      (e) => e['status'] == 'pending' || e['status'] == 'accepted',
-    );
+    // From the device first: shown at once and without internet.
+    return hasEmployment(ref);
   }
 
   Widget _buildEmployeeProfileItem() {
@@ -200,18 +198,15 @@ class _AppDrawerState extends ConsumerState<AppDrawer> {
   }
 
   Widget _buildJobRequestsItem() {
-    return ListTile(
-      leading: Icon(Icons.work_outline_rounded, color: AppColors.primary),
-      title: Text(
-        'التوظيف',
-        style: TextStyle(
-          fontFamily: 'Cairo',
-          fontWeight: FontWeight.w700,
-          color: AppColors.textPrimary,
-        ),
-      ),
+    // The same row as its neighbours (it used to sit out of their line).
+    return _drawerItem(
+      icon: TwoToneIcons.users,
+      label: 'التوظيف',
+      accentColor: AppColors.primary,
+      active: widget.currentRoute.startsWith('/job-requests'),
       trailing: Icon(
         Icons.chevron_left_rounded,
+        size: 18,
         color: AppColors.textSecondary,
       ),
       onTap: () {
@@ -267,7 +262,24 @@ class _AppDrawerState extends ConsumerState<AppDrawer> {
           '${company['organization_id']}' == ownOrganizationId &&
           (company['branches'] as List? ?? const []).isEmpty,
     );
+    // Owner 07-12: «الفروع حقك» belongs to a Business subscriber. An employee
+    // on a Personal plan working in a merchant's store sees the merchants'
+    // branches only (their own «الرئيسي» was a branch they do not have).
+    final ownsBusiness =
+        (user?.isPlatformAdmin ?? false) ||
+        BranchScope.organizationId == null ||
+        BranchScope.organizationId == user?.organizationId ||
+        hasSectionAccess(
+          ref.watch(businessNavigationStatusProvider).valueOrNull,
+          'business',
+        );
+    if (!personal && !ownsBusiness) {
+      companies.removeWhere(
+        (company) => '${company['organization_id']}' == ownOrganizationId,
+      );
+    }
     if (!personal &&
+        ownsBusiness &&
         !companies.any((c) => '${c['organization_id']}' == ownOrganizationId)) {
       companies.insert(0, {
         'organization_id': ownOrganizationId,
@@ -1012,22 +1024,10 @@ class _AppDrawerState extends ConsumerState<AppDrawer> {
     final items = <PopupMenuEntry<String>>[];
     final user = ref.read(currentUserProvider) ?? widget.user;
     final ownOrganizationId = user?.organizationId ?? '__self__';
-    // Owner 07-12: inside a merchant's store the arrow by the name lists the
-    // employee's own personal account first, then the stores and branches.
-    final inMerchant = !widget.currentRoute.startsWith('/personal') &&
-        BranchScope.organizationId != null &&
-        BranchScope.organizationId != user?.organizationId;
-    if (inMerchant) {
-      items.add(
-        _branchMenuItem(
-          value: 'personal|__main__',
-          label: l10n.locale.languageCode == 'ar' ? 'الحساب الشخصي' : 'Personal account',
-          subtitle: '',
-          selected: false,
-          personal: true,
-        ),
-      );
-    }
+    // The personal account is reached from the side menu's own switch row
+    // only (owner 07-12: it showed twice). In Personal no branch is «the one
+    // you are in», so none carries the tick there.
+    final inBusiness = !widget.currentRoute.startsWith('/personal');
     for (final memberSection in [false, true]) {
       final sectionCompanies = companies.where(
         (c) => (c['organization_id'] != ownOrganizationId) == memberSection,
@@ -1076,7 +1076,9 @@ class _AppDrawerState extends ConsumerState<AppDrawer> {
               label: l10n.translate('branchAllShort'),
               subtitle: '',
               selected:
-                  BranchScope.organizationId == orgId && BranchScope.allMode,
+                  inBusiness &&
+                  BranchScope.organizationId == orgId &&
+                  BranchScope.allMode,
               allMode: true,
             ),
           );
@@ -1090,6 +1092,7 @@ class _AppDrawerState extends ConsumerState<AppDrawer> {
               label: '${branch['name'] ?? ''}',
               subtitle: '',
               selected:
+                  inBusiness &&
                   BranchScope.organizationId == orgId &&
                   !BranchScope.allMode &&
                   BranchScope.branchId == '${branch['id']}',
@@ -1142,7 +1145,6 @@ class _AppDrawerState extends ConsumerState<AppDrawer> {
     required bool selected,
     Map<String, dynamic>? branch,
     bool allMode = false,
-    bool personal = false,
   }) {
     _branchLabels[value] = label;
     return PopupMenuItem<String>(
@@ -1150,9 +1152,7 @@ class _AppDrawerState extends ConsumerState<AppDrawer> {
       height: subtitle.isEmpty ? 54 : 64,
       child: Row(
         children: [
-          personal
-              ? Icon(Icons.person_rounded, size: 34, color: AppColors.primary)
-              : _branchCircleImage(branch, size: 34, allMode: allMode),
+          _branchCircleImage(branch, size: 34, allMode: allMode),
           const SizedBox(width: 10),
           Expanded(
             child: Column(

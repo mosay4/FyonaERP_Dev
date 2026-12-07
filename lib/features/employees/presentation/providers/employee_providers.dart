@@ -1,9 +1,14 @@
+import 'dart:async';
+import 'dart:io';
+
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter/widgets.dart';
 import '../../../../core/di/providers.dart';
 import '../../../../core/services/connectivity_service.dart';
+import '../../../../core/network/api_client.dart' show serverBaseUrlProvider;
 import '../../data/employee_api.dart';
+import '../../data/employment_cache.dart';
 import '../../data/employee_local_finance.dart';
 import '../../data/employee_device_finance.dart';
 import '../../data/employee_permissions.dart';
@@ -17,6 +22,7 @@ import '../../../../shared/providers/current_user_provider.dart';
 import '../../../personal/data/models/personal_models.dart';
 import 'employee_device_finance_provider.dart';
 import '../../../core_business/data/local_directory/directory_database.dart';
+import '../../../core_business/data/local_directory/directory_secure_storage.dart';
 import '../../../core_business/presentation/providers/business_sync_provider.dart';
 
 /// The device-ledger writer for employee payroll and debts. It exists only
@@ -109,8 +115,38 @@ final employeeApiProvider = Provider<EmployeeApi>((ref) {
         ref.read(businessLocalLedgerScopeProvider) == null ? null : finance,
     employeeDeviceSelected: () =>
         ref.read(employeeDeviceSelectionProvider) != null,
+    account: () => ref.read(currentUserProvider)?.id,
+    online: () => ref.read(connectivityServiceProvider).isOnline,
+    // The new employee's device gets the store's branch pictures.
+    onEmployeeLinked: () => unawaited(
+      ref.read(branchApiProvider).resendPictures().catchError((_) {}),
+    ),
   );
 });
+
+/// The employment this device already knows (no network, no waiting): the
+/// side menu shows «التوظيف» from it at once, online or not, while the live
+/// list refreshes behind it.
+final savedEmploymentProvider =
+    FutureProvider<List<Map<String, dynamic>>>((ref) async {
+      final account = ref.watch(currentUserProvider.select((u) => u?.id));
+      return EmploymentCache.rows(
+            await EmploymentCache.read(account, 'invitations'),
+          ) ??
+          const [];
+    });
+
+/// True when this account has a job request or a store it works for, as far
+/// as the device knows right now.
+bool hasEmployment(WidgetRef ref) {
+  final account = ref.watch(currentUserProvider.select((u) => u?.id));
+  final rows =
+      ref.watch(myInvitationsProvider).valueOrNull ??
+      EmploymentCache.rows(EmploymentCache.peek(account, 'invitations')) ??
+      ref.watch(savedEmploymentProvider).valueOrNull ??
+      const <Map<String, dynamic>>[];
+  return rows.any((e) => e['status'] == 'pending' || e['status'] == 'accepted');
+}
 final employeesProvider =
     FutureProvider.autoDispose<List<Map<String, dynamic>>>((ref) {
       ref.watch(branchEpochProvider);
@@ -193,8 +229,11 @@ final employeeFinanceForProvider = FutureProvider.autoDispose
 
 Future<Map<String, dynamic>> _myFinance(Ref ref, String? id) async {
   final selected = ref.watch(employeeDeviceSelectionProvider);
-  if (selected == null)
+  if (selected == null) {
+    final own = id == null ? null : await _ownStoreFinance(ref, id);
+    if (own != null) return own;
     return ref.watch(employeeApiProvider).myFinance(employeeId: id);
+  }
   if (id != null && id != selected.employee)
     throw const DirectoryAccessDenied();
   final copy = await ref.watch(employeeDeviceCopyProvider.future);
@@ -202,10 +241,127 @@ Future<Map<String, dynamic>> _myFinance(Ref ref, String? id) async {
   throw const DirectoryAccessDenied();
 }
 
+/// «راتبي» and «ديوني» opened from OUTSIDE the store's workspace (the
+/// employment page in Personal): the records are on this device once the
+/// employee has worked in that store, so they are read from its copy —
+/// with or without internet. Null when nothing of that store is here yet.
+Future<Map<String, dynamic>?> _ownStoreFinance(Ref ref, String employeeId) async {
+  final account = ref.read(currentUserProvider)?.id;
+  final server = ref.read(serverBaseUrlProvider);
+  if (account == null) return null;
+  final saved = EmploymentCache.rows(
+    await EmploymentCache.read(account, 'invitations'),
+  );
+  final job = saved
+      ?.where(
+        (row) =>
+            row['status'] == 'accepted' &&
+            '${(row['employee'] as Map?)?['id'] ?? row['employee_id']}' ==
+                employeeId,
+      )
+      .firstOrNull;
+  final org = '${(job?['organization'] as Map?)?['id'] ?? ''}';
+  final branches = [
+    for (final id in job?['branch_ids'] as List? ?? const []) '$id',
+    for (final b in (job?['branches'] as List? ?? const []).whereType<Map>())
+      '${b['id']}',
+  ].toSet().where(isDirectoryId).toList();
+  if (job == null || branches.isEmpty) return null;
+  // That store is the workspace open right now: the usual read serves it.
+  bool elsewhere() =>
+      ref.read(directoryPilotAccessProvider)?.workspace.organizationId != org;
+  if (!elsewhere()) return null;
+  try {
+    if (!validDirectoryPilotScope(server, account, org, branches.first)) {
+      return null;
+    }
+    final workspace = DirectoryWorkspace(
+      server: server,
+      accountId: account,
+      organizationId: org,
+    );
+    if (!await File(
+      DirectoryDatabase.filePath(await businessDirectoryRoot(), workspace),
+    ).exists()) {
+      return null;
+    }
+    final salary = <Object?>[], debts = <Object?>[];
+    final balances = <String, double>{};
+    for (final branch in branches) {
+      final scope = DirectoryAccess(
+        workspace: workspace,
+        branchId: branch,
+        readable: const {},
+        writable: const {},
+        financialCutover: true,
+        member: true,
+      );
+      final view = await EmployeeLocalFinance(
+        scope: () => elsewhere() ? scope : null,
+        store: () => ref.read(directoryPilotStoreProvider),
+        allowed: () => false,
+      ).myFinance(employeeId: employeeId);
+      salary.addAll(view['salary'] as List);
+      debts.addAll(view['debts'] as List);
+      (view['balances'] as Map).forEach(
+        (k, v) => balances['$k'] = (balances['$k'] ?? 0) + (v as num),
+      );
+    }
+    return {
+      'employee_id': employeeId,
+      'organization_id': org,
+      'salary': salary,
+      'debts': debts,
+      'balances': balances,
+    };
+  } catch (_) {
+    // No readable copy here: the connected answer is used instead.
+    return null;
+  }
+}
+
 Future<Map<String, dynamic>> _myProfile(Ref ref, String? org) async {
   final selected = ref.watch(employeeDeviceSelectionProvider);
   if (selected == null || (org != null && org != selected.organization)) {
-    return ref.watch(employeeApiProvider).myProfile(organizationId: org);
+    // The employee's file as the store keeps it on its devices: the photo
+    // the merchant chose lives there (never on the server), and without
+    // internet the whole file comes from it.
+    final scope = ref.watch(businessLocalLedgerScopeProvider);
+    final user = ref.watch(currentUserProvider);
+    Map<String, Object?>? own;
+    if (scope != null &&
+        scope.member &&
+        user != null &&
+        (org == null || org == scope.workspace.organizationId)) {
+      ref.watch(businessSyncRevisionProvider);
+      try {
+        own = await ref
+            .read(directoryPilotStoreProvider)
+            .withSync(scope, (db) => db.memberRecord(scope, user.id));
+      } catch (_) {}
+    }
+    try {
+      final live = await ref
+          .watch(employeeApiProvider)
+          .myProfile(organizationId: org);
+      final employee = live['employee'];
+      final photo = '${own?['photo_url'] ?? ''}'.trim();
+      if (employee is Map &&
+          photo.isNotEmpty &&
+          '${employee['id']}' == '${own?['id']}') {
+        return {
+          ...live,
+          'employee': {...employee, 'photo_url': photo},
+        };
+      }
+      return live;
+    } catch (e) {
+      if (own == null || !isConnectionError(e)) rethrow;
+      return {
+        'employee': Map<String, dynamic>.from(own),
+        'organization': {'id': scope!.workspace.organizationId},
+      };
+    }
   }
   final copy = await ref.watch(employeeDeviceCopyProvider.future);
   return copy?.profile ?? (throw const DirectoryAccessDenied());
@@ -315,25 +471,34 @@ final employeeCanProvider = Provider.family<bool, String>((ref, key) {
   return employeePermissionAllowed(perms, key);
 });
 
+/// What each report needs besides «reports.view». A report follows ITS OWN
+/// sections only (owner 07-12): with Banks and Inventory switched off the
+/// debts and sales reports still open — only the reports made of money or
+/// stock, and the summaries that add everything together, are hidden.
+const _reportNeeds = <String, List<String>>{
+  'inventory': ['inventory'],
+  'debts': ['debts.details'],
+  'sales': ['sales.view', 'purchases.view'],
+  'money': ['banks.balances', 'banks.details', 'transactions'],
+};
+const _summaryNeeds = [
+  'banks.balances',
+  'sales.view',
+  'purchases.view',
+  'income',
+  'expenses',
+  'debts.details',
+];
+
+/// True when at least one report is open to this employee: the «التقارير»
+/// tab leaves the bottom bar instead of opening an empty page.
+final employeeAnyReportProvider = Provider<bool>(
+  (ref) => const ['sales', 'money', 'inventory', 'debts', 'overview'].any(
+    (kind) => ref.watch(employeeReportCanProvider(kind)),
+  ),
+);
+
 final employeeReportCanProvider = Provider.family<bool, String>((ref, kind) {
-  final keys = <String>['reports.view'];
-  if (kind == 'inventory') {
-    keys.add('inventory');
-  } else {
-    keys.add('banks.balances');
-    if (kind == 'money') {
-      keys.addAll(['banks.details', 'transactions']);
-    } else if (kind == 'debts') {
-      keys.add('debts.details');
-    } else {
-      keys.addAll([
-        'sales.view',
-        'purchases.view',
-        'income',
-        'expenses',
-        'debts.details',
-      ]);
-    }
-  }
+  final keys = ['reports.view', ...(_reportNeeds[kind] ?? _summaryNeeds)];
   return keys.every((key) => ref.watch(employeeCanProvider(key)));
 });

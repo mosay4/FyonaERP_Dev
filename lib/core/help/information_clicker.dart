@@ -316,7 +316,7 @@ class _InformationClickerOverlayState
     final entry = OverlayEntry(
       builder: (_) => _SpotlightHost(
         anchor: anchor,
-        target: decision.probe.liveRect(),
+        target: decision.probe.liveRect,
         match: decision.match,
         avatar: sara ? 'assets/images/sara_avatar.jpg' : null,
         arabic: arabic,
@@ -382,7 +382,11 @@ class _InformationClickerOverlayState
 
 class _SpotlightHost extends StatefulWidget {
   final Offset anchor;
-  final Rect target;
+
+  /// Where the explained element is NOW: read again on every frame, so the
+  /// frame stays on its button when the page behind moves or finishes
+  /// loading (owner 07-12: the frame sometimes sat beside the button).
+  final Rect Function() target;
   final HelpMatch match;
   final String? avatar;
   final bool arabic;
@@ -411,6 +415,16 @@ class _SpotlightHostState extends State<_SpotlightHost>
     vsync: this,
     duration: const Duration(milliseconds: 280),
   );
+  late Rect _target = widget.target();
+
+  /// After every frame the app paints (it asks for none itself: a still
+  /// screen stays still), the frame is put back on its element.
+  void _follow(Duration _) {
+    if (!mounted) return;
+    final now = widget.target();
+    if (now != _target) setState(() => _target = now);
+    WidgetsBinding.instance.addPostFrameCallback(_follow);
+  }
   late final Animation<double> _pop = CurvedAnimation(
     parent: _controller,
     curve: Curves.easeOutBack,
@@ -421,6 +435,7 @@ class _SpotlightHostState extends State<_SpotlightHost>
   void initState() {
     super.initState();
     _controller.forward();
+    WidgetsBinding.instance.addPostFrameCallback(_follow);
   }
 
   @override
@@ -441,7 +456,7 @@ class _SpotlightHostState extends State<_SpotlightHost>
     final screenH = widget.screenSize.height;
     final topLimit = widget.padding.top + 8;
     final bottomLimit = screenH - widget.padding.bottom - 8;
-    final target = widget.target;
+    final target = _target;
     final targetCenterX = target.center.dx.clamp(0.0, screenW);
     final targetTop = target.top;
     final targetBottom = target.bottom;

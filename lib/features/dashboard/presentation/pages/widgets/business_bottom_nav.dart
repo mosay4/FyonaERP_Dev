@@ -160,7 +160,7 @@ class _BusinessBottomNavState extends ConsumerState<BusinessBottomNav> {
       ref.watch(employeeCanProvider('dashboard')),
       ref.watch(employeeCanProvider('banks')),
       ref.watch(businessVisibleProvider('debts')),
-      ref.watch(employeeCanProvider('reports.view')),
+      ref.watch(employeeAnyReportProvider),
     ];
     final visible = <(int, _BizNavItem)>[
       for (var i = 0; i < _items.length; i++)

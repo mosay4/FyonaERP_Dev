@@ -191,19 +191,45 @@ extension BusinessEmployeesLocal on DirectoryDatabase {
     bool synced = true,
   }) async {
     _requireOwnerWorkspace(access);
+    final values = <String, Object?>{
+      'server_state': synced ? 'synced' : 'dirty',
+      if (linkedUserId != null) 'linked_user_id': linkedUserId,
+      if (userName != null) 'user_name': userName,
+      if (userCode != null) 'user_code': userCode,
+    };
+    // Only a real change is written. This runs at every refresh of the
+    // employees list: writing the same values again made a new operation to
+    // sync each time, and every device kept reloading its screens for it.
     await _transaction(
       (txn) => txn.update(
         _employeesTable,
-        {
-          'server_state': synced ? 'synced' : 'dirty',
-          if (linkedUserId != null) 'linked_user_id': linkedUserId,
-          if (userName != null) 'user_name': userName,
-          if (userCode != null) 'user_code': userCode,
-        },
-        where: 'id = ?',
-        whereArgs: [id],
+        values,
+        where:
+            'id = ? AND (${values.keys.map((c) => '"$c" IS NOT ?').join(' OR ')})',
+        whereArgs: [id, ...values.values],
       ),
     );
+  }
+
+  /// On an employee's device: this account's own file as the owner keeps it
+  /// (name, photo, salary…), synced to the device. Null when unknown.
+  Future<Map<String, Object?>?> memberRecord(
+    DirectoryAccess access,
+    String userId,
+  ) {
+    if (access.workspace.storageId != workspace.storageId) {
+      throw const DirectoryAccessDenied();
+    }
+    return _read((db) async {
+      final row = (await db.query(
+        _employeesTable,
+        where: 'linked_user_id = ? AND deleted_us IS NULL',
+        whereArgs: [userId],
+        orderBy: 'created_us DESC',
+        limit: 1,
+      )).singleOrNull;
+      return row == null ? null : _shape(row);
+    });
   }
 
   /// On an employee's device: the permissions the owner last gave this

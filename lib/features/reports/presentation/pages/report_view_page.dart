@@ -442,9 +442,10 @@ class _ReportViewPageState extends ConsumerState<ReportViewPage> {
         identical(_data, snapshot) &&
         identical(api, ref.read(businessReportsApiProvider)) &&
         identical(source, _resultSource) &&
-        ref.read(employeeCanProvider('reports.view')) &&
+        // Export follows the report itself: what may be read here may be
+        // exported with «reports.export» (the debts report needs no banks).
+        ref.read(employeeReportCanProvider(widget.kind)) &&
         ref.read(employeeCanProvider('reports.export')) &&
-        ref.read(employeeCanProvider('banks.balances')) &&
         (!api.isDeviceLedger ||
             (identical(source, api) &&
                 ref.read(localReportAllowedProvider(widget.kind))));
@@ -1072,9 +1073,8 @@ class _ReportViewPageState extends ConsumerState<ReportViewPage> {
           ),
         ),
         actions: [
-          if (ref.watch(employeeCanProvider('reports.view')) &&
-              ref.watch(employeeCanProvider('reports.export')) &&
-              ref.watch(employeeCanProvider('banks.balances')))
+          if (ref.watch(employeeReportCanProvider(widget.kind)) &&
+              ref.watch(employeeCanProvider('reports.export')))
             Padding(
               padding: const EdgeInsetsDirectional.only(end: 12),
               child: Center(

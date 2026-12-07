@@ -273,7 +273,8 @@ async def authorized_recipient_read(db, link, *, require_accepted=True):
     row = (await db.execute(text(f"""
         SELECT s.snapshot, s.published_at, owner_user.id AS owner_id,
           owner_user.email AS owner_email, owner_user.organization_id AS owner_org,
-          owner_user.role AS owner_role, owner_user.status AS owner_status
+          owner_user.role AS owner_role, owner_user.status AS owner_status,
+          owner_user.created_at AS owner_created
         FROM {_SHARES} s
         JOIN public.branches b ON b.id = s.branch_id AND b.organization_id = s.organization_id
         JOIN public.merchant_links l ON l.party_id = s.id
@@ -294,7 +295,10 @@ async def authorized_recipient_read(db, link, *, require_accepted=True):
     if row is None or not business_local_mode.enabled_for(SimpleNamespace(
             id=row["owner_id"], email=row["owner_email"],
             organization_id=row["owner_org"], role=row["owner_role"],
-            status=row["owner_status"])):
+            status=row["owner_status"],
+            # Needed by the «new accounts» rule: without it every merchant
+            # who is not on the invite list was refused here (07-12).
+            created_at=row["owner_created"])):
         raise ValueError("الربط غير متاح")
     return row
 

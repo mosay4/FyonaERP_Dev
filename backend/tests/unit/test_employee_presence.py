@@ -93,3 +93,21 @@ def test_subscription_cannot_be_granted_even_by_legacy_permission_maps():
     assert 'subscription' not in _perm('{"subscription": true}')
     assert not allowed({'subscription': True}, 'subscription')
     assert full_access(default_permissions())
+
+
+def test_a_report_follows_its_own_section_only():
+    """Owner 07-12: with Banks and Inventory switched off for an employee the
+    whole reports page went blank. Debts stay readable; the money report and
+    the summaries that add bank money together stay closed."""
+    from app.domain.services.employee_access_policy import report_allowed
+
+    policy = {key: True for key in GROUPS}
+    policy.update({"banks": False, "inventory": False})
+    assert report_allowed(policy, "/api/v1/business/reports/debts")
+    assert not report_allowed(policy, "/api/v1/business/reports/money")
+    assert not report_allowed(policy, "/api/v1/business/reports/inventory")
+    assert not report_allowed(policy, "/api/v1/business/reports/overview")
+    policy["debts"] = False
+    assert not report_allowed(policy, "/api/v1/business/reports/debts")
+    policy.update({"debts": True, "reports": False})
+    assert not report_allowed(policy, "/api/v1/business/reports/debts")

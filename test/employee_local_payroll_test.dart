@@ -152,7 +152,12 @@ void main() {
       expect(salary['amount'], 1500.0);
       expect(salary['currency'], 'SAR');
       expect(salary['bank_name'], 'مصرف الراجحي');
-      expect('${salary['invoice_no']}', '${salary['id']}');
+      // A short number to read and search for, derived from the record id
+      // (the same on the merchant's and the employee's devices).
+      final salaryNo =
+          'SAL-${'${salary['id']}'.replaceAll('-', '').substring(0, 8).toUpperCase()}';
+      expect(salary['invoice_no'], salaryNo);
+      expect(salary['operation_no'], salaryNo);
 
       final charge = await api.addDebt(employee, {
         'kind': 'charge',
@@ -194,6 +199,35 @@ void main() {
       final view = await api.myFinance(employeeId: employee);
       expect((view['salary'] as List), hasLength(1));
       expect((view['debts'] as List), hasLength(3));
+      expect((view['salary'] as List).single['invoice_no'], salaryNo);
+      expect(
+        (view['debts'] as List).map((row) => '${row['invoice_no']}'),
+        everyElement(matches(r'^(DBT|PAY)-[0-9A-F]{8}$')),
+      );
+
+      // Owner 07-12: the employee's own «رواتبي» / «ديوني» answered «no
+      // permission». Reading one's own file never needs the «manage
+      // employees» right; everything else in this class still does.
+      final ordinary = EmployeeLocalFinance(
+        scope: () => scope,
+        store: () => store,
+        allowed: () => false,
+      );
+      final own = await ordinary.myFinance(employeeId: employee);
+      expect((own['salary'] as List).single['invoice_no'], salaryNo);
+      expect((own['debts'] as List), hasLength(3));
+      await expectLater(
+        ordinary.salaryLedger(employee),
+        throwsA(isA<DirectoryAccessDenied>()),
+      );
+      await expectLater(
+        ordinary.paySalary(employee, {
+          'amount': 1,
+          'currency': 'SAR',
+          'bank_account_id': account,
+        }),
+        throwsA(isA<DirectoryAccessDenied>()),
+      );
 
       // Salary went out and the employee's payment came in, without conversion.
       final access = BusinessLedgerAccess(

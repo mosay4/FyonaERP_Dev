@@ -31,18 +31,24 @@ final class EmployeeLocalFinance {
   /// A new command id for a form submit without its own idempotency key.
   static String newCommandId() => _uuid.v4();
 
-  bool _selected(DirectoryAccess? scope) =>
-      scope != null && _allowed() && sameDirectoryScope(scope, _scope());
+  /// [own]: an employee reading their OWN salaries and debts. That needs the
+  /// selected workspace only, never the «manage employees» permission (the
+  /// screens used to answer «no permission» to every ordinary employee).
+  bool _selected(DirectoryAccess? scope, {bool own = false}) =>
+      scope != null &&
+      (own || _allowed()) &&
+      sameDirectoryScope(scope, _scope());
 
   Future<T> _run<T>(
     Set<BusinessLedgerAction> actions,
     Future<T> Function(BusinessLedger ledger, BusinessLedgerAccess access)
     run, {
     String? branchId,
+    bool own = false,
   }) async {
     final scope = _scope();
     if (scope == null ||
-        !_selected(scope) ||
+        !_selected(scope, own: own) ||
         (branchId != null && branchId != scope.branchId)) {
       throw const DirectoryAccessDenied();
     }
@@ -52,11 +58,20 @@ final class EmployeeLocalFinance {
     final access = BusinessLedgerAccess(scope, actions, cashSessionId: session);
     final result = await _store().withLedger(
       access,
-      () => _allowed() ? _scope() : null,
+      () => own || _allowed() ? _scope() : null,
       (ledger) => run(ledger, access),
     );
-    if (!_selected(scope)) throw const DirectoryAccessDenied();
+    if (!_selected(scope, own: own)) throw const DirectoryAccessDenied();
     return result;
+  }
+
+  /// The number people read, quote and search for: SAL-F2694009 instead of
+  /// the 36-character record id (owner 07-12). It is derived from that id, so
+  /// the merchant's and the employee's devices show the same number with
+  /// nothing extra to store or sync.
+  static String shortNumber(String prefix, Object? id) {
+    final hex = '$id'.replaceAll('-', '');
+    return hex.length < 8 ? '$id' : '$prefix-${hex.substring(0, 8).toUpperCase()}';
   }
 
   static double _major(Object? minor) => (minor as int) / 100.0;
@@ -129,8 +144,8 @@ final class EmployeeLocalFinance {
     String? bankName,
   ) => {
     'id': row['command_id'],
-    'operation_no': row['command_id'],
-    'invoice_no': row['command_id'],
+    'operation_no': shortNumber('SAL', row['command_id']),
+    'invoice_no': shortNumber('SAL', row['command_id']),
     'amount': _major(row['amount_minor']),
     'currency': row['currency'],
     'paid_at': _time(row['created_us']),
@@ -142,7 +157,7 @@ final class EmployeeLocalFinance {
 
   Map<String, Object?> _debtRow(Map<String, Object?> row) => {
     'id': row['debt_id'],
-    'invoice_no': row['debt_id'],
+    'invoice_no': shortNumber('DBT', row['debt_id']),
     'direction': row['direction'],
     'kind': 'charge',
     'amount': _major(row['amount_minor']),
@@ -161,11 +176,11 @@ final class EmployeeLocalFinance {
     Map<String, Object?> payload,
   ) => {
     'id': receiptRow['command_id'],
-    'invoice_no': receiptRow['command_id'],
+    'invoice_no': shortNumber('PAY', receiptRow['command_id']),
     'direction': payload['direction'],
     'kind': 'settlement',
     'debt_id': payload['debt_id'],
-    'original_debt_invoice': payload['debt_id'],
+    'original_debt_invoice': shortNumber('DBT', payload['debt_id']),
     'amount': _major(payload['amount_minor']),
     'remaining_amount': _major(payload['after_minor']),
     'currency': payload['currency'],
@@ -187,9 +202,13 @@ final class EmployeeLocalFinance {
     return {for (final entry in totals.entries) entry.key: _major(entry.value)};
   }
 
-  Future<Map<String, Object?>> _ledgerView(String employeeId) => _run(
+  Future<Map<String, Object?>> _ledgerView(
+    String employeeId, {
+    bool own = false,
+  }) => _run(
     {BusinessLedgerAction.readEmployeeFinance},
     (ledger, access) => ledger.employeeFinance(access, employeeId: employeeId),
+    own: own,
   );
 
   Map<String, Object?> _view(String employeeId, Map<String, Object?> data) {
@@ -287,7 +306,7 @@ final class EmployeeLocalFinance {
       return {'salary': [], 'debts': [], 'balances': <String, double>{}};
     }
     await _rememberAccounts();
-    return _view(employeeId, await _ledgerView(employeeId));
+    return _view(employeeId, await _ledgerView(employeeId, own: true));
   }
 
   Future<Map<String, Object?>> paySalary(
@@ -314,8 +333,8 @@ final class EmployeeLocalFinance {
     );
     return {
       'id': result['receipt_id'],
-      'operation_no': result['receipt_id'],
-      'invoice_no': result['receipt_id'],
+      'operation_no': shortNumber('SAL', result['receipt_id']),
+      'invoice_no': shortNumber('SAL', result['receipt_id']),
       'amount': _major(result['amount_minor']),
       'currency': result['currency'],
       'paid_at': result['paid_us'],
@@ -362,7 +381,7 @@ final class EmployeeLocalFinance {
       );
       return {
         'id': result['receipt_id'],
-        'invoice_no': result['receipt_id'],
+        'invoice_no': shortNumber('PAY', result['receipt_id']),
         'direction': result['direction'],
         'kind': 'settlement',
         'debt_id': result['debt_id'],
@@ -394,7 +413,7 @@ final class EmployeeLocalFinance {
     );
     return {
       'id': result['receipt_id'],
-      'invoice_no': result['receipt_id'],
+      'invoice_no': shortNumber('DBT', result['receipt_id']),
       'direction': result['direction'],
       'kind': 'charge',
       'amount': _major(result['amount_minor']),

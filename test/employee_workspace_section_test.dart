@@ -319,6 +319,9 @@ void main() {
     CapturingBranches? branchApi,
     Future<Map<String, dynamic>>? employeeProfile,
     UserModel drawerUser = user,
+    // The account's own plans: «الفروع حقك» shows for a Business subscriber.
+    bool ownsBusiness = false,
+    List<Override> more = const [],
   }) async {
     final router = GoRouter(
       initialLocation: route,
@@ -353,8 +356,18 @@ void main() {
           branchAccessProvider.overrideWith(
             (ref) async => workspaces ?? companies,
           ),
-          subscriptionStatusProvider.overrideWith((ref) async => {}),
-          myInvitationsProvider.overrideWith((ref) async => []),
+          subscriptionStatusProvider.overrideWith(
+            (ref) async => ownsBusiness
+                ? {
+                    'sections': {
+                      'business': {'active': true, 'end_date': '2999-01-01'},
+                    },
+                  }
+                : <String, dynamic>{},
+          ),
+          if (more.isEmpty)
+            myInvitationsProvider.overrideWith((ref) async => []),
+          ...more,
           suggestionUnreadCountProvider.overrideWith((ref) async => 0),
           myEmployeeProfileForProvider('merchant').overrideWith(
             (ref) async =>
@@ -486,7 +499,7 @@ void main() {
     (tester) async {
       BranchScope.organizationId = 'merchant';
       BranchScope.branchId = 'm1';
-      await drawerHost(tester);
+      await drawerHost(tester, ownsBusiness: true);
       await tester.tap(find.byIcon(Icons.keyboard_arrow_down_rounded).first);
       await tester.pumpAndSettle();
       final rows = tester
@@ -512,6 +525,7 @@ void main() {
     BranchScope.branchId = 'm1';
     await drawerHost(
       tester,
+      ownsBusiness: true,
       workspaces: [
         {...companies[0], 'role': 'owner'},
         {...companies[1], 'role': 'member'},
@@ -634,7 +648,7 @@ void main() {
     ),
   ]) {
     testWidgets(
-      'single merchant branch lists the personal account for ${drawerUser.role}',
+      'single merchant branch lists the merchant only for ${drawerUser.role}',
       (tester) async {
         await BranchScope.save(
           token: 'merchant-token',
@@ -664,15 +678,97 @@ void main() {
               find.byType(PopupMenuItem<String>),
             )
             .toList();
-        // Owner 07-12: the arrow by the name lists the personal account
-        // first, then the merchant's branches.
-        expect(rows.first.value, 'personal|__main__');
+        // Owner 07-12 (later the same day): the personal account is reached
+        // from the side menu's own row only — it showed twice. An employee
+        // without a Business plan has no «الفروع حقك» either.
+        expect(rows.where((r) => r.value == 'personal|__main__'), isEmpty);
         expect(rows.where((r) => r.value == 'merchant|__all__'), isEmpty);
-        expect(find.text('الحساب الشخصي'), findsOneWidget);
+        expect(rows.where((r) => r.value == 'merchant|m1'), hasLength(1));
+        expect(find.text('الحساب الشخصي'), findsNothing);
+        expect(find.text('الفروع حقك'), findsNothing);
         expect(find.text('العودة لحسابك الخاص'), findsNothing);
       },
     );
   }
+
+  testWidgets(
+    'an employee on a Personal plan sees the merchants\' branches only',
+    (tester) async {
+      BranchScope.organizationId = 'merchant';
+      BranchScope.branchId = 'm1';
+      await drawerHost(tester);
+      await tester.tap(find.byIcon(Icons.keyboard_arrow_down_rounded).first);
+      await tester.pumpAndSettle();
+      final rows = tester
+          .widgetList<PopupMenuItem<String>>(find.byType(PopupMenuItem<String>))
+          .toList();
+      expect(rows.where((r) => '${r.value}'.startsWith('own|')), isEmpty);
+      expect(rows.where((r) => r.value == 'merchant|m1'), hasLength(1));
+      expect(find.text('الفروع حقك'), findsNothing);
+      expect(find.text('الفروع حق التجار'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    '«التوظيف» shows from the device copy while the live list cannot arrive',
+    (tester) async {
+      // No internet: the live request fails. The store this account works
+      // for is known on the device, so the entry is there — at once, and in
+      // the same row style as its neighbours.
+      await drawerHost(
+        tester,
+        route: '/personal',
+        workspaces: const [],
+        more: [
+          myInvitationsProvider.overrideWith(
+            (ref) async => throw StateError('offline'),
+          ),
+          savedEmploymentProvider.overrideWith(
+            (ref) async => [
+              {'id': 'inv', 'status': 'accepted'},
+            ],
+          ),
+        ],
+      );
+      expect(find.text('التوظيف'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('no employment known anywhere: no «التوظيف» entry', (
+    tester,
+  ) async {
+    await drawerHost(
+      tester,
+      route: '/personal',
+      workspaces: const [],
+      more: [
+        myInvitationsProvider.overrideWith(
+          (ref) async => throw StateError('offline'),
+        ),
+        savedEmploymentProvider.overrideWith((ref) async => []),
+      ],
+    );
+    expect(find.text('التوظيف'), findsNothing);
+  });
+
+  testWidgets('in Personal no branch carries the «you are here» tick', (
+    tester,
+  ) async {
+    // The last store stays remembered while the employee is in Personal.
+    BranchScope.organizationId = 'merchant';
+    BranchScope.branchId = 'm1';
+    await drawerHost(tester, route: '/personal');
+    await tester.tap(find.byIcon(Icons.keyboard_arrow_down_rounded).first);
+    await tester.pumpAndSettle();
+    expect(
+      find.byWidgetPredicate(
+        (w) => w is PopupMenuItem<String> && w.value == 'merchant|m1',
+      ),
+      findsOneWidget,
+    );
+    expect(find.byIcon(Icons.check_circle_rounded), findsNothing);
+  });
 
   testWidgets(
     'own company all selection passes own org and returns to dashboard',
@@ -680,7 +776,7 @@ void main() {
       BranchScope.organizationId = 'merchant';
       BranchScope.branchId = 'm1';
       final api = CapturingBranches();
-      await drawerHost(tester, branchApi: api);
+      await drawerHost(tester, branchApi: api, ownsBusiness: true);
       await tester.tap(find.byIcon(Icons.keyboard_arrow_down_rounded).first);
       await tester.pumpAndSettle();
       final ownAll = find.byWidgetPredicate(

@@ -423,6 +423,14 @@ class BranchApi {
         // The payload stays with this device until the road is open again.
       }
     }
+    await receiveBranchUpdates();
+  }
+
+  /// Stores what the other devices of the branch sent (names, pictures) and
+  /// tells the server it can drop them. Employees' devices call this too:
+  /// they never open the branches page, so the store's pictures used to
+  /// never reach them (owner 07-12).
+  Future<void> receiveBranchUpdates() async {
     try {
       final r = await _client.get('/business/media-transit');
       final data = _data(r);
@@ -494,6 +502,22 @@ class BranchApi {
       'rev': '${DateTime.now().microsecondsSinceEpoch}',
     });
     return {'id': id, 'image': 'local://$path'};
+  }
+
+  /// Sends the pictures kept on this device again: a device that joined the
+  /// branch later (a newly linked employee) was not among the receivers of
+  /// the first delivery. Devices that already have them store the same file.
+  Future<void> resendPictures() async {
+    final now = DateTime.now().microsecondsSinceEpoch;
+    var any = false;
+    for (final entry in (await _pendingBranchOps(_scope)).entries) {
+      final image = (entry.value as Map?)?['image'];
+      if (image is String && image.startsWith('local://')) {
+        await _putPending(_scope, entry.key, {'rev': '$now'});
+        any = true;
+      }
+    }
+    if (any) await _flushPending();
   }
 
   Future<void> resetData(String id) => _client.post('/branches/$id/reset');
