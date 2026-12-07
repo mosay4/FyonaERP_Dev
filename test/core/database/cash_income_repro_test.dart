@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fyona_flutter/core/database/database_helper.dart';
 import 'package:fyona_flutter/core/database/repositories/personal_cache_repository.dart';
@@ -8,9 +10,14 @@ import '../../support/personal_ledger_test_support.dart';
 /// Reproduction for: "income to CASH while online shows the transaction but
 /// the cash balance stays 0 (banks work fine; offline works fine)".
 void main() {
-  setUpAll(() {
+  setUpAll(() async {
     sqfliteFfiInit();
     databaseFactory = databaseFactoryFfi;
+    // A folder of its own: the default one is shared by every test file
+    // running in parallel, and another file's database work on the same
+    // path once failed this test's migration on CI (07-12).
+    final dir = await Directory.systemTemp.createTemp('fyona_cash_income_');
+    await databaseFactory.setDatabasesPath(dir.path);
   });
 
   setUp(() async {
