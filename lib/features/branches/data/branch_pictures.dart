@@ -180,11 +180,6 @@ final branchPictureSyncProvider = Provider<void>((ref) {
   Future<void> run() async {
     final api = ref.read(branchApiProvider);
     final rows = <String, Map<String, dynamic>>{};
-    // Pictures the store's devices sent to this one (an employee's phone has
-    // no other moment to collect them).
-    if (ref.read(connectivityServiceProvider).isOnline) {
-      await api.receiveBranchUpdates();
-    }
     try {
       for (final company in await api.cachedAccess() ?? const []) {
         for (final branch in (company['branches'] as List? ?? const [])) {
@@ -220,8 +215,7 @@ final branchPictureSyncProvider = Provider<void>((ref) {
   if (ref.exists(savedBranchListProvider)) {
     ref.listen(savedBranchListProvider, (_, _) => unawaited(run()));
   }
-  // Entering a store's workspace: its pictures are asked for right away.
-  ref.listen(branchEpochProvider, (_, _) => unawaited(run()));
+  ref.listen(_branchPictureInboxRevision, (_, _) => unawaited(run()));
   // Back online: bring any changed picture (downloads only new versions).
   final subscription = ref
       .read(connectivityServiceProvider)
@@ -231,6 +225,31 @@ final branchPictureSyncProvider = Provider<void>((ref) {
       });
   ref.onDispose(subscription.cancel);
   unawaited(run());
+});
+
+final _branchPictureInboxRevision = StateProvider<int>((ref) => 0);
+
+/// Collects the pictures the store's devices sent to this one. An employee's
+/// phone has no other moment to collect them (the branches page, which did
+/// it, is the owner's). Watched by the signed-in shell only: a picture on a
+/// screen never makes a request.
+final branchPictureInboxProvider = Provider<void>((ref) {
+  Future<void> collect() async {
+    if (!ref.read(connectivityServiceProvider).isOnline) return;
+    await ref.read(branchApiProvider).receiveBranchUpdates();
+    ref.read(_branchPictureInboxRevision.notifier).state++;
+  }
+
+  // Entering a store's workspace: its pictures are asked for right away.
+  ref.listen(branchEpochProvider, (_, _) => unawaited(collect()));
+  final subscription = ref
+      .read(connectivityServiceProvider)
+      .onConnectivityChanged
+      .listen((online) {
+        if (online) unawaited(collect());
+      });
+  ref.onDispose(subscription.cancel);
+  unawaited(collect());
 });
 
 /// A branch picture from the device store (instant, offline too); [fallback]

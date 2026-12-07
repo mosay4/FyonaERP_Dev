@@ -2383,7 +2383,10 @@ class _MainShellState extends ConsumerState<MainShell>
   Widget build(BuildContext context) {
     final authState = ref.watch(authProvider);
     // Branch pictures are copied to the device as soon as the lists arrive.
-    if (authState.isAuthenticated) ref.watch(branchPictureSyncProvider);
+    if (authState.isAuthenticated) {
+      ref.watch(branchPictureSyncProvider);
+      ref.watch(branchPictureInboxProvider);
+    }
     // The employment this account has is known before the side menu opens
     // (device copy first, then the live list): «التوظيف» never appears late.
     if (authState.isAuthenticated) {
