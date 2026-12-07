@@ -254,7 +254,7 @@ final _businessSyncRuntimeProvider = Provider.autoDispose<void>((ref) {
           } catch (_) {}
         }
       }
-      final reply = await send('/push', {
+      Future<Map> pushItems(bool withNotices) => send('/push', {
         'replica_id': id,
         'items': [
           for (final op in out)
@@ -263,10 +263,20 @@ final _businessSyncRuntimeProvider = Provider.autoDispose<void>((ref) {
               'branch_id': op.branchId,
               'kind': 'ops',
               'payload': op.payload,
-              if (notices[op.id] case final notice?) 'notice': notice,
+              if (withNotices)
+                if (notices[op.id] case final notice?) 'notice': notice,
             },
         ],
       });
+      Map reply;
+      try {
+        reply = await pushItems(notices.isNotEmpty);
+      } on DioException catch (e) {
+        // A server without the employee notice refuses the extra field: the
+        // operations themselves must still leave (never stuck in the outbox).
+        if (notices.isEmpty || e.response?.statusCode != 422) rethrow;
+        reply = await pushItems(false);
+      }
       await local(
         (db) => db.syncPushed({
           for (final item in reply['items'] as List)
