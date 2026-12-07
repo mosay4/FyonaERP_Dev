@@ -89,7 +89,13 @@ class NotificationService {
     required String actionPayload,
     required String title,
     required String body,
+    String? eventId,
   }) {
+    // Owner 07-12: two debts of the same amount to the same customer have the
+    // same text; keyed by text, the second one within the window was never
+    // shown. The server's event id is the event's identity when it is sent.
+    final event = eventId?.trim() ?? '';
+    if (event.isNotEmpty) return 'event:$event';
     final b = body.trim();
     final head = b.length <= 120 ? b : b.substring(0, 120);
     return '${actionPayload.trim()}\n${title.trim()}\n$head';
@@ -368,7 +374,7 @@ class NotificationService {
       presentAlert: true,
       presentBadge: true,
       presentSound: true,
-      sound: 'sound_1.mp3',
+      sound: 'sound_1.wav',
     );
     await _plugin.show(
       id: _nextId++,
@@ -410,7 +416,7 @@ class NotificationService {
       presentAlert: true,
       presentBadge: true,
       presentSound: true,
-      sound: 'sound_1.mp3',
+      sound: 'sound_1.wav',
     );
     await _plugin.show(
       id: _nextId++,
@@ -505,7 +511,7 @@ class NotificationService {
       presentAlert: true,
       presentBadge: true,
       presentSound: true,
-      sound: 'sound_1.mp3',
+      sound: 'sound_1.wav',
     );
     await _plugin.show(
       id: id,
@@ -561,7 +567,7 @@ class NotificationService {
       presentAlert: true,
       presentBadge: true,
       presentSound: true,
-      sound: 'sound_1.mp3',
+      sound: 'sound_1.wav',
     );
     await _plugin.show(
       id: id,
@@ -630,7 +636,7 @@ class NotificationService {
       presentAlert: true,
       presentBadge: true,
       presentSound: true,
-      sound: 'sound_1.mp3',
+      sound: 'sound_1.wav',
     );
     await _plugin.show(
       id: id,
@@ -793,7 +799,7 @@ class NotificationService {
         presentAlert: true,
         presentBadge: true,
         presentSound: true,
-        sound: 'sound_1.mp3',
+        sound: 'sound_1.wav',
       );
       await _plugin.show(
         // (tag, 0) = the slot an OS-rendered FCM row with the same tag uses,
@@ -946,6 +952,7 @@ class NotificationService {
           actionPayload: actionPayload,
           title: rowTitle,
           body: rowBody,
+          eventId: item['event_id']?.toString(),
         );
         try {
           if (!await tryClaimTrayKey(trayKey, window: pushDedupWindow)) {
@@ -998,7 +1005,7 @@ class NotificationService {
                 presentAlert: true,
                 presentBadge: true,
                 presentSound: true,
-                sound: 'sound_1.mp3',
+                sound: 'sound_1.wav',
               ),
             ),
             payload: deepLink,

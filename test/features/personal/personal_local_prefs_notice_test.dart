@@ -90,28 +90,27 @@ void main() {
     expect(prefs.getString(PersonalReminderStore.recurring), isNull);
   });
 
-  testWidgets('calm notices: restore suggestion with a link, update required, dismissible',
+  testWidgets('sync stays silent: restore/retrying never shown, update required is dismissible',
       (tester) async {
     await tester.pumpWidget(const MaterialApp(
       home: Scaffold(body: Center(child: PersonalLocalNoticeBar())),
     ));
     expect(find.byKey(const ValueKey('personal-local-notice')), findsNothing);
 
-    PersonalLocalMode.notice.value = PersonalLocalNotice.restoreBackup;
-    await tester.pump();
-    expect(find.byKey(const ValueKey('personal-local-notice')), findsOneWidget);
-    expect(find.byType(TextButton), findsOneWidget); // → restore screen
-
-    await tester.tap(find.byIcon(Icons.close_rounded));
-    await tester.pump();
-    expect(PersonalLocalMode.notice.value, isNull);
-    expect(find.byKey(const ValueKey('personal-local-notice')), findsNothing);
+    for (final quiet in [PersonalLocalNotice.restoreBackup, PersonalLocalNotice.cutoverFailing]) {
+      PersonalLocalMode.notice.value = quiet;
+      await tester.pump();
+      expect(find.byKey(const ValueKey('personal-local-notice')), findsNothing);
+    }
+    PersonalLocalMode.notice.value = null;
 
     PersonalLocalMode.notice.value = PersonalLocalNotice.updateRequired;
     await tester.pump();
     expect(find.byKey(const ValueKey('personal-local-notice')), findsOneWidget);
     expect(find.byType(TextButton), findsNothing);
-    PersonalLocalMode.notice.value = null;
+    await tester.tap(find.byIcon(Icons.close_rounded));
+    await tester.pump();
+    expect(PersonalLocalMode.notice.value, isNull);
   });
 
   test('low balance is a deterministic device alert (no AI, no server)', () {

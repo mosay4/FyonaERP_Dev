@@ -284,6 +284,9 @@ async def block(link_id: UUID, data: ChatBlockIn,
     try:
         res = await svc.set_block(db, user_id, link_id, data.blocked)
         await db.commit()
+        # Wake both sides' open conversations now (never after 12 s).
+        from ...domain.services.chat_live_service import chat_live_hub
+        await chat_live_hub.publish(link_id)
         return ok(res)
     except ValueError as e:
         raise HTTPException(status_code=403, detail=str(e))
@@ -298,6 +301,9 @@ async def report(link_id: UUID, data: ChatReportIn,
                                message_id=data.message_id, excerpt=data.excerpt,
                                block=data.block)
         await db.commit()
+        if data.block:
+            from ...domain.services.chat_live_service import chat_live_hub
+            await chat_live_hub.publish(link_id)
         return ok(res)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))

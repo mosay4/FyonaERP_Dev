@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../../core/utils/currency_formatter.dart';
 import '../../../employees/presentation/providers/employee_providers.dart';
 import 'package:fyona_flutter/core/utils/document_number.dart';
 import '../../../core_business/presentation/widgets/business_number_field.dart';
@@ -634,19 +635,19 @@ class _ReturnCreatePageState extends ConsumerState<ReturnCreatePage> {
                 child: Column(children: [
                   _summaryRow(
                       l10n.translate('retInvoice'),
-                      '$_currency — ${_fmt(_returnTotal)}',
+                      '$_currency — ${fmtNum(_returnTotal)}',
                       AppColors.primary),
                   const SizedBox(height: 6),
                   _summaryRow(
                       l10n.translate(
                           _isSale ? 'retReduceDebt' : 'retReducePayable'),
-                      '${_fmt(_debtReduction)} $_currency',
+                      '${fmtNum(_debtReduction)} $_currency',
                       AppColors.textSecondary),
                   const SizedBox(height: 6),
                   if (_cashRefund > 0)
                     _summaryRow(
                         l10n.translate('retReturnLabel'),
-                        '$_accountCurrency — ${_fmt(_accountRefundAmount)}',
+                        '$_accountCurrency — ${fmtNum(_accountRefundAmount)}',
                         _isSale ? AppColors.danger : AppColors.success)
                   else
                     _summaryRow(
@@ -664,7 +665,7 @@ class _ReturnCreatePageState extends ConsumerState<ReturnCreatePage> {
                                 fontSize: R.fontSize(context, 13),
                                 color: AppColors.textSecondary)),
                       ),
-                      Text('1 $_accountCurrency = ${_fmt(_rate ?? 0)} $_currency',
+                      Text('1 $_accountCurrency = ${fmtRate(_rate ?? 0)} $_currency',
                           style: TextStyle(
                               fontFamily: 'Cairo',
                               fontSize: R.fontSize(context, 13),
@@ -773,7 +774,7 @@ class _ReturnCreatePageState extends ConsumerState<ReturnCreatePage> {
                         fontSize: R.fontSize(context, 13),
                         color: AppColors.textPrimary)),
               ),
-              Text('${_fmt(_lineTotal(it, q))} $_currency',
+              Text('${fmtNum(_lineTotal(it, q))} $_currency',
                   style: TextStyle(
                       fontFamily: 'Cairo',
                       fontSize: R.fontSize(context, 13),
@@ -792,7 +793,7 @@ class _ReturnCreatePageState extends ConsumerState<ReturnCreatePage> {
                   fontSize: R.fontSize(context, 13),
                   fontWeight: FontWeight.w700,
                   color: AppColors.textPrimary)),
-          Text('${_fmt(_returnTotal)} $_currency',
+          Text('${fmtNum(_returnTotal)} $_currency',
               style: TextStyle(
                   fontFamily: 'Cairo',
                   fontSize: R.fontSize(context, 14),

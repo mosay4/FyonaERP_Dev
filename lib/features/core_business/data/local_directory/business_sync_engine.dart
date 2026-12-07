@@ -76,6 +76,7 @@ const Map<String, List<String>> _syncTables = {
   'business_employee_debt_legs': ['branch_id', 'command_id'],
   'business_employee_receipts': ['branch_id', 'command_id'],
   'business_employees': ['id'],
+  'business_party_link_states': ['branch_id', 'kind', 'party_id'],
 };
 
 /// Counter columns: merged as deltas, so concurrent work adds up.
@@ -471,6 +472,39 @@ extension BusinessSyncEngine on DirectoryDatabase {
   }
 
   // ── outbox / push ─────────────────────────────────────────────────────────
+
+  /// Owner 07-12: an outgoing salary/debt operation names the employee's
+  /// account and the amount, so the relay can tell the employee at once
+  /// (also when it was done offline and leaves only now). Null otherwise.
+  Future<Map<String, Object?>?> syncEmployeeNotice(String opId) => _read((db) async {
+    final rows = await db.query(
+      _syncChanges,
+      columns: ['new_row'],
+      where: "op_id = ? AND tbl = 'business_employee_receipts' AND kind = 'insert'",
+      whereArgs: [opId],
+      limit: 1,
+    );
+    if (rows.isEmpty) return null;
+    final receipt = jsonDecode(rows.single['new_row'] as String) as Map;
+    final employee = (await db.query(
+      'business_employees',
+      columns: ['linked_user_id'],
+      where: 'id = ?',
+      whereArgs: [receipt['employee_id']],
+    )).singleOrNull;
+    final user = employee?['linked_user_id'];
+    if (user is! String || user.isEmpty) return null;
+    Map payload = const {};
+    try {
+      payload = jsonDecode('${receipt['payload']}') as Map;
+    } catch (_) {}
+    return {
+      'user_id': user,
+      'kind': receipt['kind'],
+      'amount_minor': payload['amount_minor'] ?? payload['paid_minor'],
+      'currency': payload['currency'],
+    };
+  });
 
   Future<List<BusinessSyncOperation>> syncOutbox({int limit = 100}) => _read(
     (db) async => [
@@ -986,6 +1020,7 @@ extension BusinessSyncEngine on DirectoryDatabase {
           final worse = floor.column == 'paid_minor' ? move > 0 : move < 0;
           if (worse &&
               await floor.crossed(txn, state) &&
+              !(floor.column == 'balance_minor' && await _syncOverdraftAuthorized(txn, op)) &&
               _syncDecidable(seq == _syncNever ? null : seq, through, complete)) {
             await _syncReject(txn, op, floor.reason, winner: previous);
             changed = true;
@@ -996,6 +1031,24 @@ extension BusinessSyncEngine on DirectoryDatabase {
       }
     }
     return changed;
+  }
+
+  /// The operation carries the merchant's explicit one-time overdraft (a
+  /// refund approved beyond the balance): its own negative is accepted.
+  Future<bool> _syncOverdraftAuthorized(Transaction txn, String opId) async {
+    for (final row in await txn.query(
+      _syncChanges,
+      columns: ['new_row'],
+      where: "op_id = ? AND tbl = 'business_ledger_commands' AND kind = 'insert'",
+      whereArgs: [opId],
+    )) {
+      try {
+        final cmd = jsonDecode(row['new_row'] as String) as Map;
+        final result = jsonDecode('${cmd['result']}');
+        if (result is Map && result['overdraft_authorized'] == true) return true;
+      } catch (_) {}
+    }
+    return false;
   }
 
   /// The latest applied operation, sequenced after [seq] (or not yet

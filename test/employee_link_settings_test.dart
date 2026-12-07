@@ -25,6 +25,9 @@ class TestBranches extends BranchApi {
     for (var i = 1; i <= count; i++)
       {'id': 'b$i', 'name': 'فرع $i', if (mainIndex == i) 'is_default': true},
   ];
+  // The phone's saved copy is the same list (owner 07-12: shown at once).
+  @override
+  Future<List<Map<String, dynamic>>> savedList() => list();
 }
 
 class TestEmployees extends EmployeeApi {

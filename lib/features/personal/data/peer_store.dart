@@ -158,15 +158,21 @@ abstract final class PeerDebtViews {
         {'currency': d['currency'], 'debt': _money(d['remaining_minor'])},
   ];
 
+  /// [groupId]: only that section's operations; [individual]: only the
+  /// operations outside every section (the «individual debts» tab).
   static List<Map<String, dynamic>> operations(
     Map<String, dynamic> snapshot,
     String kind, {
     String? dateFrom,
     String? dateTo,
+    String? groupId,
+    bool individual = false,
   }) => [
     for (final op in (snapshot['operations'] as List? ?? const []).whereType<Map>())
       if (!(dateFrom != null && '${op['date']}'.compareTo(dateFrom) < 0) &&
-          !(dateTo != null && '${op['date']}'.compareTo(dateTo) > 0))
+          !(dateTo != null && '${op['date']}'.compareTo(dateTo) > 0) &&
+          (groupId == null || op['group_id'] == groupId) &&
+          (!individual || op['group_id'] == null))
         {
           'id': op['id'],
           'number': op['number'],
@@ -181,9 +187,51 @@ abstract final class PeerDebtViews {
               : (op['paid_minor'] as num? ?? 0) != 0
               ? 'partial'
               : 'open',
-          'group_id': null,
+          'group_id': op['group_id'],
+          'items': [
+            for (final (i, it) in ((op['items'] as List?) ?? const [])
+                .whereType<Map>()
+                .indexed)
+              {
+                'id': '${op['id']}:$i',
+                'name': it['name'],
+                if (it['unit'] != null) 'unit': it['unit'],
+                'qty': '${it['qty'] ?? '1'}',
+                'price': _money(it['unit_minor']),
+                'total': _money(it['total_minor']),
+                // The printable document reads these names.
+                'description': it['name'],
+                'quantity': double.tryParse('${it['qty'] ?? '1'}') ?? 1,
+                'unit_price': _money(it['unit_minor']),
+              },
+          ],
+          'payments': [
+            for (final (i, p) in ((op['payments'] as List?) ?? const [])
+                .whereType<Map>()
+                .indexed)
+              {
+                'id': '${op['id']}:p$i',
+                'method': p['method'],
+                'amount': _money(p['amount_minor']),
+                'currency': p['currency'],
+                'date': p['date'],
+              },
+          ],
         },
   ];
+
+  /// The merchant's sections with how many shared operations each holds.
+  static List<Map<String, dynamic>> groups(Map<String, dynamic> snapshot) {
+    final ops = (snapshot['operations'] as List? ?? const []).whereType<Map>();
+    return [
+      for (final g in (snapshot['groups'] as List? ?? const []).whereType<Map>())
+        {
+          'id': g['id'],
+          'name': g['name'],
+          'count': ops.where((o) => o['group_id'] == g['id']).length,
+        },
+    ];
+  }
 
   static Map<String, dynamic> overview(
     Map<String, dynamic> snapshot,
@@ -192,12 +240,23 @@ abstract final class PeerDebtViews {
     String? dateFrom,
     String? dateTo,
     double? Function(String from, String to)? rate,
+    String? groupId,
   }) {
     final kind = '${snapshot['kind'] ?? 'customer'}';
-    final individual = operations(snapshot, kind, dateFrom: dateFrom, dateTo: dateTo);
+    final group = groupId == null || groupId.isEmpty ? null : groupId;
+    final sectioned = (snapshot['groups'] as List?)?.isNotEmpty == true;
+    final individual = operations(
+      snapshot,
+      kind,
+      dateFrom: dateFrom,
+      dateTo: dateTo,
+      groupId: group,
+      // Copies with sections list section debts inside their section only.
+      individual: group == null && sectioned,
+    );
     final remaining = <String, int>{}, paid = <String, int>{};
     int minor(Object? s) => ((double.tryParse('$s') ?? 0) * 100).round();
-    if (dateFrom != null || dateTo != null) {
+    if (dateFrom != null || dateTo != null || group != null) {
       for (final op in individual) {
         final c = '${op['currency']}';
         remaining[c] = (remaining[c] ?? 0) + minor(op['remaining']);
@@ -242,7 +301,7 @@ abstract final class PeerDebtViews {
       'grand_total': ready ? _money((remaining[display] ?? 0) + (paid[display] ?? 0)) : null,
       'fx_missing': gaps,
       'rates': const [],
-      'groups': const [],
+      'groups': group == null ? groups(snapshot) : const [],
       'per_currency': [
         for (final c in keys)
           if ((original[c] ?? 0) != 0) {'currency': c, 'total': _money(original[c])},

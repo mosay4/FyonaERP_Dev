@@ -32,12 +32,26 @@ class _Body(BaseModel):
     replica_id: UUID
 
 
+class PushNotice(BaseModel):
+    """Owner 07-12: a salary/debt done on the merchant's phone (offline too)
+    tells the employee the moment it reaches the relay. The operation itself
+    stays sealed; only this short line is readable, kept in the employee's
+    notification center like any employment event."""
+    model_config = ConfigDict(extra="forbid")
+    user_id: UUID
+    title: str = Field(min_length=1, max_length=80)
+    body: str = Field(min_length=1, max_length=160)
+    route: str = Field(default="/employee-profile", max_length=200,
+                       pattern=r"^/employee-profile")
+
+
 class PushItem(BaseModel):
     model_config = ConfigDict(extra="forbid")
     id: UUID
     branch_id: UUID | None = None
     kind: str = Field(default="ops", pattern=r"^ops$")
     payload: Any
+    notice: PushNotice | None = None
 
 
 class PushBody(_Body):
@@ -101,7 +115,7 @@ async def push(body: PushBody, org_id: str = Depends(get_current_org_id),
         data = await relay.push(
             conn, org=UUID(org_id), user=user_id,
             replica_id=body.replica_id,
-            items=[item.model_dump() for item in body.items],
+            items=[item.model_dump(exclude={"notice"}) for item in body.items],
         )
     except relay.RelayRevoked as exc:
         raise HTTPException(410, "انتهت صلاحية الوصول") from exc
@@ -111,7 +125,45 @@ async def push(body: PushBody, org_id: str = Depends(get_current_org_id),
         raise HTTPException(422, "حمولة غير صالحة") from exc
     await db.commit()
     await relay_wake.notify(relay_wake.business_key(org_id))
+    notices = [(item.id, item.notice) for item in body.items if item.notice]
+    if notices:
+        try:
+            await _employee_notices(db, UUID(org_id), user_id, notices)
+        except Exception:  # never fails the push: the operation is stored
+            await db.rollback()
     return ok({"items": data})
+
+
+async def _employee_notices(db: AsyncSession, org: UUID, sender: UUID, notices) -> None:
+    from sqlalchemy import select as _select
+    from app.domain.entities.auth_entities import User
+    from app.domain.entities.branch_entities import BranchMember
+    from app.domain.entities.notification_entities import AppNotification
+    from app.domain.services.employment_notification_service import save_employment_event
+    from app.domain.services.push_service import notify_user
+
+    owner = (await db.execute(_select(User).where(User.id == sender))).scalar_one_or_none()
+    if owner is None or str(owner.organization_id) != str(org):
+        return  # only the merchant's own devices tell employees
+    for op_id, notice in notices[:20]:
+        member = (await db.execute(_select(BranchMember).where(
+            BranchMember.organization_id == org,
+            BranchMember.user_id == notice.user_id,
+            BranchMember.status == "active"))).scalar_one_or_none()
+        if member is None:
+            continue
+        event_id = f"employee-finance:{op_id}"
+        seen = (await db.execute(_select(AppNotification.id).where(
+            AppNotification.user_id == notice.user_id,
+            AppNotification.event_id == event_id))).first()
+        if seen is not None:
+            continue  # a retried push never notifies twice
+        await save_employment_event(db, recipient_id=notice.user_id, event_id=event_id,
+                                    title=notice.title, body=notice.body,
+                                    route=notice.route, image_url=owner.avatar if hasattr(owner, "avatar") else None)
+        await db.commit()
+        await notify_user(db, user_id=notice.user_id, title=notice.title,
+                          body=notice.body, action_payload=notice.route)
 
 
 class PullBody(_Body):

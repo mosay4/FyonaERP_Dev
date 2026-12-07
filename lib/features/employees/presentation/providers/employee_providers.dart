@@ -403,9 +403,27 @@ final localMemberPermissionsProvider = FutureProvider<Map<String, bool>?>((ref) 
 final employeePermissionsProvider = Provider<Map<String, bool>>((ref) {
   ref.watch(branchEpochProvider);
   final synced = ref.watch(localMemberPermissionsProvider).valueOrNull;
-  if (synced != null) return {...synced, 'employees': false};
   final companies = ref.watch(branchAccessProvider).valueOrNull ?? const [];
   final org = BranchScope.organizationId;
+  if (synced != null) {
+    // Owner 07-12: a permission turned OFF applies as soon as either source
+    // knows it — the relay copy (offline changes) or the server's live
+    // grant (refreshed every 25 s) — never held back by the older one.
+    final server = companies
+        .where((c) =>
+            '${c['organization_id']}' == org && '${c['role']}' == 'member')
+        .map((c) => c['permissions'])
+        .whereType<Map>()
+        .firstOrNull;
+    return {
+      for (final e in synced.entries)
+        e.key: e.value && (server == null || !server.containsKey(e.key) || server[e.key] == true),
+      if (server != null)
+        for (final e in server.entries)
+          if (!synced.containsKey('${e.key}')) '${e.key}': false,
+      'employees': false,
+    };
+  }
   for (final c in companies) {
     if ('${c['organization_id']}' == org && '${c['role']}' == 'member') {
       final raw = c['permissions'];

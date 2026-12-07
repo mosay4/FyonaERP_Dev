@@ -108,6 +108,7 @@ Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
       actionPayload: actionPayload,
       title: title,
       body: body,
+      eventId: data['event_id']?.toString(),
     );
     try {
       if (!await NotificationService.tryClaimTrayKey(key,

@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fyona_flutter/shared/services/notification_channels.dart';
@@ -74,9 +75,30 @@ void main() {
 
     test('ios details use matching sound file', () {
       final d = NotificationChannels.subscription.iosDetails();
-      expect(d.sound, 'sound_1.mp3');
+      // iOS never plays mp3 (owner 07-12: only the system sound was heard).
+      expect(d.sound, 'sound_1.wav');
       expect(
           NotificationChannels.recurring.iosDetails().sound, 'sound_2.wav');
+    });
+
+    test('every iOS notification sound is a bundled PCM wav in Runner', () {
+      final project =
+          File('ios/Runner.xcodeproj/project.pbxproj').readAsStringSync();
+      for (final name in ['sound_1.wav', 'sound_2.wav']) {
+        final file = File('ios/Runner/$name');
+        expect(file.existsSync(), isTrue, reason: name);
+        final head = file.readAsBytesSync().sublist(0, 22);
+        expect(String.fromCharCodes(head.sublist(0, 4)), 'RIFF');
+        expect(head[20] | (head[21] << 8), 1, reason: '$name is linear PCM');
+        expect(project, contains('$name in Resources'));
+      }
+      final dart = Directory('lib')
+          .listSync(recursive: true)
+          .whereType<File>()
+          .where((f) => f.path.endsWith('.dart'))
+          .map((f) => f.readAsStringSync())
+          .join();
+      expect(dart, isNot(contains("sound: 'sound_1.mp3'")));
     });
   });
 }

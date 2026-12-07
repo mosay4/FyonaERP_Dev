@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../core/di/providers.dart' show secureStorageProvider;
 import '../../../../core/services/connectivity_service.dart';
 import '../../../branches/data/branch_epoch.dart';
+import '../../../personal/data/peer_relay_wake.dart';
 import '../../../branches/data/branch_scope.dart';
 import '../../../employees/presentation/providers/employee_providers.dart';
 import '../../data/local_directory/directory_pilot.dart';
@@ -76,6 +77,9 @@ final _partyShareRuntimeProvider = Provider.autoDispose<void>((ref) {
   });
   final lifecycle = AppLifecycleListener(onResume: tick);
   final poll = Timer.periodic(const Duration(seconds: 30), (_) => tick());
+  // A push arrived (e.g. the customer just accepted the link): publish now,
+  // so the opening debt reaches them without waiting for the next tick.
+  PeerRelayWake.signal.addListener(tick);
   ref.listen(businessBankRevisionProvider, (_, __) => tick());
   ref.listen(businessOperationsRevisionProvider, (_, __) => tick());
   scheduleMicrotask(tick);
@@ -84,6 +88,7 @@ final _partyShareRuntimeProvider = Provider.autoDispose<void>((ref) {
     listener.cancel();
     lifecycle.dispose();
     poll.cancel();
+    PeerRelayWake.signal.removeListener(tick);
   });
 });
 

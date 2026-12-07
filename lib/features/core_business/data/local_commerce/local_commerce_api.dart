@@ -159,10 +159,12 @@ final class LocalCommerceBridge {
     }
     return (items: items, category: category);
   }
-  bool get canAuthorizeReturnOverdraft =>
-      _fullAccess() && _current(['banks.balances']);
+  /// Owner 07-12: an employee allowed to see bank balances approves a
+  /// refund beyond the balance just like the owner (this time only); making
+  /// it the branch's rule («always») stays with full access.
+  bool get canAuthorizeReturnOverdraft => _current(['banks.balances']);
   bool get canRememberReturnOverdraft =>
-      canAuthorizeReturnOverdraft && _current(['banks']);
+      canAuthorizeReturnOverdraft && _fullAccess() && _current(['banks']);
 
   bool get active => _selected?.financialCutover == true;
 

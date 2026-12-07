@@ -485,9 +485,16 @@ async def update_employee(employee_id: uuid.UUID, data: EmployeeUpdateBody,
             BranchMember.organization_id == org,
             BranchMember.user_id == ws.linked_user_id))).scalar_one_or_none()
         if member is not None:
+            before = None if member.all_branches else set(json.loads(member.branch_ids or '[]'))
+            after = None if ws.branch_ids is None else set(json.loads(ws.branch_ids or '[]'))
             member.permissions = ws.permissions
             member.all_branches = ws.branch_ids is None
             member.branch_ids = ws.branch_ids or '[]'
+            # Owner 07-12: a branch taken away stops at once — the old signed
+            # branch context is no longer accepted (the device asks again).
+            if after is not None and (before is None or not before <= after):
+                from datetime import datetime, timezone
+                member.scope_valid_after = datetime.now(timezone.utc)
     await db.commit()
     target = (await db.execute(select(User).where(User.id == ws.linked_user_id))).scalar_one_or_none() if ws.linked_user_id else None
     return ok(_employee_dict(employee, ws, target), 'تم تحديث الموظف')

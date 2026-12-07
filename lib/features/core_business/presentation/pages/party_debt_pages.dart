@@ -1,3 +1,4 @@
+import '../../../../shared/widgets/display_currency_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fyona_flutter/core/utils/document_number.dart';
@@ -190,22 +191,10 @@ Future<String?> _pickCurrency(
   // Business set (profile settings), never the Personal one.
   final enabled = await readBizCurrencies(ref);
   if (!context.mounted || enabled.isEmpty) return null;
-  final sorted = enabled.toList()..sort();
-  return showDialog<String>(
-    context: context,
-    builder: (ctx) => SimpleDialog(
-      title: const Text('عملة العرض', style: TextStyle(fontFamily: 'Cairo')),
-      children: [
-        for (final c in sorted)
-          SimpleDialogOption(
-            onPressed: () => Navigator.pop(ctx, c),
-            child: Text(
-              debtCurrencyLabel(c),
-              style: const TextStyle(fontFamily: 'Cairo'),
-            ),
-          ),
-      ],
-    ),
+  return showDisplayCurrencyPicker(
+    context,
+    currencies: enabled,
+    current: current,
   );
 }
 
@@ -652,6 +641,9 @@ class _PartySectionsPageState extends ConsumerState<PartySectionsPage> {
               '${g['id']}',
               name,
             );
+        // The linked customer/supplier gets the new section now, not on
+        // the next periodic publish.
+        ref.read(businessOperationsRevisionProvider.notifier).state++;
       } else {
         if (widget.partyId.isEmpty) throw const DirectoryAccessDenied();
         await ref
@@ -753,6 +745,9 @@ class _PartySectionsPageState extends ConsumerState<PartySectionsPage> {
               name,
               commandId: command,
             );
+        // The linked customer/supplier gets the new section now, not on
+        // the next periodic publish.
+        ref.read(businessOperationsRevisionProvider.notifier).state++;
       } else {
         if (widget.partyId.isEmpty) throw const DirectoryAccessDenied();
         await ref

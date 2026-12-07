@@ -1602,7 +1602,7 @@ class _PartyDetailPageState extends ConsumerState<PartyDetailPage> {
               children: [
                 Expanded(
                   child: Text(
-                    '${p['amount']} ${p['currency']}',
+                    formatAmountProse(num.tryParse('${p['amount']}') ?? 0, '${p['currency']}'),
                     style: TextStyle(
                       fontFamily: 'Cairo',
                       fontSize: 13,

@@ -332,7 +332,12 @@ class PersonalLocalNoticeBar extends StatelessWidget {
     return ValueListenableBuilder<PersonalLocalNotice?>(
       valueListenable: PersonalLocalMode.notice,
       builder: (context, notice, _) {
-        if (notice == null) return const SizedBox.shrink();
+        // Sync stays invisible (owner 07-12): only «update the app» is ever
+        // shown; restore/retrying states are kept for diagnostics, never
+        // shown to the user.
+        if (notice == null || notice != PersonalLocalNotice.updateRequired) {
+          return const SizedBox.shrink();
+        }
         final scheme = Theme.of(context).colorScheme;
         return Material(
           key: const ValueKey('personal-local-notice'),

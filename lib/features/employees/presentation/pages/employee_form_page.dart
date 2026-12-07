@@ -12,21 +12,36 @@ import '../../data/employee_permissions.dart';
 import '../providers/employee_providers.dart';
 import '../widgets/employee_avatar.dart';
 import '../widgets/employee_link_settings.dart';
+import '../widgets/employee_moved_dialog.dart';
 import '../../../branches/data/branch_api.dart';
 import '../../../branches/data/branch_scope.dart';
 import '../../../../shared/providers/current_user_provider.dart';
 
-class EmployeeFormPage extends ConsumerWidget {
+class EmployeeFormPage extends ConsumerStatefulWidget {
   const EmployeeFormPage({super.key, this.id});
   final String? id;
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<EmployeeFormPage> createState() => _EmployeeFormPageState();
+}
+
+/// The form is built ONCE from the employee row (owner 07-12): a reload of the
+/// employees list (branch change, 30 s refresh) never wipes the form or shows
+/// «الموظف غير موجود» while it is open.
+class _EmployeeFormPageState extends ConsumerState<EmployeeFormPage> {
+  Map<String, dynamic>? _initial;
+
+  @override
+  Widget build(BuildContext context) {
+    final id = widget.id;
     if (id == null) return const _EmployeeFormBody(initial: {});
+    final held = _initial;
+    if (held != null) return _EmployeeFormBody(key: ValueKey(id), initial: held);
     return ref
         .watch(employeesProvider)
         .when(
-          loading: () =>
-              const Scaffold(body: SizedBox.shrink()),
+          skipLoadingOnReload: true,
+          skipLoadingOnRefresh: true,
+          loading: () => const Scaffold(body: SizedBox.shrink()),
           error: (e, _) =>
               Scaffold(body: Center(child: Text(EmployeeApi.message(e)))),
           data: (rows) {
@@ -35,6 +50,7 @@ class EmployeeFormPage extends ConsumerWidget {
               return const Scaffold(
                 body: Center(child: Text('الموظف غير موجود')),
               );
+            _initial = found;
             return _EmployeeFormBody(key: ValueKey(id), initial: found);
           },
         );
@@ -209,6 +225,16 @@ class _EmployeeFormBodyState extends ConsumerState<_EmployeeFormBody> {
         final created = await api.create(body);
         inviteError = created['invite_error'] as String?;
       }
+      // Moved out of the branch open here: say where to (branch names), then
+      // back to the employees list — never a vanished «not found» screen.
+      final current = BranchScope.allMode ? null : BranchScope.branchId;
+      final movedTo = _editing &&
+              withAccess &&
+              current != null &&
+              _draft.branchIds != null &&
+              !_draft.branchIds!.contains(current)
+          ? _draft.branchIds!
+          : null;
       ref.invalidate(employeesProvider);
       final org = BranchScope.organizationId ??
           ref.read(currentUserProvider)?.organizationId;
@@ -227,6 +253,18 @@ class _EmployeeFormBodyState extends ConsumerState<_EmployeeFormBody> {
             : (_draft.code != null ? 'تم حفظ الموظف وإرسال طلب الربط' : 'تم حفظ الموظف'),
         success: inviteError == null,
       );
+      if (movedTo != null) {
+        final names = await _branchNames(movedTo);
+        if (!mounted) return;
+        await showEmployeeMovedDialog(
+          context,
+          name: _name.text.trim(),
+          branches: names,
+        );
+        if (!mounted) return;
+        context.go('/employees');
+        return;
+      }
       context.pop();
     } catch (e) {
       if (mounted)
@@ -234,6 +272,23 @@ class _EmployeeFormBodyState extends ConsumerState<_EmployeeFormBody> {
     } finally {
       if (mounted) setState(() => _saving = false);
     }
+  }
+
+  Future<List<String>> _branchNames(List<String> ids) async {
+    final api = ref.read(branchApiProvider);
+    final names = <String, String>{};
+    try {
+      for (final b in await api.savedList()) {
+        names['${b['id']}'] = '${b['name'] ?? ''}';
+      }
+    } catch (_) {}
+    try {
+      names.addAll(await api.deviceBranchNames());
+    } catch (_) {}
+    return [
+      for (final id in ids)
+        if ((names[id] ?? '').trim().isNotEmpty) names[id]!.trim() else 'فرع',
+    ];
   }
 
   @override

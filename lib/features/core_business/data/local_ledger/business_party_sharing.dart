@@ -8,12 +8,12 @@ import 'package:synchronized/synchronized.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../../../core/config/directory_pilot_build.dart';
+import '../../../../core/utils/currency_formatter.dart';
 import '../local_directory/directory_database.dart';
 import '../local_directory/directory_party.dart';
 import '../local_directory/directory_pilot.dart';
 import '../local_directory/directory_scope.dart';
 import '../../../personal/data/peer_store.dart';
-import 'business_money.dart';
 import 'business_relay_identity.dart';
 
 /// Only this transport can publish a device party. The opaque party key and
@@ -153,12 +153,25 @@ final class BusinessPartySharing {
     DirectoryPartyReference party,
   ) async {
     if (!allows(party, 'details')) return const {};
-    final rows = await _db(
-      _access,
-      (db, grant) => db.trackedShares(grant, party: party),
+    try {
+      final rows = await _db(
+        _access,
+        (db, grant) => db.trackedShares(grant, party: party),
+        stillAllowed: () => allows(party, 'details'),
+      );
+      final own = _cached(rows.singleOrNull?['status_json']);
+      if (own.isNotEmpty) return own;
+    } on DirectoryAccessDenied {
+      // An employee without the sharing grant: the synced state below.
+    }
+    // Owner 07-12: every device of the business shows the same link state
+    // (an employee saw «غير مرتبط» for a customer the owner had linked).
+    final state = await _db(
+      const {},
+      (db, grant) => db.partyLinkState(grant, party),
       stillAllowed: () => allows(party, 'details'),
     );
-    return _cached(rows.singleOrNull?['status_json']);
+    return state == null ? const {} : {'status': state};
   }
 
   static Map<String, dynamic> _cached(Object? json) =>
@@ -183,28 +196,39 @@ final class BusinessPartySharing {
   /// finances. An offline deletion is durable as a tombstone and revokes the
   /// sharing grant as soon as this Business scope reconnects.
   Future<void> refresh() async {
-    if (!_current || !_online() || _sync.locked) return;
+    if (!_current || !_online()) return;
+    if (_sync.locked) {
+      // Owner 07-12: a debt saved while a publish is running used to wait
+      // for the next 30 s tick; it now goes right after the current run.
+      _again = true;
+      return;
+    }
     await _sync.synchronized(() async {
-      if (!_current || !_online()) return;
-      final targets = await _db(
-        _access,
-        (db, grant) => db.trackedShares(grant, forTransport: true),
-      );
-      for (final target in targets) {
+      do {
+        _again = false;
         if (!_current || !_online()) return;
-        try {
-          await _refreshTarget(target);
-        } on DioException {
-          // Retain the tracked key; an acknowledgement can be lost after
-          // commit. A later run reads status and the latest local projection.
-        } on DirectoryAccessDenied {
-          continue;
-        } on DirectoryPartyNotFound {
-          continue;
+        final targets = await _db(
+          _access,
+          (db, grant) => db.trackedShares(grant, forTransport: true),
+        );
+        for (final target in targets) {
+          if (!_current || !_online()) return;
+          try {
+            await _refreshTarget(target);
+          } on DioException {
+            // Retain the tracked key; an acknowledgement can be lost after
+            // commit. A later run reads status and the latest projection.
+          } on DirectoryAccessDenied {
+            continue;
+          } on DirectoryPartyNotFound {
+            continue;
+          }
         }
-      }
+      } while (_again);
     });
   }
+
+  var _again = false;
 
   Future<void> _refreshTarget(Map<String, Object?> target) async {
     final kind = DirectoryPartyKind.values.byName(target['kind'] as String);
@@ -236,6 +260,21 @@ final class BusinessPartySharing {
       (db, grant) => db.debts(grant, party),
       stillAllowed: canPublish,
     );
+    final shown = rows.take(200).toList();
+    final details = await _db(
+      {BusinessLedgerAction.readDebt},
+      (db, grant) => db.sharedDetails(
+        grant,
+        party,
+        [for (final r in shown) r['id'] as String],
+      ),
+      stillAllowed: canPublish,
+    );
+    final lines = details['lines'] as Map;
+    final paidParts = details['payments'] as Map;
+    // Local ids never leave the phone: the customer sees stable opaque ids.
+    String opaqueGroup(Object? id) =>
+        const Uuid().v5(key, 'fyona.shared-group.v1:$id');
     final totals = <String, (int, int)>{};
     for (final r in rows) {
       final currency = r['currency'] as String;
@@ -255,7 +294,7 @@ final class BusinessPartySharing {
           },
       ],
       'operations': [
-        for (final r in rows.take(200))
+        for (final r in shown)
           {
             'id': const Uuid().v5(key, 'fyona.shared-operation.v1:${r['id']}'),
             'number': r['number'],
@@ -267,7 +306,14 @@ final class BusinessPartySharing {
               'paid_minor',
             ])
               field: r[field],
+            if (r['group_id'] != null) 'group_id': opaqueGroup(r['group_id']),
+            'items': lines[r['id']] ?? const [],
+            'payments': paidParts[r['id']] ?? const [],
           },
+      ],
+      'groups': [
+        for (final g in (details['groups'] as List).cast<Map>())
+          {'id': opaqueGroup(g['id']), 'name': g['name']},
       ],
     };
     final hash = sha256.convert(utf8.encode(jsonEncode(snapshot))).toString();
@@ -321,18 +367,25 @@ final class BusinessPartySharing {
       final addedDebt = (remaining + paid) - ((old[0] as num).toInt() + (old[1] as num).toInt());
       final addedPaid = paid - (old[1] as num).toInt();
       final route = '/personal/merchants?link=$linkId';
+      // Owner 07-12: «450.00 YER_OLD» → «450 ريال يمني قديم»: the currency's
+      // name in the app language and the user's own amount format
+      // (thousands separators / decimals), never the raw code in Arabic.
+      final ar = appLocale == 'ar';
+      String money(int minor) => formatAmountProse(minor / 100, currency);
       if (addedDebt > 0) {
         return {
-          'title': 'دين جديد',
-          'message': 'سُجّل دين جديد بقيمة ${BusinessMoney.display(addedDebt)} $currency',
+          'title': ar ? 'دين جديد' : 'New debt',
+          'message': ar
+              ? 'سُجّل دين جديد بقيمة ${money(addedDebt)}'
+              : 'A new debt of ${money(addedDebt)} was recorded',
           'route': route,
           'event_id': 'debt-copy:$hash',
         };
       }
       if (addedPaid > 0) {
         return {
-          'title': 'تحديث السداد',
-          'message': 'دفعة ${BusinessMoney.display(addedPaid)} $currency',
+          'title': ar ? 'تحديث السداد' : 'Payment update',
+          'message': ar ? 'دفعة ${money(addedPaid)}' : 'Payment ${money(addedPaid)}',
           'route': route,
           'event_id': 'debt-copy:$hash',
         };

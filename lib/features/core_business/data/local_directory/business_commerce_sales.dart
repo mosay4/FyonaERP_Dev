@@ -723,6 +723,10 @@ extension BusinessCommerceSales on BusinessLedger {
             'refund_account_id': refundAccountId,
             'refund_currency': accountCurrency,
             'refund_original_minor': moveMinor,
+            // Owner 07-12: a refund the merchant/employee approved beyond the
+            // balance ("this time") travels with the operation, so every
+            // device keeps it negative — never cancelled on sync.
+            if (allowNegative && nextBankBalance < 0) 'overdraft_authorized': true,
           },
         };
       },

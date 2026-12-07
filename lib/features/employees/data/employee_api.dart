@@ -187,6 +187,14 @@ class EmployeeApi {
             ...row,
             if (byId['${row['id']}']?['invitation'] case final Map invitation)
               'invitation': Map<String, dynamic>.from(invitation),
+            // Owner 07-12: the green dot is the server's live presence (a
+            // heartbeat in the last minute), never the device's fixed false.
+            if (byId['${row['id']}'] case final Map srv) ...{
+              'online': srv['online'] == true,
+              if (srv['last_seen_at'] != null) 'last_seen_at': srv['last_seen_at'],
+              if ((srv['user_avatar'] ?? '').toString().isNotEmpty)
+                'user_avatar': srv['user_avatar'],
+            },
           },
       ];
     }

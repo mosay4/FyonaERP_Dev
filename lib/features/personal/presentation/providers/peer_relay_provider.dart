@@ -14,6 +14,7 @@ import '../../../../shared/providers/current_user_provider.dart';
 import '../../data/account_type_store.dart';
 import '../../data/ledger/personal_relay_config.dart';
 import '../../data/merchant_api.dart';
+import '../../data/peer_relay_wake.dart';
 import '../../data/peer_store.dart';
 import 'personal_providers.dart' show personalFinanceProvider;
 
@@ -110,13 +111,24 @@ final _peerRelayRuntimeProvider = Provider.autoDispose<void>((ref) {
     }
   }
 
+  var again = false;
   void tick() {
-    if (running || !alive || !network.isOnline ||
+    if (!alive || !network.isOnline ||
         WidgetsBinding.instance.lifecycleState == AppLifecycleState.paused) {
       return;
     }
+    if (running) {
+      again = true; // a wake during a pull runs one more pull right after
+      return;
+    }
     running = true;
-    unawaited(cycle().catchError((_) {}).whenComplete(() => running = false));
+    unawaited(cycle().catchError((_) {}).whenComplete(() {
+      running = false;
+      if (again) {
+        again = false;
+        tick();
+      }
+    }));
   }
 
   final sub = network.onConnectivityChanged.listen((online) {
@@ -124,9 +136,11 @@ final _peerRelayRuntimeProvider = Provider.autoDispose<void>((ref) {
   });
   final lifecycle = AppLifecycleListener(onResume: tick);
   final timer = Timer.periodic(const Duration(seconds: 10), (_) => tick());
+  PeerRelayWake.signal.addListener(tick);
   scheduleMicrotask(tick);
   ref.onDispose(() {
     alive = false;
+    PeerRelayWake.signal.removeListener(tick);
     sub.cancel();
     lifecycle.dispose();
     timer.cancel();

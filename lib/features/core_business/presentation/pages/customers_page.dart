@@ -723,21 +723,19 @@ class _CustomerCard extends ConsumerWidget {
                 ],
               ),
             ),
-            PartyLinkBadge(linkRef),
-            if (!BranchScope.readOnly && ref.watch(employeeCanProvider('customers.edit')))
-              IconButton(
-                tooltip: AppLocalizations.of(
-                  context,
-                ).translate('merchantTrack'),
-                icon: const Icon(Icons.person_add_alt_1_rounded, size: 20),
-                color: AppColors.primary,
-                onPressed: () => showPartyTrackingDialog(
+            PartyLinkBadge(
+              linkRef,
+              // One tag (owner 07-12): the invite lives in the tag itself and
+              // disappears while the request waits or once linked.
+              onInvite: !BranchScope.readOnly && ref.watch(employeeCanProvider('customers.edit'))
+                  ? () => showPartyTrackingDialog(
                   context, ref, partyKind: 'customer', partyId: id,
                   localParty: directoryAccess == null ? null : DirectoryPartyReference(
                     scope: directoryAccess!, kind: DirectoryPartyKind.customer, id: id,
                   ),
-                ),
-              ),
+                )
+                  : null,
+            ),
             if (ref.watch(employeeCanProvider('customers.details'))) const DebtArrow(),
           ],
         ),

@@ -1,4 +1,6 @@
+import '../providers/peer_relay_provider.dart' show peerRevisionProvider;
 import 'package:flutter/material.dart';
+import '../../../../core/utils/currency_formatter.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -50,10 +52,16 @@ class _MerchantAccountsPageState extends ConsumerState<MerchantAccountsPage> {
   void initState() {
     super.initState();
     _load();
+    // Owner 07-12: a debt/section the merchant just sent shows on the open
+    // screen at once (quietly, no spinner), never after leaving and coming
+    // back several times.
+    ref.listenManual(peerRevisionProvider, (_, __) {
+      if (mounted) _load(quiet: true);
+    });
   }
 
-  Future<void> _load() async {
-    setState(() => _loading = true);
+  Future<void> _load({bool quiet = false}) async {
+    if (!quiet) setState(() => _loading = true);
     try {
       final api = ref.read(merchantApiProvider);
       final invites = await api.myInvites();
@@ -161,7 +169,7 @@ class _MerchantAccountsPageState extends ConsumerState<MerchantAccountsPage> {
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : FyonaRefresh(
-              onRefresh: _load,
+              onRefresh: () => _load(quiet: true),
               child: ListView(
                 padding: const EdgeInsets.all(16),
                 children: [
@@ -743,10 +751,16 @@ class _MerchantPartnerPageState extends ConsumerState<MerchantPartnerPage> {
   void initState() {
     super.initState();
     _load();
+    // Owner 07-12: a debt/section the merchant just sent shows on the open
+    // screen at once (quietly, no spinner), never after leaving and coming
+    // back several times.
+    ref.listenManual(peerRevisionProvider, (_, __) {
+      if (mounted) _load(quiet: true);
+    });
   }
 
-  Future<void> _load() async {
-    setState(() => _loading = true);
+  Future<void> _load({bool quiet = false}) async {
+    if (!quiet) setState(() => _loading = true);
     try {
       final api = ref.read(merchantApiProvider);
       final debts = await api.partnerDebts(widget.linkId);
@@ -951,10 +965,7 @@ class _MerchantPartnerPageState extends ConsumerState<MerchantPartnerPage> {
         ),
       );
 
-  static String _fmt(dynamic v) {
-    final d = (v is num) ? v.toDouble() : (num.tryParse('$v') ?? 0).toDouble();
-    return d == d.roundToDouble()
-        ? d.round().toString()
-        : d.toStringAsFixed(2);
-  }
+  // Amounts follow the user's amount format (owner 07-12).
+  static String _fmt(dynamic v) =>
+      fmtNum((v is num) ? v : (num.tryParse('$v') ?? 0));
 }

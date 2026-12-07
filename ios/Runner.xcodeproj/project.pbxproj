@@ -21,6 +21,8 @@
 		F1A0C0DE00000000000B0013 /* gold_down.wav in Resources */ = {isa = PBXBuildFile; fileRef = F1A0C0DE00000000000B0012 /* gold_down.wav */; };
 		F1A0C0DE00000000000B0015 /* gold_opportunity.wav in Resources */ = {isa = PBXBuildFile; fileRef = F1A0C0DE00000000000B0014 /* gold_opportunity.wav */; };
 		F1A0C0DE00000000000B0017 /* gold_alert.wav in Resources */ = {isa = PBXBuildFile; fileRef = F1A0C0DE00000000000B0016 /* gold_alert.wav */; };
+		F1A0C0DE00000000000B001B /* sound_2.wav in Resources */ = {isa = PBXBuildFile; fileRef = F1A0C0DE00000000000B001A /* sound_2.wav */; };
+		F1A0C0DE00000000000B0019 /* sound_1.wav in Resources */ = {isa = PBXBuildFile; fileRef = F1A0C0DE00000000000B0018 /* sound_1.wav */; };
 		97C146FE1CF9000F007C117D /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FD1CF9000F007C117D /* Assets.xcassets */; };
 		97C147011CF9000F007C117D /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FF1CF9000F007C117D /* LaunchScreen.storyboard */; };
 /* End PBXBuildFile section */
@@ -71,6 +73,8 @@
 		F1A0C0DE00000000000B0012 /* gold_down.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = gold_down.wav; sourceTree = "<group>"; };
 		F1A0C0DE00000000000B0014 /* gold_opportunity.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = gold_opportunity.wav; sourceTree = "<group>"; };
 		F1A0C0DE00000000000B0016 /* gold_alert.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = gold_alert.wav; sourceTree = "<group>"; };
+		F1A0C0DE00000000000B001A /* sound_2.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = sound_2.wav; sourceTree = "<group>"; };
+		F1A0C0DE00000000000B0018 /* sound_1.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = sound_1.wav; sourceTree = "<group>"; };
 		97C146FD1CF9000F007C117D /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		97C147001CF9000F007C117D /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; name = Base; path = Base.lproj/LaunchScreen.storyboard; sourceTree = "<group>"; };
 		97C147021CF9000F007C117D /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
@@ -139,6 +143,8 @@
 				F1A0C0DE00000000000B0012 /* gold_down.wav */,
 				F1A0C0DE00000000000B0014 /* gold_opportunity.wav */,
 				F1A0C0DE00000000000B0016 /* gold_alert.wav */,
+				F1A0C0DE00000000000B001A /* sound_2.wav */,
+				F1A0C0DE00000000000B0018 /* sound_1.wav */,
 				97C146FD1CF9000F007C117D /* Assets.xcassets */,
 				97C146FF1CF9000F007C117D /* LaunchScreen.storyboard */,
 				97C147021CF9000F007C117D /* Info.plist */,
@@ -261,6 +267,8 @@
 				F1A0C0DE00000000000B0013 /* gold_down.wav in Resources */,
 				F1A0C0DE00000000000B0015 /* gold_opportunity.wav in Resources */,
 				F1A0C0DE00000000000B0017 /* gold_alert.wav in Resources */,
+				F1A0C0DE00000000000B001B /* sound_2.wav in Resources */,
+				F1A0C0DE00000000000B0019 /* sound_1.wav in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

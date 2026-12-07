@@ -8,6 +8,7 @@ import '../../../branches/data/branch_api.dart';
 import '../../../branches/data/branch_epoch.dart';
 import '../../../branches/data/branch_scope.dart';
 import '../../../../core/services/section_scope.dart';
+import '../../../../core/services/connectivity_service.dart';
 import '../../data/employee_api.dart';
 import '../providers/employee_providers.dart';
 import '../widgets/employee_avatar.dart';
@@ -49,7 +50,15 @@ class EmployerWorkspacePage extends ConsumerWidget {
                     .where((id) => id.isNotEmpty)
                     .firstOrNull;
             if (branchId == null) throw StateError('لا توجد فروع متاحة');
-            await api.select(branchId: branchId, organizationId: id);
+            // Owner 07-12: offline the store opens from the access saved on
+            // this phone (the same path as the drawer), never a bare
+            // network call that fails with «تعذر تنفيذ العملية».
+            await api.selectFromDrawer(
+              organizationId: id,
+              branchId: branchId,
+              all: false,
+              connected: container.read(connectivityServiceProvider).isOnline,
+            );
           }
           await BranchScope.setHasMembership(true);
           container.read(activeSectionProvider.notifier).state =

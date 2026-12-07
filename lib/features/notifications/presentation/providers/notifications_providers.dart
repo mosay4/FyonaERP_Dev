@@ -2,7 +2,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core_business/data/local_directory/directory_database.dart'
     show BusinessSyncNotice;
-import '../../../core_business/data/local_ledger/business_money.dart';
+import '../../../../core/utils/currency_formatter.dart';
 import '../../../core_business/presentation/providers/business_sync_provider.dart';
 import '../../data/models/notification_models.dart';
 import '../../di/notifications_providers.dart';
@@ -16,14 +16,16 @@ NotificationItem businessSyncNotification(BusinessSyncNotice n) {
       n.details['summary'] is Map ? n.details['summary'] as Map : const {};
   final currency = '${summary['currency'] ?? ''}'.trim();
   final amount = summary['amount_minor'] is num
-      ? '${BusinessMoney.display((summary['amount_minor'] as num).abs().toInt())}${currency.isEmpty ? '' : ' $currency'}'
+      ? (currency.isEmpty
+          ? fmtNum((summary['amount_minor'] as num).abs() / 100)
+          : formatAmountProse((summary['amount_minor'] as num).abs() / 100, currency))
       : '';
   final number = '${summary['number'] ?? ''}'.trim();
   final name = '${summary['name'] ?? ''}'.trim();
   final what = switch (summary['what']) {
     'sale' => 'فاتورة البيع${number.isEmpty ? '' : ' $number'}',
     'purchase' => 'فاتورة الشراء${number.isEmpty ? '' : ' $number'}',
-    'account' => 'إنشاء الحساب «$name»${currency.isEmpty ? '' : ' بعملة $currency'}',
+    'account' => 'إنشاء الحساب «$name»${currency.isEmpty ? '' : ' بعملة ${currencyLabel(currency)}'}',
     'product' => 'إضافة المنتج «$name»',
     'party' => 'إضافة «$name»',
     'debt' => 'الدين${number.isEmpty ? '' : ' $number'}',

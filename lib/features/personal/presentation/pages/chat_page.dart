@@ -9,6 +9,7 @@ import '../../../../core/services/media/chat_media_store.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:gal/gal.dart';
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/scheduler.dart';
@@ -70,6 +71,9 @@ class _ChatPageState extends ConsumerState<ChatPage>
   final _picker = ImagePicker();
 
   Map<String, dynamic> _info = const {};
+  /// Bumped on every local block/unblock: a chat-info answer that left
+  /// before it can no longer bring the old block state back (owner 07-12).
+  int _blockSeq = 0;
   final _timeline = ChatTimeline();
   List<Map<String, dynamic>> get _messages => _timeline.messages;
   late final ChatSounds _sounds;
@@ -134,6 +138,7 @@ class _ChatPageState extends ConsumerState<ChatPage>
     WidgetsBinding.instance.addObserver(this);
     _api = ref.read(merchantApiProvider);
     _sounds = widget.sounds ?? ChatSounds();
+    unawaited(_restoreBlock());
     _acceptedSub = _uploads.accepted.listen((event) {
       if (mounted && event.linkId == widget.linkId && event.side == _side) {
         _accept(event.result);
@@ -334,7 +339,8 @@ class _ChatPageState extends ConsumerState<ChatPage>
           initial ||
           _lastRefresh == null ||
           DateTime.now().difference(_lastRefresh!).inSeconds >= 12;
-      final info = refresh && !waitForChanges
+      final seq = _blockSeq;
+      final fetched = refresh && !waitForChanges
           ? await api.chatInfo(widget.linkId, side: _side)
           : _info;
       if (waitForChanges) _liveCancel = CancelToken();
@@ -348,6 +354,7 @@ class _ChatPageState extends ConsumerState<ChatPage>
         cancelToken: waitForChanges ? _liveCancel : null,
       );
       if (!mounted) return;
+      final info = _withBlock(fetched, seq);
       if (msgs.isNotEmpty) _after = '${msgs.last['id']}';
       var changed = _mergeMessages(msgs, live: !initial && !_catchingUp);
       // Render immediately. Receipt/presence/metadata requests must not delay
@@ -423,7 +430,11 @@ class _ChatPageState extends ConsumerState<ChatPage>
         } catch (_) {}
       }
       if (refresh && mounted) {
-        final info = await _api.chatInfo(widget.linkId, side: _side);
+        final seq = _blockSeq;
+        final info = _withBlock(
+          await _api.chatInfo(widget.linkId, side: _side),
+          seq,
+        );
         final recent = await _api.chatMessages(widget.linkId, side: _side);
         if (!mounted) return;
         final changed = _mergeMessages(recent);
@@ -1671,35 +1682,125 @@ class _ChatPageState extends ConsumerState<ChatPage>
     );
   }
 
+  String get _blockKey => 'chat_block_v1_${widget.linkId}_$_side';
+
+  /// The last known block state shows at once (never after the network).
+  Future<void> _restoreBlock() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final saved = prefs.getString(_blockKey);
+      if (saved == null || !mounted || _info.containsKey('blocked')) return;
+      setState(() => _info = {
+            ..._info,
+            'blocked': saved != 'none',
+            'blocked_by_me': saved == 'mine',
+          });
+    } catch (_) {}
+  }
+
+  void _rememberBlock(Map info) {
+    if (!info.containsKey('blocked')) return;
+    final v = info['blocked'] != true
+        ? 'none'
+        : (info['blocked_by_me'] == true ? 'mine' : 'other');
+    unawaited(SharedPreferences.getInstance()
+        .then((p) => p.setString(_blockKey, v))
+        .catchError((_) => false));
+  }
+
+  /// Applies an info answer, keeping the block state of a newer local
+  /// change and the live channel's state.
+  Map<String, dynamic> _withBlock(Map<String, dynamic> info, int seq) {
+    var next = info;
+    if (seq != _blockSeq) {
+      next = {
+        ...info,
+        'blocked': _info['blocked'],
+        'blocked_by_me': _info['blocked_by_me'],
+      };
+    }
+    final live = _api.liveBlock[widget.linkId];
+    if (live != null && seq == _blockSeq) next = {...next, ...live};
+    _rememberBlock(next);
+    return next;
+  }
+
   Widget _blockedBar(AppLocalizations l10n) {
     final mine = _info['blocked_by_me'] == true;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final ink = dark ? Colors.white : ChatStyle.ink;
+    // Owner 07-12: a calm card (both themes) with a clear pill button —
+    // never a plain text link squeezed into a white strip.
     return SafeArea(
       top: false,
-      child: Container(
-        key: const ValueKey('chat-blocked-bar'),
-        margin: const EdgeInsets.fromLTRB(12, 4, 12, 8),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(18),
-          border: Border.all(color: AppColors.danger.withAlpha(60)),
-        ),
-        child: Row(children: [
-          const Icon(Icons.block_rounded, color: AppColors.danger, size: 20),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Text(
-              l10n.translate(mine ? 'chatBlockedByMe' : 'chatBlockedByOther'),
-              style: const TextStyle(fontFamily: 'Cairo', fontSize: 13, color: ChatStyle.ink),
-            ),
+      child: AnimatedSwitcher(
+        duration: const Duration(milliseconds: 260),
+        child: Container(
+          key: ValueKey('chat-blocked-bar-$mine'),
+          margin: const EdgeInsets.fromLTRB(12, 6, 12, 10),
+          padding: const EdgeInsetsDirectional.fromSTEB(12, 10, 10, 10),
+          decoration: BoxDecoration(
+            color: dark ? Colors.white.withAlpha(16) : Colors.white,
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: AppColors.danger.withAlpha(dark ? 90 : 55)),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withAlpha(dark ? 60 : 18),
+                blurRadius: 18,
+                offset: const Offset(0, 6),
+              ),
+            ],
           ),
-          if (mine)
-            TextButton(
-              key: const ValueKey('chat-unblock'),
-              onPressed: () => _setBlocked(false),
-              child: Text(l10n.translate('chatUnblock'), style: const TextStyle(fontFamily: 'Cairo')),
+          child: Row(children: [
+            Container(
+              key: const ValueKey('chat-blocked-bar'),
+              width: 38,
+              height: 38,
+              decoration: BoxDecoration(
+                color: AppColors.danger.withAlpha(dark ? 50 : 22),
+                shape: BoxShape.circle,
+              ),
+              child: const Icon(Icons.block_rounded, color: AppColors.danger, size: 20),
             ),
-        ]),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                l10n.translate(mine ? 'chatBlockedByMe' : 'chatBlockedByOther'),
+                style: TextStyle(
+                  fontFamily: 'Cairo',
+                  fontSize: 13,
+                  height: 1.45,
+                  fontWeight: FontWeight.w600,
+                  color: ink,
+                ),
+              ),
+            ),
+            if (mine) ...[
+              const SizedBox(width: 8),
+              FilledButton.icon(
+                key: const ValueKey('chat-unblock'),
+                onPressed: () => _setBlocked(false),
+                style: FilledButton.styleFrom(
+                  backgroundColor: AppColors.danger,
+                  foregroundColor: Colors.white,
+                  minimumSize: const Size(0, 38),
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                  shape: const StadiumBorder(),
+                  elevation: 0,
+                ),
+                icon: const Icon(Icons.lock_open_rounded, size: 17),
+                label: Text(
+                  l10n.translate('chatUnblock'),
+                  style: const TextStyle(
+                    fontFamily: 'Cairo',
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+            ],
+          ]),
+        ),
       ),
     );
   }
@@ -1728,12 +1829,25 @@ class _ChatPageState extends ConsumerState<ChatPage>
       );
       if (ok != true || !mounted) return;
     }
+    // Show the new state at once; the server answer confirms it.
+    final before = Map<String, dynamic>.from(_info);
+    _blockSeq++;
+    _api.liveBlock.remove(widget.linkId);
+    setState(() => _info = {
+          ..._info,
+          'blocked': blocked || (_info['blocked'] == true && _info['blocked_by_me'] != true),
+          'blocked_by_me': blocked,
+        });
     try {
       final state = await ref.read(merchantApiProvider).blockChat(widget.linkId, blocked);
       if (!mounted) return;
+      _blockSeq++;
+      _api.liveBlock.remove(widget.linkId);
       setState(() => _info = {..._info, ...state});
+      _rememberBlock(_info);
       _snack(l10n.translate(blocked ? 'chatBlockDone' : 'chatUnblockDone'), ok: true);
     } catch (_) {
+      if (mounted) setState(() => _info = before);
       _snack(l10n.translate('chatActionFailed'));
     }
   }

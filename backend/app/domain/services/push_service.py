@@ -33,6 +33,8 @@ logger = get_logger("push")
 
 # Android notification channel used for push messages (created by the app).
 ANDROID_CHANNEL_ID = "suggestions_channel"
+# The iPhone twin of the Android channel's sound (ios/Runner/sound_1.wav).
+IOS_SOUND = "sound_1.wav"
 
 # Transport: when False (current), Android tokens receive notification{} +
 # data so the OS can paint the Notification Tray even when the app is in
@@ -243,14 +245,16 @@ def _build_message(token: str, *, title: str, body: str, data: dict,
                 **({"tag": tag} if tag else {}),
             ),
         ),
-        # iPhone (APNs): the alert plays the default sound, and
+        # iPhone (APNs): the alert plays the app's own sound (the same
+        # sound_1 the Android channel plays; bundled as PCM wav in Runner —
+        # iOS never plays mp3, and a missing file falls back to default), and
         # content-available wakes the app briefly so the background handler
         # claims the tray key (the in-app poll then never paints a second
         # copy). The collapse id keeps the stable tray tag. Android unchanged.
         apns=messaging.APNSConfig(
             headers={"apns-collapse-id": tag} if tag else None,
             payload=messaging.APNSPayload(
-                aps=messaging.Aps(sound="default", content_available=True)),
+                aps=messaging.Aps(sound=IOS_SOUND, content_available=True)),
         ),
     )
 
@@ -815,6 +819,7 @@ async def push_to_users_now(
     action: str = "open_screen",
     action_payload: str = "notifications",
     log_type: str = "push",
+    event_id: Optional[str] = None,
 ) -> dict:
     """Awaited push to explicit users (for Celery/worker paths where
     fire-and-forget tasks would die with the worker loop).
@@ -836,9 +841,14 @@ async def push_to_users_now(
         return {"sent": 0, "failed": 0, "invalid_tokens": []}
     if not tokens:
         return {"sent": 0, "failed": 0, "invalid_tokens": []}
+    data = _data_payload(action=action, action_payload=action_payload)
+    if event_id:
+        # The phone keys its «already shown» guard by this id, so two events
+        # with the same text (same amount, same party) both show.
+        data["event_id"] = str(event_id)[:200]
     return await _push_visible_split(
         db, tokens, title=title, body=body,
-        data=_data_payload(action=action, action_payload=action_payload),
+        data=data,
         log_ctx={"type": log_type},
     )
 

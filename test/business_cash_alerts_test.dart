@@ -106,7 +106,10 @@ void main() {
           home: const DebtNotificationsPage(initialTab: 1),
         ),
       ));
-      final note = find.text('تم عكس سحب 10.00 SAR. السبب: الرصيد غير كافٍ.');
+      // Owner 07-12: the currency by its Arabic name, never the bare code.
+      // Owner 07-12: the user's amount format (no «.00» by default) and the
+      // currency's Arabic name — never «10.00 SAR».
+      final note = find.text('تم عكس سحب 10 ريال سعودي. السبب: الرصيد غير كافٍ.');
       for (var i = 0; i < 30 && note.evaluate().isEmpty; i++) {
         await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
         await tester.pump(const Duration(milliseconds: 20));

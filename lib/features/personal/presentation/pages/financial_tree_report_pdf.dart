@@ -1,5 +1,6 @@
 ﻿import 'dart:math';
 import 'dart:typed_data';
+import '../../../../core/utils/currency_formatter.dart';
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
@@ -74,7 +75,7 @@ class FinancialTreeReportPdfGenerator {
     final reg = await _getRegular();
     final bold = await _getBold();
     final doc = pw.Document();
-    final nf = NumberFormat('#,##0');
+    final nf = moneyNumberFormat(decimals: 0);
     final nfCard = NumberFormat('#,##0.##');
     final tree = snapshot.tree;
     final comp = snapshot.computation;

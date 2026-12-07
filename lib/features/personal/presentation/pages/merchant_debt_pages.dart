@@ -1,3 +1,5 @@
+import '../../../../shared/widgets/display_currency_picker.dart';
+import '../providers/peer_relay_provider.dart' show peerRevisionProvider;
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -535,6 +537,12 @@ class _MerchantDebtOverviewPageState
   void initState() {
     super.initState();
     _load();
+    // Owner 07-12: a debt/section the merchant just sent shows on the open
+    // screen at once (quietly, no spinner), never after leaving and coming
+    // back several times.
+    ref.listenManual(peerRevisionProvider, (_, __) {
+      if (mounted) _load(quiet: true);
+    });
   }
 
   String _iso(DateTime d) =>
@@ -570,11 +578,13 @@ class _MerchantDebtOverviewPageState
     }
   }
 
-  Future<void> _load() async {
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
+  Future<void> _load({bool quiet = false}) async {
+    if (!quiet) {
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
+    }
     try {
       _displayCcy ??=
           await resolveDefaultCurrency(ref.read(currentUserIdProvider));
@@ -621,20 +631,10 @@ class _MerchantDebtOverviewPageState
     final enabled =
         await loadEnabledCurrencies(ref.read(currentUserIdProvider));
     if (!mounted || enabled.isEmpty) return;
-    final sorted = enabled.toList()..sort();
-    final picked = await showDialog<String>(
-      context: context,
-      builder: (ctx) => SimpleDialog(
-        title: const Text('عملة العرض',
-            style: TextStyle(fontFamily: 'Cairo')),
-        children: [
-          for (final c in sorted)
-            SimpleDialogOption(
-                onPressed: () => Navigator.pop(ctx, c),
-                child: Text(debtCurrencyLabel(c),
-                    style: const TextStyle(fontFamily: 'Cairo'))),
-        ],
-      ),
+    final picked = await showDisplayCurrencyPicker(
+      context,
+      currencies: enabled,
+      current: _displayCcy,
     );
     if (picked != null && picked != _displayCcy && mounted) {
       setState(() => _displayCcy = picked);
@@ -810,7 +810,7 @@ class _MerchantDebtOverviewPageState
                       child: TabBarView(children: [
                         // ── الديون الفردية: فلاتر + إجمالي + سجلات ──
                         FyonaRefresh(
-                          onRefresh: _load,
+                          onRefresh: () => _load(quiet: true),
                           child: ListView(
                             padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
                             children: [
@@ -871,7 +871,7 @@ class _MerchantDebtOverviewPageState
                         ),
                         // ── الأقسام ──
                         FyonaRefresh(
-                          onRefresh: _load,
+                          onRefresh: () => _load(quiet: true),
                           child: groups.isEmpty
                               ? ListView(children: [
                                   _empty(l10n.translate('debtNoneSections')),
@@ -1125,6 +1125,12 @@ class _DebtSectionPageState extends ConsumerState<DebtSectionPage> {
   void initState() {
     super.initState();
     _load();
+    // Owner 07-12: a debt/section the merchant just sent shows on the open
+    // screen at once (quietly, no spinner), never after leaving and coming
+    // back several times.
+    ref.listenManual(peerRevisionProvider, (_, __) {
+      if (mounted) _load(quiet: true);
+    });
   }
 
   String _iso(DateTime d) =>
@@ -1160,11 +1166,13 @@ class _DebtSectionPageState extends ConsumerState<DebtSectionPage> {
     }
   }
 
-  Future<void> _load() async {
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
+  Future<void> _load({bool quiet = false}) async {
+    if (!quiet) {
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
+    }
     try {
       _displayCcy ??=
           await resolveDefaultCurrency(ref.read(currentUserIdProvider));
@@ -1193,20 +1201,10 @@ class _DebtSectionPageState extends ConsumerState<DebtSectionPage> {
     final enabled =
         await loadEnabledCurrencies(ref.read(currentUserIdProvider));
     if (!mounted || enabled.isEmpty) return;
-    final sorted = enabled.toList()..sort();
-    final picked = await showDialog<String>(
-      context: context,
-      builder: (ctx) => SimpleDialog(
-        title: const Text('عملة العرض',
-            style: TextStyle(fontFamily: 'Cairo')),
-        children: [
-          for (final c in sorted)
-            SimpleDialogOption(
-                onPressed: () => Navigator.pop(ctx, c),
-                child: Text(debtCurrencyLabel(c),
-                    style: const TextStyle(fontFamily: 'Cairo'))),
-        ],
-      ),
+    final picked = await showDisplayCurrencyPicker(
+      context,
+      currencies: enabled,
+      current: _displayCcy,
     );
     if (picked != null && picked != _displayCcy && mounted) {
       setState(() => _displayCcy = picked);
@@ -1262,7 +1260,7 @@ class _DebtSectionPageState extends ConsumerState<DebtSectionPage> {
                       _error ?? '', (k) => l10n.translate(k)),
                   retry: _load)
               : FyonaRefresh(
-                  onRefresh: _load,
+                  onRefresh: () => _load(quiet: true),
                   child: ListView(
                     padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
                     children: [
@@ -1381,9 +1379,15 @@ class _DebtOperationDetailPageState
   void initState() {
     super.initState();
     _load();
+    // Owner 07-12: a debt/section the merchant just sent shows on the open
+    // screen at once (quietly, no spinner), never after leaving and coming
+    // back several times.
+    ref.listenManual(peerRevisionProvider, (_, __) {
+      if (mounted) _load(quiet: true);
+    });
   }
 
-  Future<void> _load() async {
+  Future<void> _load({bool quiet = false}) async {
     final local = widget.localBusiness;
     if (local != null) {
       final revision = ++_localRead;
@@ -1403,10 +1407,12 @@ class _DebtOperationDetailPageState
       }
       return;
     }
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
+    if (!quiet || _d == null) {
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
+    }
     try {
       final api = ref.read(merchantApiProvider);
       final d = widget.isBusiness
@@ -1498,7 +1504,7 @@ class _DebtOperationDetailPageState
               : local != null && d == null
               ? const SizedBox.shrink()
               : FyonaRefresh(
-                  onRefresh: _load,
+                  onRefresh: () => _load(quiet: true),
                   child: CustomScrollView(slivers: [
                     SliverPadding(
                       padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),

@@ -68,6 +68,16 @@ NumberFormat _effectiveNumFmt() {
   return NumberFormat(pattern, 'en');
 }
 
+/// A [NumberFormat] for printed reports (PDF) that keeps the report's fixed
+/// decimals but follows the user's amount format (owner 07-12: separators and
+/// decimals the same everywhere, documents included).
+NumberFormat moneyNumberFormat({int decimals = 2}) {
+  final s = currentMoneyFormat;
+  final whole = s.useThousandsSeparator ? '#,##0' : '0';
+  final places = s.showDecimals && decimals > 0 ? '.${'0' * decimals}' : '';
+  return NumberFormat('$whole$places', 'en');
+}
+
 String fmtNum(dynamic value) {
   final num n = value is num ? value : (num.tryParse('$value') ?? 0);
   return _effectiveNumFmt().format(n);

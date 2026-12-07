@@ -1,4 +1,5 @@
 import 'dart:typed_data';
+import '../../../../core/utils/currency_formatter.dart';
 import 'dart:ui' show Color;
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:pdf/pdf.dart';
@@ -36,7 +37,7 @@ class BankReportPdfGenerator {
     final reg = await _getRegular();
     final bold = await _getBold();
     final doc = pw.Document();
-    final nf = NumberFormat('#,##0.00');
+    final nf = moneyNumberFormat();
     final bgColor = _c(preset.backgroundColor);
     final pColor = _c(preset.primaryColor);
     final txtColor = _c(preset.textColor);

@@ -1,3 +1,4 @@
+import 'dart:async';
 import '../../../../shared/widgets/link_lookup_result.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -107,10 +108,47 @@ class _EmployeeLinkSettingsState extends ConsumerState<EmployeeLinkSettings> {
     ),
   );
 
+  /// Owner 07-12: the branches show at once from this phone's saved list;
+  /// the network only refreshes them quietly afterwards (never a spinner
+  /// that keeps coming back, never a request the server must answer first).
   Future<void> _loadBranches() async {
+    final api = ref.read(branchApiProvider);
+    var shown = false;
+    var fresh = false;
+    // Both at once: the saved copy shows as soon as it is read; the network
+    // answer (when it comes) only replaces it if the list really differs.
+    unawaited(api.savedList().then((saved) {
+      if (!mounted || fresh || shown || saved.isEmpty) return;
+      _applyBranches(saved);
+      shown = true;
+    }).catchError((Object _) {}));
     try {
-      final rows = await ref.read(branchApiProvider).list();
+      final rows = await api.list();
+      fresh = true;
       if (!mounted) return;
+      final before = _branches.map((b) => '${b['id']}').toSet();
+      final after = rows
+          .where((b) => b['is_archived'] != true && b['is_active'] != false)
+          .map((b) => '${b['id']}')
+          .toSet();
+      // The user may already be choosing: keep the choice when the list is
+      // the same; only a really different list is applied again.
+      if (shown && before.length == after.length && before.containsAll(after)) {
+        return;
+      }
+      _applyBranches(rows);
+    } catch (_) {
+      if (!mounted || shown) return;
+      setState(() {
+        _loading = false;
+        _branchError = true;
+      });
+      _emit();
+    }
+  }
+
+  void _applyBranches(List<Map<String, dynamic>> rows) {
+    {
       setState(() {
         _branches = rows
             .where((b) => b['is_archived'] != true && b['is_active'] != false)
@@ -143,13 +181,6 @@ class _EmployeeLinkSettingsState extends ConsumerState<EmployeeLinkSettings> {
         }
         _loading = false;
         _branchError = false;
-      });
-      _emit();
-    } catch (_) {
-      if (!mounted) return;
-      setState(() {
-        _loading = false;
-        _branchError = true;
       });
       _emit();
     }

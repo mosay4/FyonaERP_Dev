@@ -145,6 +145,21 @@ extension BusinessEmployeesLocal on DirectoryDatabase {
     _requireOwnerWorkspace(access);
     final changes = _fields(body);
     await _transaction((txn) async {
+      // Owner 07-12: the record travels with the employee. Its branch is the
+      // relay's address for every change (permissions, branches): kept in a
+      // branch he still works in, so his phone always receives the change.
+      if (body['branch_ids'] is List && (body['branch_ids'] as List).isNotEmpty) {
+        final wanted = [for (final b in body['branch_ids'] as List) '$b'];
+        final current = (await txn.query(
+          _employeesTable,
+          columns: ['branch_id'],
+          where: 'id = ?',
+          whereArgs: [id],
+        )).singleOrNull?['branch_id'];
+        if (current != null && !wanted.contains(current)) {
+          changes['branch_id'] = wanted.first;
+        }
+      }
       if (changes.isNotEmpty) {
         await txn.update(_employeesTable, changes, where: 'id = ?', whereArgs: [id]);
       }

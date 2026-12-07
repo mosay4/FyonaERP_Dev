@@ -1,3 +1,4 @@
+import '../../features/personal/data/peer_relay_wake.dart';
 import '../../features/core_business/presentation/providers/remote_business_reset.dart';
 import '../diagnostics/client_diagnostics.dart';
 import '../../features/gold/data/gold_background.dart';
@@ -191,6 +192,9 @@ class FcmService {
           }
           return;
         }
+        // A debt/section/chat from a linked party: fetch the sealed copy
+        // now instead of waiting for the next relay tick.
+        PeerRelayWake.poke();
         _showForeground(message);
       });
       // Tapped while app was in background.
@@ -484,6 +488,7 @@ class FcmService {
         actionPayload: actionPayload,
         title: title,
         body: body,
+        eventId: data['event_id']?.toString(),
       );
       try {
         if (!await NotificationService.tryClaimTrayKey(trayKey,

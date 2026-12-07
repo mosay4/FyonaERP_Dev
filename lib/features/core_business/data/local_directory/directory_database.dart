@@ -250,6 +250,7 @@ final class DirectoryDatabase {
           onOpen: (db) async {
             await _createBusinessSync(db);
             await _createBusinessEmployees(db);
+            await _createPartyLinkStates(db);
             await _installBusinessSyncTriggers(db);
           },
         ),

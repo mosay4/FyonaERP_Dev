@@ -1161,9 +1161,10 @@ void main() {
           await see(
             find.descendant(of: list, matching: find.text(entries[kind]!)),
           );
+          // Owner 07-12: the invitation is the list tag itself.
           final track = find.descendant(
             of: list,
-            matching: find.byTooltip(AppLocalizations.t('merchantTrack')),
+            matching: find.byKey(const Key('party-link-invite')),
           );
           await see(track.hitTestable());
           await tester.tap(track);

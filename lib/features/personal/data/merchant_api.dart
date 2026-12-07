@@ -245,6 +245,7 @@ class MerchantApi {
         dateFrom: dateFrom,
         dateTo: dateTo,
         rate: _rate,
+        groupId: groupId,
       );
     }
     final r = await _client.get(
@@ -311,7 +312,17 @@ class MerchantApi {
     if (shared != null) {
       final ops = PeerDebtViews.operations(shared, '${shared['kind'] ?? 'customer'}');
       final op = ops.where((o) => o['id'] == invoiceId).firstOrNull;
-      if (op != null) return {...op, 'items': const [], 'payments': const []};
+      // Owner 07-12: the merchant's lines (product, quantity, unit price,
+      // total) and payments travel inside the copy; older copies have none.
+      if (op != null) {
+        return {
+          ...op,
+          'perspective': '${shared['kind'] ?? 'customer'}',
+          'subtotal': op['total'],
+          'paid_amount': op['paid'],
+          'balance': op['remaining'],
+        };
+      }
     }
     final r = await _client.get(
       '/me/merchant-links/$linkId/operations/$invoiceId',
@@ -579,6 +590,14 @@ class MerchantApi {
     );
     final d = _data(r);
     if (waitForChanges) realtimeAvailable = d is! Map || d['realtime'] != false;
+    if (d is Map && d.containsKey('blocked')) {
+      // Live block state (owner 07-12): the open chat follows a block or an
+      // unblock by either side at once.
+      liveBlock[linkId] = {
+        'blocked': d['blocked'] == true,
+        'blocked_by_me': d['blocked_by_me'] == true,
+      };
+    }
     // The endpoint returns {messages: [...]}, not a bare list.
     final raw = (d is Map) ? d['messages'] : d;
     return (raw as List? ?? [])
@@ -588,6 +607,9 @@ class MerchantApi {
   }
 
   bool realtimeAvailable = true;
+
+  /// Latest block state per conversation, from the live channel.
+  final Map<String, Map<String, bool>> liveBlock = {};
 
   Future<Map<String, dynamic>> sendChat(
     String linkId, {

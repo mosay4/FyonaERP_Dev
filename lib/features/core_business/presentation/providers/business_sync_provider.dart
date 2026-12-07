@@ -1,4 +1,6 @@
 import 'dart:async';
+
+import '../../../../core/utils/currency_formatter.dart';
 import 'dart:convert';
 
 import 'package:dio/dio.dart';
@@ -242,11 +244,27 @@ final _businessSyncRuntimeProvider = Provider.autoDispose<void>((ref) {
     while (current()) {
       final out = await local((db) => db.syncOutbox(limit: 100));
       if (out.isEmpty) break;
+      final notices = <String, Map<String, Object?>>{};
+      if (!scope.member) {
+        for (final op in out) {
+          try {
+            final n = await local((db) => db.syncEmployeeNotice(op.id));
+            final text = n == null ? null : employeeFinanceNotice(n);
+            if (text != null) notices[op.id] = text;
+          } catch (_) {}
+        }
+      }
       final reply = await send('/push', {
         'replica_id': id,
         'items': [
           for (final op in out)
-            {'id': op.id, 'branch_id': op.branchId, 'kind': 'ops', 'payload': op.payload},
+            {
+              'id': op.id,
+              'branch_id': op.branchId,
+              'kind': 'ops',
+              'payload': op.payload,
+              if (notices[op.id] case final notice?) 'notice': notice,
+            },
         ],
       });
       await local(
@@ -451,4 +469,27 @@ class BusinessSyncRuntime extends ConsumerWidget {
     ref.watch(_businessSyncRuntimeProvider);
     return child;
   }
+}
+
+
+/// The employee's notice for a salary/debt operation (Arabic like the rest of
+/// the employment notices; amount in the user's money format and the
+/// currency's Arabic name — never «YER_OLD»).
+Map<String, Object?>? employeeFinanceNotice(Map<String, Object?> n) {
+  final minor = n['amount_minor'];
+  final currency = '${n['currency'] ?? ''}';
+  if (minor is! int || currency.isEmpty) return null;
+  final title = switch (n['kind']) {
+    'salary' => 'تم صرف راتبك',
+    'debt_settlement' => 'تم تسجيل سداد دين',
+    'debt' => 'تم تسجيل دين',
+    _ => null,
+  };
+  if (title == null) return null;
+  return {
+    'user_id': n['user_id'],
+    'title': title,
+    'body': formatAmountProse(minor / 100, currency),
+    'route': '/employee-profile',
+  };
 }

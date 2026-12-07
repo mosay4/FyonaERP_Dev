@@ -1,4 +1,5 @@
 import 'dart:math';
+import '../../../../core/utils/currency_formatter.dart';
 import 'dart:typed_data';
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:pdf/pdf.dart';
@@ -57,7 +58,7 @@ class BudgetTreeReportPdf {
     final reg = await _getRegular();
     final bold = await _getBold();
     final doc = pw.Document();
-    final nf = NumberFormat('#,##0');
+    final nf = moneyNumberFormat(decimals: 0);
     final now = DateTime.now();
     final dateStr = DateFormat('dd/MM/yyyy').format(now);
     final pageW = PdfPageFormat.a4.width - 56;
@@ -640,7 +641,7 @@ class BudgetTreeReportPdf {
     final reg = await _getRegular();
     final bold = await _getBold();
     final doc = pw.Document();
-    final nf = NumberFormat('#,##0');
+    final nf = moneyNumberFormat(decimals: 0);
     final now = DateTime.now();
     final dateStr = DateFormat('dd/MM/yyyy').format(now);
 

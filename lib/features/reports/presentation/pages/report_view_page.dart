@@ -12,6 +12,7 @@ import '../../../../core/router/route_names.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/utils/storage_util.dart';
 import '../../../../core/utils/currency_formatter.dart';
+import '../../../../core/services/currency/money_format_service.dart';
 import '../../../branches/data/branch_scope.dart';
 import '../../../branches/data/branch_epoch.dart';
 import '../../../core_business/data/local_directory/directory_scope.dart';
@@ -971,24 +972,43 @@ class _ReportViewPageState extends ConsumerState<ReportViewPage> {
   double _d(dynamic v) =>
       (v is num) ? v.toDouble() : (num.tryParse('$v') ?? 0).toDouble();
 
+  /// Report amounts follow the user's amount format (owner 07-12): thousands
+  /// separators and decimals on or off, exactly as chosen in the profile.
   String _f(dynamic v) {
+    final format = currentMoneyFormat;
     if (_storedReport && v is String) {
-      final [whole, ...fraction] = v.split('.');
-      return [_group(whole), ...fraction].join('.');
+      final negative = v.startsWith('-');
+      final [whole, ...fraction] = (negative ? v.substring(1) : v).split('.');
+      var digits = whole;
+      var cents = fraction.join();
+      if (!format.showDecimals && cents.isNotEmpty) {
+        if (int.parse(cents[0]) >= 5) {
+          digits = (BigInt.parse(digits) + BigInt.one).toString();
+        }
+        cents = '';
+      }
+      final out = cents.isEmpty ? _group(digits) : '${_group(digits)}.$cents';
+      return negative ? '-$out' : out;
     }
     final n = _d(v);
+    if (!format.showDecimals) return (n < 0 ? '-' : '') + _group(n.abs().round().toString());
     final r = n.roundToDouble();
     if ((r - n).abs() < 0.005 && n.abs() >= 1000 || (r == n && n.abs() >= 1)) {
       final s = n.abs() >= 1000 || r == n
-          ? n.round().toString()
-          : n.toStringAsFixed(2);
+          ? n.abs().round().toString()
+          : n.abs().toStringAsFixed(2);
       return (n < 0 ? '-' : '') + _group(s);
     }
     return (n < 0 ? '-' : '') + _group(n.abs().toStringAsFixed(2));
   }
 
-  String _group(String digits) =>
-      digits.replaceAllMapped(RegExp(r'(\d)(?=(\d{3})+$)'), (m) => '${m[1]},');
+  String _group(String digits) {
+    if (!currentMoneyFormat.useThousandsSeparator) return digits;
+    final [whole, ...rest] = digits.split('.');
+    final grouped =
+        whole.replaceAllMapped(RegExp(r'(\d)(?=(\d{3})+$)'), (m) => '${m[1]},');
+    return [grouped, ...rest].join('.');
+  }
 
   /// Company-wide reconciliation-settlement total (sum over accounts).
   Map _settlementTotal(Map data) {

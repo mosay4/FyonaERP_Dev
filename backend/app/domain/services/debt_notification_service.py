@@ -11,6 +11,7 @@
 """
 
 import json
+import re
 from typing import Iterable, List, Optional
 from uuid import UUID
 
@@ -23,6 +24,27 @@ from app.domain.services.push_service import push_to_users_now
 
 DOMAIN = "commercial_debt"
 
+_ARABIC = re.compile(r"[\u0600-\u06FF]")
+_CODE = re.compile(r"(?<![\w-])(?:[A-Z]{3}(?:_OLD|_NEW)?)(?![\w-])")
+
+
+def arabic_currency_names(text: str) -> str:
+    """Owner 07-12: an Arabic text never shows a currency code
+    («450.00 YER_OLD» → «450.00 ريال يمني قديم»). English texts keep the
+    code. Also covers older app builds that still send the raw code."""
+    if not text or not _ARABIC.search(text):
+        return text
+    from app.domain.services.sara_presentation import currency_name
+
+    def name(m):
+        try:
+            found = currency_name(m[0], "ar")
+        except Exception:  # unknown 3-letter word: leave it as it is
+            return m[0]
+        return found if found and found.upper() != m[0] else m[0]
+
+    return _CODE.sub(name, text)
+
 
 async def emit(
     db: AsyncSession, org_id: UUID, event_id: str, recipient_ids: Iterable[UUID],
@@ -34,7 +56,8 @@ async def emit(
     created: List[str] = []
     seen: set = set()
     event_id = (str(event_id) if event_id is not None else "")[:200]
-    title = (title or "")[:300]
+    title = arabic_currency_names(title or "")[:300]
+    message = arabic_currency_names(message or "")
     route = (route or "")[:200]
     # SAVEPOINT (not a full rollback): a duplicate emit must never wipe the
     # caller's financial transaction — only the notification insert is undone.
@@ -69,8 +92,9 @@ async def push_event(
     raises). The in-app row already exists — push is a delivery channel only."""
     ids = [UUID(str(u)) for u in recipient_ids or [] if u]
     return await push_to_users_now(
-        db, ids, title=title, body=message, action="open_screen",
-        action_payload=route, log_type="debt_notification",
+        db, ids, title=arabic_currency_names(title or ""),
+        body=arabic_currency_names(message or ""), action="open_screen",
+        action_payload=route, log_type="debt_notification", event_id=event_id,
     )
 
 

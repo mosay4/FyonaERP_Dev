@@ -55,7 +55,7 @@ class BankDetailReportPdf {
     }
   }
 
-  static final _nf = intl.NumberFormat('#,##0.00', 'en');
+  static intl.NumberFormat get _nf => moneyNumberFormat();
   static String _n(double v) => _nf.format(v);
   static String _date(DateTime d) =>
       '${d.year}/${d.month.toString().padLeft(2, '0')}/${d.day.toString().padLeft(2, '0')}';

@@ -84,7 +84,12 @@ async def wait_messages(db, user_id, link_id, *, side, after_id=None, limit=40, 
         raise HTTPException(429, detail='يوجد طلب استقبال نشط بالفعل؛ أعد المحاولة بعد قليل', headers={'Retry-After': '1'})
     try:
         chat_live_hub.start()
+        # Owner 07-12: a block/unblock reaches the open chat of BOTH sides at
+        # once — every live answer carries the current block state.
+        async def state():
+            return await chat_service._block_state(db, link_id, user_id)
         page = await chat_service.list_messages(db, user_id, link_id, side=side, after_id=after_id, limit=limit)
+        page = {**page, **await state()}
         await db.commit()  # Release the DB connection BEFORE waiting for Redis.
         if page['messages']: return page
         try: await asyncio.wait_for(chat_live_hub.ready.wait(), timeout=.5)
@@ -92,7 +97,7 @@ async def wait_messages(db, user_id, link_id, *, side, after_id=None, limit=40, 
         try: await asyncio.wait_for(event.wait(), timeout=timeout)
         except asyncio.TimeoutError: pass
         db.expire_all()
-        return {**await chat_service.list_messages(db, user_id, link_id, side=side, after_id=after_id, limit=limit),
-                'realtime': chat_live_hub.ready.is_set()}
+        page = await chat_service.list_messages(db, user_id, link_id, side=side, after_id=after_id, limit=limit)
+        return {**page, **await state(), 'realtime': chat_live_hub.ready.is_set()}
     finally:
         chat_live_hub.unregister(link_id, user_id, event)

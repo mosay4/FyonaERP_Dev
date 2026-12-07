@@ -378,6 +378,50 @@ void main() {
     expect(kinds, {'duplicate', 'dependent'});
   });
 
+  test('a refund approved beyond the balance ("this time") stays negative on '
+      'every device after sync (owner 07-12)', () async {
+    final a = await device('المالك');
+    final b = await device('الموظف');
+    final till = await openAccount(a, opening: 0);
+    final party = (await a.db.create(a.directory, _customer, name: 'محمد')).id;
+    final invoice = (await a.ledger.issueCommerceDocument(
+      a.access,
+      kind: BusinessInvoiceKind.sale,
+      commandId: _id(),
+      currency: 'SAR',
+      partyId: party,
+      lines: const [
+        CommerceIssueLine(description: 'خدمة', quantity: '1', unitMinor: 10000, isService: true),
+      ],
+      payments: [
+        CommerceIssuePayment(accountId: till, originalMinor: 10000, paymentCurrency: 'SAR'),
+      ],
+    ))['id'] as String;
+    await a.ledger.move(a.access, commandId: _id(), accountId: till, amountMinor: 10000, withdraw: true);
+    await relay.sync([a, b]);
+    await relay.sync([a, b]);
+    expect(await b.balance(till), 0);
+    final item = ((await b.ledger.commerceInvoice(b.access, BusinessInvoiceKind.sale, invoice))!['items'] as List)
+        .single['id'] as String;
+    await b.ledger.confirmCommerceReturn(
+      b.access,
+      commandId: _id(),
+      kind: BusinessInvoiceKind.sale,
+      invoiceId: invoice,
+      lines: [CommerceReturnLine(itemId: item, quantity: '1')],
+      refundAccountId: till,
+      expectedRefundMinor: 10000,
+      allowNegative: true,
+    );
+    expect(await b.balance(till), -10000);
+    await relay.sync([a, b]);
+    await relay.sync([a, b]);
+    for (final d in [a, b]) {
+      expect(await d.balance(till), -10000, reason: 'till on ${d.replica}');
+      expect(await d.db.syncNotices(), isEmpty);
+    }
+  });
+
   test('the same cash withdrawn on two devices: the first one stays', () async {
     final a = await device('أحمد');
     final b = await device('سالم');

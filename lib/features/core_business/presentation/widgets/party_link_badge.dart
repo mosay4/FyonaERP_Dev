@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/theme/app_colors.dart';
 import '../../data/local_directory/directory_party.dart';
+import '../../data/local_directory/directory_scope.dart' show DirectoryPartyKind;
 import '../providers/business_party_sharing_provider.dart';
 
 enum PartyLinkState { none, pending, rejected, linked }
@@ -16,17 +17,24 @@ PartyLinkState partyLinkState(String? status) => switch (status) {
 
 /// A small elegant pill. [onWhite] is false on the red identity card.
 class PartyLinkChip extends StatelessWidget {
-  const PartyLinkChip(this.state, {super.key, this.arabic = true, this.onDark = false, this.showNone = false});
+  const PartyLinkChip(this.state, {super.key, this.arabic = true, this.onDark = false, this.showNone = false, this.activeLabel = false});
 
   final PartyLinkState state;
   final bool arabic;
   final bool onDark;
   final bool showNone;
+  /// Lists say «نشط» for a linked party (owner 07-12).
+  final bool activeLabel;
 
   @override
   Widget build(BuildContext context) {
     final (IconData icon, String ar, String en, Color color) = switch (state) {
-      PartyLinkState.linked => (Icons.link_rounded, 'مرتبط', 'Linked', const Color(0xFF1B9E5A)),
+      PartyLinkState.linked => (
+          Icons.link_rounded,
+          activeLabel ? 'نشط' : 'مرتبط',
+          activeLabel ? 'Active' : 'Linked',
+          const Color(0xFF1B9E5A),
+        ),
       PartyLinkState.pending => (Icons.schedule_rounded, 'قيد الانتظار', 'Pending', const Color(0xFFE08A00)),
       PartyLinkState.rejected => (Icons.block_rounded, 'مرفوضة', 'Declined', AppColors.danger),
       PartyLinkState.none => (Icons.link_off_rounded, 'غير مرتبط', 'Not linked', Colors.blueGrey),
@@ -59,10 +67,16 @@ class PartyLinkChip extends StatelessWidget {
 /// List badge for a device-ledger party; nothing for other parties. Reads
 /// the locally cached state and re-reads it whenever the sharing service
 /// records a new status.
+///
+/// Owner 07-12: in the lists ONE tag tells the state — «قيد الانتظار»
+/// (nothing to press: the request already waits for an answer), «نشط», or,
+/// when not linked, a «دعوة العميل/المورد» tag that opens the invitation
+/// ([onInvite], null without the edit permission).
 class PartyLinkBadge extends ConsumerStatefulWidget {
-  const PartyLinkBadge(this.party, {super.key});
+  const PartyLinkBadge(this.party, {super.key, this.onInvite});
 
   final DirectoryPartyReference? party;
+  final VoidCallback? onInvite;
 
   @override
   ConsumerState<PartyLinkBadge> createState() => _PartyLinkBadgeState();
@@ -96,9 +110,74 @@ class _PartyLinkBadgeState extends ConsumerState<PartyLinkBadge> {
       _revision = revision;
       Future.microtask(() => _read(p, key));
     }
-    return PartyLinkChip(
-      partyLinkState(_status),
-      arabic: Localizations.localeOf(context).languageCode == 'ar',
+    final arabic = Localizations.localeOf(context).languageCode == 'ar';
+    final state = partyLinkState(_status);
+    if (widget.onInvite == null) {
+      return PartyLinkChip(state, arabic: arabic);
+    }
+    if (_status == null) return const SizedBox.shrink();
+    if (state == PartyLinkState.none || state == PartyLinkState.rejected) {
+      return PartyInviteChip(
+        supplier: p.kind == DirectoryPartyKind.supplier,
+        arabic: arabic,
+        onTap: widget.onInvite!,
+      );
+    }
+    return PartyLinkChip(state, arabic: arabic, activeLabel: true);
+  }
+}
+
+/// «دعوة العميل» / «دعوة المورد»: the same pill as the state tags, tappable.
+class PartyInviteChip extends StatelessWidget {
+  const PartyInviteChip({
+    super.key,
+    required this.supplier,
+    required this.arabic,
+    required this.onTap,
+  });
+
+  final bool supplier;
+  final bool arabic;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    const color = AppColors.primary;
+    final label = arabic
+        ? (supplier ? 'دعوة المورد' : 'دعوة العميل')
+        : (supplier ? 'Invite supplier' : 'Invite customer');
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        key: const Key('party-link-invite'),
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(20),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+          decoration: BoxDecoration(
+            color: color.withAlpha(20),
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: color.withAlpha(80)),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.person_add_alt_1_rounded, size: 13, color: color),
+              const SizedBox(width: 4),
+              Text(
+                label,
+                style: const TextStyle(
+                  fontFamily: 'Cairo',
+                  fontSize: 10.5,
+                  height: 1.4,
+                  fontWeight: FontWeight.w700,
+                  color: color,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }
