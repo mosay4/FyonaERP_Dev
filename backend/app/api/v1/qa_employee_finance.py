@@ -180,8 +180,11 @@ async def self_finance(
             "branch_ids": [str(branch.id)], "branches": [{"id": str(branch.id), "name": branch.name}],
         },
         # Nothing published yet (new employee, owner device not synced yet):
-        # an empty salary/debts view, never «no permission» (owner 06-12).
-        "finance": finance.finance_view(records or [], employee, organization, branch),
+        # an empty read-only view, never «no permission» (owner 07-12). A
+        # publication for an older grant (permissions just changed) stays
+        # withheld until the merchant's device publishes the current one.
+        "finance": (finance.finance_view(records or [], employee, organization, branch)
+                    if records is not None or published is None else None),
     })
     response.headers["Cache-Control"] = "no-store"
     return response

@@ -533,14 +533,15 @@ void main() {
       await tester.pumpWidget(app(reopened, router));
       await until(find.text('متجر الاختبار'));
       await tester.tap(find.text('متجر الاختبار'));
-      await until(find.text('راتبي'));
-      await tester.tap(find.text('راتبي'));
+      // The workspace page slides in; tap once the tile is on screen.
+      await until(find.text('راتبي').hitTestable());
+      await tester.tap(find.text('راتبي').hitTestable());
       await until(find.textContaining(payment));
       expect(find.text('صرف راتب'), findsNothing);
       Navigator.of(tester.element(find.text('رواتبي'))).pop();
       await tester.pumpAndSettle();
-      await until(find.text('ديوني'));
-      await tester.tap(find.text('ديوني'));
+      await until(find.text('ديوني').hitTestable());
+      await tester.tap(find.text('ديوني').hitTestable());
       await until(find.textContaining(debt));
       expect(find.text('إنشاء دين جديد'), findsNothing);
       await tester.tap(find.textContaining(debt));

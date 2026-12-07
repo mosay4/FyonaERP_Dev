@@ -243,7 +243,11 @@ async def test_employee_device_copy_is_private_versioned_and_has_no_writer(engin
         identity[:] = colleague, sessions[colleague]
         assert (await client.get(f"{prefix}/me", headers=staff_headers)).status_code == 403
         own = await select_token(colleague, branch)
-        assert (await client.get(f"{prefix}/me", headers={"X-Branch-Token": own})).json()["data"]["finance"] is None
+        # Owner 07-12: nothing published yet → an empty read-only view of
+        # the employee's own file (never «no permission»), and nothing else.
+        unpublished = (await client.get(f"{prefix}/me", headers={"X-Branch-Token": own})).json()["data"]["finance"]
+        assert unpublished["salary"] == [] and unpublished["debts"] == [] and unpublished["balances"] == {}
+        assert unpublished["employee_id"] != str(file)
 
         identity[:] = staff, sessions[staff]
         async with maker.begin() as db:
