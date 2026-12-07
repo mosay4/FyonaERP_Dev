@@ -198,9 +198,11 @@ class WebCheckout(PaymentService):
             return {}
 
     async def set_auto_renew_consent(self, payment: StripePayment, consent: bool) -> None:
-        """The payer's own tick on the card form, recorded before the card is
-        confirmed. Nothing is charged or scheduled here."""
+        """The payer's own answer on the sheet shown after the payment is
+        paid (the switch is on; they may turn it off before «موافق»).
+        Recording charges and schedules nothing."""
         meta = self._meta(payment)
+        meta["auto_renew_answered"] = True
         if consent:
             meta["auto_renew_consent"] = True
             meta["auto_renew_consent_at"] = _now().isoformat()

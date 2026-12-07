@@ -256,11 +256,16 @@ async def _pay(world, provider, who: str, key: str, *, consent):
     r = await _intent(world, token, plan["id"])
     assert r.status_code == 200, r.text
     pid = r.json()["payment_intent"]
-    if consent is not None:
-        c = await world["http"].post(f"{API}/web-billing/auto-renew", headers=h,
-                                     json={"payment_intent": pid, "consent": consent})
-        assert c.status_code == 200, c.text
     provider.intents[pid].status = "succeeded"
+    first = await world["http"].get(f"{API}/web-billing/payment", params={"payment_intent": pid}, headers=h)
+    assert first.json()["status"] == "paid" and first.json()["renew_ask"] is True, first.text
+    assert first.json()["auto_renew"] is None
+    if consent is not None:
+        # The sheet's «موافق», pressed several times at once.
+        answers = await asyncio.gather(*(world["http"].post(
+            f"{API}/web-billing/auto-renew", headers=h,
+            json={"payment_intent": pid, "consent": consent}) for _ in range(4)))
+        assert all(a.status_code == 200 for a in answers), [a.text for a in answers]
     return pid, h
 
 
@@ -286,7 +291,7 @@ async def test_auto_renew_only_after_consent_and_only_once(world, provider, monk
     final = await world["http"].get(f"{API}/web-billing/payment", params={"payment_intent": pid}, headers=h)
     body = final.json()
     assert final.status_code == 200 and body["status"] == "paid", final.text
-    assert body["auto_renew"] == "on"
+    assert body["auto_renew"] == "on" and body["renew_ask"] is False
     inv = body["invoice"]
     assert inv and inv["number"] and inv["end"] and inv["amount"] > 0 and inv["plan"]
     if calls.count(pid) != 1:
@@ -299,6 +304,12 @@ async def test_auto_renew_only_after_consent_and_only_once(world, provider, monk
     r = await world["http"].get(f"{API}/web-billing/payment", params={"payment_intent": pid2}, headers=h2)
     assert r.json()["status"] == "paid" and r.json()["auto_renew"] is None and r.json()["invoice"]
     assert calls == []
+    # Switch turned off, then «موافق»: never bound, and not asked again.
+    off = await world["http"].post(f"{API}/web-billing/auto-renew", headers=h2,
+                                   json={"payment_intent": pid2, "consent": False})
+    assert off.status_code == 200 and off.json()["auto_renew"] is None
+    r = await world["http"].get(f"{API}/web-billing/payment", params={"payment_intent": pid2}, headers=h2)
+    assert r.json()["renew_ask"] is False and r.json()["auto_renew"] is None and calls == []
 
     # Another number's token cannot tick the box on this payment.
     x = await world["http"].post(f"{API}/web-billing/auto-renew", headers=h2,

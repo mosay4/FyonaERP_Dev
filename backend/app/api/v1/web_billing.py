@@ -448,8 +448,9 @@ async def checkout(body: CheckoutIn, authorization: Optional[str] = Header(None)
 @router.post("/auto-renew")
 async def auto_renew(body: AutoRenewIn, authorization: Optional[str] = Header(None),
                      db: AsyncSession = Depends(get_db)):
-    """The payer's choice «renew automatically», for one open payment of the
-    signed-in account. Recorded only; the card is bound after it is paid."""
+    """The payer's answer to «renew automatically», asked after the payment
+    is paid. With consent the card that paid is bound to the renewal now
+    (first charge at the end of the paid period)."""
     subject = await _subject(db, authorization)
     await _checkout_limiter.check(subject.key)
     if subject.user is None:
@@ -461,8 +462,17 @@ async def auto_renew(body: AutoRenewIn, authorization: Optional[str] = Header(No
     if row is None or row.status not in ("pending", "paid"):
         raise HTTPException(status_code=404, detail={"code": "payment_not_found"})
     service = WebCheckout(db)
+    row_id = row.id
     await service.set_auto_renew_consent(row, bool(body.consent))
-    return {"consent": bool(body.consent)}
+    state = None
+    if body.consent:
+        row = await db.get(StripePayment, row_id)
+        try:
+            state = await service.apply_auto_renew(row)
+        except Exception as exc:  # noqa: BLE001 - the plan is active either way
+            logger.warning("web_auto_renew_failed", error=str(exc))
+            state = "failed"
+    return {"consent": bool(body.consent), "auto_renew": state}
 
 
 @router.get("/payment")
@@ -510,6 +520,7 @@ async def payment_status(session_id: Optional[str] = Query(None, min_length=8, m
         except Exception as exc:  # noqa: BLE001 - the webhook still activates
             logger.warning("web_billing_confirm_failed", error=str(exc))
     renew = invoice = None
+    ask = False
     if row.status == "paid":
         row_id = row.id
         try:
@@ -518,6 +529,8 @@ async def payment_status(session_id: Optional[str] = Query(None, min_length=8, m
             logger.warning("web_auto_renew_failed", error=str(exc))
         row = await db.get(StripePayment, row_id)
         invoice = await service.invoice_for_payment(row)
+        # Asked once, after the payment is really paid (owner 07-12).
+        ask = not service._meta(row).get("auto_renew_answered")
     return {"status": row.status, "plan_name": row.plan_name, "amount": row.amount,
             "currency": row.currency, "prepaid": False, "invoice": invoice,
-            "auto_renew": renew, **await _state(db, subject)}
+            "auto_renew": renew, "renew_ask": ask, **await _state(db, subject)}
