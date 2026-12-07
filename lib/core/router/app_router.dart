@@ -2176,6 +2176,19 @@ class _MainShellState extends ConsumerState<MainShell>
             readOnly: route.uri.queryParameters['ro'] == '1') &&
         ref.read(employeeDeviceSelectionProvider) != null) return;
       if (live.startsWith('/subscription')) return;
+    // Owner 07-12: an employee who entered a merchant's store was sent back
+    // to Personal by this check — their own (Personal-only) plan has no
+    // Business. Inside a merchant's workspace the merchant's subscription
+    // counts (MerchantWorkspaceGate), exactly as in the router redirect.
+    if (shouldUseInvitedWorkspaceAccess(
+      section: live.startsWith('/personal') ? 'personal' : 'business',
+      isSetupRoute: live == '/business-setup',
+      workspaceOrganizationId: BranchScope.organizationId,
+      userOrganizationId: user.organizationId,
+      hasMembership: BranchScope.hasMembership,
+    )) {
+      return;
+    }
     try {
       final snapshot = await ref.refresh(subscriptionStatusProvider.future);
       if (!mounted) return;

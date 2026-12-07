@@ -486,7 +486,8 @@ class FcmService {
         body: body,
       );
       try {
-        if (!await NotificationService.tryClaimTrayKey(trayKey)) return;
+        if (!await NotificationService.tryClaimTrayKey(trayKey,
+            window: NotificationService.pushDedupWindow)) return;
       } catch (_) {}
       try {
         await _ref

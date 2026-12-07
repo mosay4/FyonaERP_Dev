@@ -98,10 +98,24 @@ class NotificationService {
   /// Atomically claims a tray slot for [key]: true = newly claimed (caller
   /// MUST show), false = already shown (caller MUST skip). Fail-open on
   /// storage errors (better a rare duplicate than a lost notification).
-  static Future<bool> tryClaimTrayKey(String key) async {
+  ///
+  /// [window]: push/poll events (owner 07-12, Android «not every
+  /// notification shows»): the claim only blocks the same event for this
+  /// long. A redelivery or the bridge+poll pair lands within it; a NEW event
+  /// that happens to carry the same text later (a second «تم» chat reply,
+  /// a repeated reminder) is shown again. Without a window (daily product
+  /// alerts, Sara) the claim is permanent, as before.
+  static Future<bool> tryClaimTrayKey(String key, {Duration? window}) async {
     try {
       if (key.trim().isEmpty) return true;
+      if (window != null) return _claimWindowed(key, window);
       final prefs = await SharedPreferences.getInstance();
+      // The background push handler runs in its own isolate and writes its
+      // claim there: re-read the file, never this isolate's stale cache
+      // (otherwise the same event painted again — owner 07-12).
+      try {
+        await prefs.reload();
+      } catch (_) {}
       final seen = prefs.getStringList(_seenEventsPrefsKey) ?? <String>[];
       if (seen.contains(key)) return false;
       seen.add(key);
@@ -115,14 +129,46 @@ class NotificationService {
     }
   }
 
+  static const String _stamp = '\u0001';
+
+  static Future<bool> _claimWindowed(String key, Duration window) async {
+    final prefs = await SharedPreferences.getInstance();
+    try {
+      await prefs.reload();
+    } catch (_) {}
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final seen = prefs.getStringList(_seenEventsPrefsKey) ?? <String>[];
+    final prefix = '$key$_stamp';
+    for (final entry in seen) {
+      if (!entry.startsWith(prefix)) continue;
+      final at = int.tryParse(entry.substring(prefix.length)) ?? 0;
+      if (now - at < window.inMilliseconds) return false;
+    }
+    seen.removeWhere((entry) => entry.startsWith(prefix));
+    seen.add('$prefix$now');
+    while (seen.length > _seenEventsMax) {
+      seen.removeAt(0);
+    }
+    await prefs.setStringList(_seenEventsPrefsKey, seen);
+    return true;
+  }
+
+  /// Push and server-poll copies of one event arrive within this window.
+  static const Duration pushDedupWindow = Duration(minutes: 5);
+
   /// Releases a claim when the show itself failed, so a later path (e.g.
   /// the server poll) can still deliver the event. Never throws.
   static Future<void> releaseTrayKey(String key) async {
     try {
       if (key.trim().isEmpty) return;
       final prefs = await SharedPreferences.getInstance();
+      try {
+        await prefs.reload();
+      } catch (_) {}
       final seen = prefs.getStringList(_seenEventsPrefsKey) ?? <String>[];
-      if (seen.remove(key)) {
+      final before = seen.length;
+      seen.removeWhere((entry) => entry == key || entry.startsWith('$key$_stamp'));
+      if (seen.length != before) {
         await prefs.setStringList(_seenEventsPrefsKey, seen);
       }
     } catch (_) {}
@@ -696,7 +742,7 @@ class NotificationService {
       try {
         await prefs.setString(ownerKey, scope);
       } catch (_) {}
-      if (!await tryClaimTrayKey(trayKey)) {
+      if (!await tryClaimTrayKey(trayKey, window: pushDedupWindow)) {
         // The server push already painted this activation's welcome.
         try {
           await prefs.setBool('sub_welcome_$scope', true);
@@ -769,8 +815,12 @@ class NotificationService {
 
   // ── Server polling (in-app notifications) ──
 
+  DateTime? _lastPollAt;
+  Duration _pollInterval = const Duration(seconds: 60);
+
   void startPolling({Duration interval = const Duration(seconds: 60)}) {
     stopPolling();
+    _pollInterval = interval;
     _pollTimer = Timer.periodic(interval, (_) {
       _pollUnread();
       _refreshSubscriptionSnapshot();
@@ -820,7 +870,17 @@ class NotificationService {
       // The first read only sets the baseline; after it, ANY new row buzzes
       // (it used to need a non-zero previous count: a user with no unread
       // rows never got the first notice on the device).
-      if (_polledOnce && count > _lastUnread) {
+      // Owner 07-12 (iPhone: one employment invite shown twice): a gap
+      // longer than two poll ticks means the app was in the background or
+      // closed. The system already showed the push for rows that came in
+      // meanwhile — this poll only takes a new baseline instead of showing
+      // them again. Rows that arrive while the app is open still buzz here
+      // (the backstop when a push is lost).
+      final now = DateTime.now();
+      final last = _lastPollAt;
+      _lastPollAt = now;
+      final resumed = last != null && now.difference(last) > _pollInterval * 2;
+      if (_polledOnce && !resumed && count > _lastUnread) {
         _notifyLatest();
       }
       _polledOnce = true;
@@ -888,7 +948,7 @@ class NotificationService {
           body: rowBody,
         );
         try {
-          if (!await tryClaimTrayKey(trayKey)) {
+          if (!await tryClaimTrayKey(trayKey, window: pushDedupWindow)) {
             await _recordLastSeenId(notifId);
             return;
           }

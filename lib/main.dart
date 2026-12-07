@@ -110,7 +110,8 @@ Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
       body: body,
     );
     try {
-      if (!await NotificationService.tryClaimTrayKey(key)) return;
+      if (!await NotificationService.tryClaimTrayKey(key,
+          window: NotificationService.pushDedupWindow)) return;
     } catch (_) {}
     // OS-rendered path: system tray already owns this notification —
     // do NOT call plugin.show (that would duplicate it). Bridge marker

@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../../../core/localization/app_localizations.dart';
 import '../../data/local_commerce/all_branches_commerce.dart';
+import '../widgets/party_link_badge.dart';
 import '../widgets/all_branches_party_sheet.dart';
 import '../../../../core/network/api_exceptions.dart';
 import '../../../../shared/widgets/styled_snack.dart';
@@ -594,6 +595,18 @@ class _CustomerCard extends ConsumerWidget {
     }
     // Reference 2 (Post-entry): compact row — letter avatar + person icon +
     // name + chevron. No phone, no balance in the list.
+    // Owner 07-12: each card carries its tracking state (pending / declined
+    // / linked) — in customers, suppliers and the debts lists.
+    DirectoryPartyReference? linkRef;
+    if (directoryAccess != null && customer['members'] is! List) {
+      try {
+        linkRef = DirectoryPartyReference(
+          scope: directoryAccess!, kind: DirectoryPartyKind.customer, id: id,
+        );
+      } on DirectoryAccessDenied {
+        linkRef = null;
+      }
+    }
     if (cardDebtsContext) {
       return InkWell(
         borderRadius: BorderRadius.circular(14),
@@ -648,6 +661,7 @@ class _CustomerCard extends ConsumerWidget {
                   ],
                 ),
               ),
+              PartyLinkBadge(linkRef),
               const SizedBox(width: 8),
               if (selecting)
                 Icon(
@@ -709,6 +723,7 @@ class _CustomerCard extends ConsumerWidget {
                 ],
               ),
             ),
+            PartyLinkBadge(linkRef),
             if (!BranchScope.readOnly && ref.watch(employeeCanProvider('customers.edit')))
               IconButton(
                 tooltip: AppLocalizations.of(

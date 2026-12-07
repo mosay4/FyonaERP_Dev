@@ -340,9 +340,23 @@ async def list_employees(org_id: str = Depends(get_current_org_id),
         BranchMember.organization_id == org,
         BranchMember.user_id.in_([ws.linked_user_id for _, ws, _ in rows if ws and ws.linked_user_id])
     ))).scalars().all()}
+    # Owner 07-12: the merchant sees each invitation's state on the list
+    # (pending / accepted / rejected → re-invite), not only «linked».
+    latest = {}
+    for inv in (await db.execute(select(EmployeeInvitation).where(
+            EmployeeInvitation.organization_id == org,
+            EmployeeInvitation.employee_id.in_([e.id for e, _, _ in rows]),
+    ).order_by(EmployeeInvitation.created_at.asc()))).scalars().all():
+        latest[inv.employee_id] = inv
     result = []
     for employee, workspace, user in rows:
         entry = _employee_dict(employee, workspace, user)
+        inv = latest.get(employee.id)
+        entry['invitation'] = None if inv is None else {
+            'id': str(inv.id), 'status': inv.status,
+            'created_at': inv.created_at.isoformat() if inv.created_at else None,
+            'responded_at': inv.responded_at.isoformat() if inv.responded_at else None,
+        }
         ids = _employee_branch_ids(workspace,
             members.get(workspace.linked_user_id) if workspace else None, branches)
         assigned = set(ids)
@@ -584,6 +598,9 @@ async def _invitation_view(db: AsyncSession, inv: EmployeeInvitation,
         'merchant': {'id': str(merchant.id) if merchant else None,
                      'name': identity['name'],
                      'phone': identity['phone'] or (merchant.phone if merchant else None),
+                     # Owner 07-12: the employee's store page shows the
+                     # merchant's special number.
+                     'public_code': merchant.public_code if merchant else None,
                      'photo_url': identity['photo_url']},
         'branches': allowed,
         'salary': float(emp.salary or 0),

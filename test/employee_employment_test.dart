@@ -149,7 +149,8 @@ void main() {
     await tester.tap(find.text('أوافق'));
     await tester.pumpAndSettle();
     expect(find.byType(EmployerWorkspacePage), findsOneWidget);
-    expect(find.byType(OutlinedButton), findsNWidgets(2));
+    expect(find.byKey(const Key('workspace-linked')), findsOneWidget);
+    expect(find.byKey(const Key('workspace-enter-store')), findsOneWidget);
     expect(find.text('راتبي'), findsOneWidget);
     expect(find.text('ديوني'), findsOneWidget);
     await tester.tap(find.text('راتبي'));

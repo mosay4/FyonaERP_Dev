@@ -1230,14 +1230,22 @@ void main() {
               )
               .hitTestable(),
         );
-        final invite = find.descendant(
-          of: find.byType(PartyDetailPage),
-          matching: find.text(AppLocalizations.t('merchantInviteBtn')),
-        );
-        await see(invite.hitTestable());
-        await tester.tap(invite.hitTestable());
+        // Owner 07-12: a pending invitation shows its state, not a second
+        // invite button.
         await see(
-          find.text(AppLocalizations.t('merchantInvitePendingCustomer')),
+          find
+              .descendant(
+                of: find.byType(PartyDetailPage),
+                matching: find.byKey(const Key('party-link-pending')),
+              )
+              .hitTestable(),
+        );
+        expect(
+          find.descendant(
+            of: find.byType(PartyDetailPage),
+            matching: find.byKey(const Key('party-link-action')),
+          ),
+          findsNothing,
         );
         expect(lab.attempted, isEmpty);
         expect(tester.takeException(), isNull);

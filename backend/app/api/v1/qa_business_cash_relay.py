@@ -73,10 +73,13 @@ async def _live_access(db, scope, user_id, session_id, claims):
     user = await lock_live_user(db, user_id, session_id)
     branch = await db.get(Branch, branch_id, with_for_update={"read": True}, populate_existing=True)
     if not user or not branch or branch.organization_id != org_id \
-            or branch.is_default or not branch.is_active or branch.is_archived:
+            or not branch.is_active or branch.is_archived:
         raise _deny()
     require_merchant_subscription(await db.get(Organization, org_id, populate_existing=True))
-    owner = await db.scalar(text(f"""
+    from app.core import business_local_mode
+    # A device-ledger Business opened as a new account (any branch, the main
+    # one included) is not in the old per-branch registry (owner 06-12).
+    owner = await business_local_mode.ledger_owner(db, branch) if branch.is_default else await db.scalar(text(f"""
         SELECT u.id
         FROM {qa_business_ledger.SCOPE_TABLE} ledger
         JOIN public.fyona_qa_directory_scope directory
@@ -87,6 +90,8 @@ async def _live_access(db, scope, user_id, session_id, claims):
           AND u.email = ANY(CAST(:owners AS text[]))
         FOR SHARE OF ledger, directory, u
     """), {"org": org_id, "branch": branch_id, "owners": sorted(qa_directory.INVITES)})
+    if owner is None and not branch.is_default:
+        owner = await business_local_mode.ledger_owner(db, branch)
     if owner is None:
         raise _deny()
     if owner == user_id:

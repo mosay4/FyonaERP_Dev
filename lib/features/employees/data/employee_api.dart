@@ -65,9 +65,9 @@ class EmployeeApi {
 
   /// Tells the server, when online, what account linking and access control
   /// need about the employees recorded here (and learns who is linked).
-  Future<void> syncEmployeesWithServer() async {
+  Future<List<Map>> syncEmployeesWithServer() async {
     final local = _records();
-    if (local == null) return;
+    if (local == null) return const [];
     for (final row in await local.employeesForServer()) {
       final id = row['id'] as String;
       final body = {
@@ -92,7 +92,8 @@ class EmployeeApi {
       await local.markEmployeeServer(id);
     }
     final r = await _client.get('/employees');
-    for (final e in ((_data(r.data)['employees'] as List?) ?? const []).whereType<Map>()) {
+    final server = ((_data(r.data)['employees'] as List?) ?? const []).whereType<Map>().toList();
+    for (final e in server) {
       if (e['linked_user_id'] == null) continue;
       try {
         await local.markEmployeeServer(
@@ -103,13 +104,28 @@ class EmployeeApi {
         );
       } catch (_) {}
     }
+    return server;
   }
 
   Future<List<Map<String, dynamic>>> list() async {
     final local = _records();
     if (local != null) {
-      unawaited(syncEmployeesWithServer().catchError((_) {}));
-      return local.employees();
+      // The server knows each employment request's state (pending,
+      // rejected, accepted); the device list shows it (owner 07-12). Never
+      // waits long: offline the device list shows as it is.
+      List<Map> server = const [];
+      try {
+        server = await syncEmployeesWithServer().timeout(const Duration(seconds: 3));
+      } catch (_) {}
+      final byId = {for (final e in server) '${e['id']}': e};
+      return [
+        for (final row in await local.employees())
+          {
+            ...row,
+            if (byId['${row['id']}']?['invitation'] case final Map invitation)
+              'invitation': Map<String, dynamic>.from(invitation),
+          },
+      ];
     }
     final r = await _client.get('/employees');
     return ((_data(r.data)['employees'] as List?) ?? const [])
@@ -128,9 +144,33 @@ class EmployeeApi {
 
   Future<Map<String, dynamic>> create(Map<String, dynamic> body) async {
     final local = _records();
-    if (local != null && body['link_code'] == null) {
+    if (local != null && body['link_code'] != null) {
+      // Owner 07-12: an employee saved with a link number vanished from the
+      // list — it went to the server only, while the list of a device-ledger
+      // Business reads this device. It is recorded here first, then the
+      // server learns it and the employment request is sent.
+      final code = '${body['link_code']}';
+      final result = await local.createEmployee(Map.of(body)..remove('link_code'));
+      final id = '${(result['employee'] as Map)['id']}';
+      try {
+        final invitation = await invite(
+          id,
+          code,
+          {
+            for (final e in ((body['permissions'] as Map?) ?? const {}).entries)
+              '${e.key}': e.value == true,
+          },
+          branchIds: (body['branch_ids'] as List?)?.map((b) => '$b').toList(),
+        );
+        return {...result, 'invitation': invitation};
+      } catch (e) {
+        // The employee stays saved; the list offers «ربط الموظف» again.
+        return {...result, 'invitation': null, 'invite_error': EmployeeApi.message(e)};
+      }
+    }
+    if (local != null) {
       final result = await local.createEmployee(body);
-      unawaited(syncEmployeesWithServer().catchError((_) {}));
+      unawaited(syncEmployeesWithServer().catchError((_) => const <Map>[]));
       return result;
     }
     final r = await _client.post('/employees', data: body);
@@ -144,7 +184,7 @@ class EmployeeApi {
     final local = _records();
     if (local != null) {
       final result = await local.updateEmployee(id, body);
-      unawaited(syncEmployeesWithServer().catchError((_) {}));
+      unawaited(syncEmployeesWithServer().catchError((_) => const <Map>[]));
       return result;
     }
     final r = await _client.put('/employees/$id', data: body);
@@ -174,7 +214,7 @@ class EmployeeApi {
     final local = _records();
     if (local != null) {
       await local.removeEmployee(id);
-      unawaited(syncEmployeesWithServer().catchError((_) {}));
+      unawaited(syncEmployeesWithServer().catchError((_) => const <Map>[]));
       return;
     }
     await _client.delete('/employees/$id');

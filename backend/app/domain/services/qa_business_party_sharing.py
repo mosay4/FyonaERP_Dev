@@ -26,8 +26,7 @@ async def install(conn):
         CREATE TABLE IF NOT EXISTS {_SHARES} (
             id UUID PRIMARY KEY,
             organization_id UUID NOT NULL,
-            branch_id UUID NOT NULL
-              REFERENCES public.fyona_qa_business_ledger_scope (branch_id),
+            branch_id UUID NOT NULL REFERENCES public.branches (id),
             kind VARCHAR(10) NOT NULL CHECK (kind IN ('customer', 'supplier')),
             party_key UUID NOT NULL,
             publisher_session_id UUID,
@@ -37,6 +36,8 @@ async def install(conn):
             UNIQUE (branch_id, kind, party_key)
         )
     """))
+    from app.core.business_local_mode import retarget_branch_fk
+    await conn.execute(text(retarget_branch_fk(_SHARES, "fyona_qa_business_party_shares_branch_id_fkey")))
     # Historical QA rows may still be read/revoked but cannot silently adopt
     # an arbitrary session as publisher, even after a new consent.
     await conn.execute(text(f"""

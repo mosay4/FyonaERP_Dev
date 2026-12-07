@@ -54,11 +54,13 @@ void main() {
     expect(await svc().showSubscriptionWelcomeOnce(scopeKey: scope), isTrue);
     expect(paints, 1);
     // FCM bridge arrives afterwards with the server strings.
-    expect(await NotificationService.tryClaimTrayKey(fcmKey()), isFalse);
+    expect(await NotificationService.tryClaimTrayKey(fcmKey(),
+        window: NotificationService.pushDedupWindow), isFalse);
   });
 
   test('FCM first: the local greeting is suppressed (exactly one)', () async {
-    expect(await NotificationService.tryClaimTrayKey(fcmKey()), isTrue);
+    expect(await NotificationService.tryClaimTrayKey(fcmKey(),
+        window: NotificationService.pushDedupWindow), isTrue);
     final scope = NotificationService.welcomeScopeKey(userId: 'u1', isFree: true);
     expect(await svc().showSubscriptionWelcomeOnce(scopeKey: scope), isFalse);
     expect(paints, 0);
@@ -79,7 +81,8 @@ void main() {
     NotificationService.debugWelcomePainter = ({String? deepLink}) async => false;
     final scope = NotificationService.welcomeScopeKey(userId: 'u1', isFree: true);
     await svc().showSubscriptionWelcomeOnce(scopeKey: scope);
-    expect(await NotificationService.tryClaimTrayKey(fcmKey()), isTrue);
+    expect(await NotificationService.tryClaimTrayKey(fcmKey(),
+        window: NotificationService.pushDedupWindow), isTrue);
   });
 
   test('a second account on the same phone still gets its one welcome',
@@ -95,7 +98,8 @@ void main() {
         isTrue);
     expect(paints, 2);
     // ...and B's server push is then the duplicate, not a second welcome.
-    expect(await NotificationService.tryClaimTrayKey(fcmKey()), isFalse);
+    expect(await NotificationService.tryClaimTrayKey(fcmKey(),
+        window: NotificationService.pushDedupWindow), isFalse);
   });
 
   test('paid welcome uses the invoice deep link as its identity', () {

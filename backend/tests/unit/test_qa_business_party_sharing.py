@@ -266,3 +266,76 @@ async def test_invite_consent_publish_update_and_revoke(engine, monkeypatch, kin
                 "SELECT snapshot IS NOT NULL OR published_at IS NOT NULL "
                 "FROM public.fyona_qa_business_party_shares WHERE id = :id"
             ), {"id": row.party_id})
+
+
+@pytest.mark.asyncio
+async def test_a_new_account_merchant_invites_from_its_main_branch(engine, monkeypatch):
+    """Owner 06-12 (admin alert: ForeignKeyViolation on party_shares.branch_id,
+    «Internal server error» on invite): a merchant opened as a device-ledger
+    Business is not in the old per-branch registry. Its branches (the main
+    one included) are real branches; the invite is pending, not a 500. The
+    employee salary/debts publisher accepts the same owner."""
+    from app.core import business_local_mode
+    from app.domain.entities.sale_entities import Branch
+    from app.domain.services import qa_employee_finance as finance
+
+    email = f"new-{uuid4().hex[:20]}@example.test"
+    monkeypatch.setattr(qa_directory, "INVITES", frozenset({"someone-else@example.test"}))
+    monkeypatch.setattr(qa_business_ledger, "INVITES", frozenset({"someone-else@example.test"}))
+    monkeypatch.setenv("FYONA_QA_REMOTE", "1")
+    monkeypatch.setenv("FYONA_QA_LOCAL_NEW_ACCOUNTS_SINCE", "2000-01-01T00:00:00+00:00")
+    monkeypatch.setattr(api, "_push_after_commit", AsyncMock())
+    org, owner, _, main = await _seed(engine, email)
+    await qa_business_ledger.install(engine)
+    maker = async_sessionmaker(engine, expire_on_commit=False)
+    code = str(uuid4().int)[-6:]
+    target, personal_org, sid = uuid4(), uuid4(), uuid4()
+    async with maker.begin() as db:
+        section_entitlements.activate(await db.get(Organization, org), "business", days=2)
+        db.add(Organization(id=personal_org, name="Synthetic recipient org", slug=personal_org.hex))
+        await db.flush()
+        db.add(User(id=target, organization_id=personal_org, email=f"{target.hex}@example.test",
+                    role="owner", status="active", full_name="Synthetic partner", public_code=code))
+        section_entitlements.activate(await db.get(Organization, personal_org), "personal", days=2)
+        db.add(UserSession(id=sid, user_id=owner, refresh_token=f"fixture-{sid}",
+                           expires_at=datetime.now(timezone.utc) + timedelta(days=1), is_active=True))
+    app = FastAPI()
+    app.include_router(api.router, prefix="/api/v1")
+
+    async def fixture_session():
+        async with maker() as db:
+            yield db
+
+    app.dependency_overrides[get_db] = fixture_session
+    token = issue_scope_token(owner, org, main, False, qa_directory=True, qa_business_ledger=True)
+    merchant = {"Authorization": f"Bearer {create_access_token(str(owner), str(org), 'owner', str(sid))}",
+                "X-Branch-Token": token}
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="https://fixture.test") as http:
+        r = await http.post(f"/api/v1/business/party-sharing/customer/{uuid4()}/invite",
+                            headers=merchant, json={"code": code})
+        assert r.status_code == 200, r.text
+        assert r.json()["data"]["status"] == "pending"
+    async with maker() as db:
+        row = await db.get(Branch, main)
+        assert await business_local_mode.ledger_owner(db, row) == owner
+        assert await finance.registered_account(db, row) == owner
+
+
+@pytest.mark.asyncio
+async def test_an_existing_registry_branch_link_moves_to_real_branches(engine):
+    """The live QA database was created with branch_id → the old registry;
+    the start-up schema step moves it to public.branches, keeping rows."""
+    from app.core.business_local_mode import retarget_branch_fk
+
+    await qa_business_ledger.install(engine)
+    table = f"public.fixture_fk_{uuid4().hex[:8]}"
+    name = table.split(".")[1] + "_branch_id_fkey"
+    async with engine.begin() as conn:
+        await conn.execute(text(f"""CREATE TABLE {table} (branch_id UUID NOT NULL
+            REFERENCES public.fyona_qa_business_ledger_scope (branch_id))"""))
+        for _ in range(2):  # idempotent
+            await conn.execute(text(retarget_branch_fk(table, name)))
+        target = await conn.scalar(text(
+            "SELECT confrelid::regclass::text FROM pg_constraint WHERE conname = :n"), {"n": name})
+        await conn.execute(text(f"DROP TABLE {table}"))
+    assert target in ("branches", "public.branches")

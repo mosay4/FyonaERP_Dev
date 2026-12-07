@@ -3233,30 +3233,37 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
                         color: AppColors.danger)),
               ],
               const SizedBox(height: 20),
-              SizedBox(
-                height: 48,
-                child: FilledButton(
-                  key: confirmKey,
-                  style: FilledButton.styleFrom(
-                    backgroundColor: AppColors.danger,
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                  ),
-                  onPressed: busy ? null : onConfirm,
-                  child: busy
-                      ? const SizedBox(
-                          width: 20,
-                          height: 20,
-                          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                      : Text(confirm,
-                          style: const TextStyle(
-                              fontFamily: 'Cairo', fontWeight: FontWeight.w800)),
+              // Owner 07-12: «متابعة» was clipped (ب / م) — a fixed 48 px box
+              // with the theme's padding left Cairo's descenders no room. The
+              // button now grows with its text (at least 50 px).
+              FilledButton(
+                key: confirmKey,
+                style: FilledButton.styleFrom(
+                  backgroundColor: AppColors.danger,
+                  minimumSize: const Size.fromHeight(50),
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                 ),
+                onPressed: busy ? null : onConfirm,
+                child: busy
+                    ? const SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                    : Text(confirm,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                            fontFamily: 'Cairo',
+                            fontSize: R.fontSize(context, 15),
+                            height: 1.5,
+                            fontWeight: FontWeight.w800)),
               ),
               const SizedBox(height: 6),
               TextButton(
                 onPressed: busy ? null : onCancel,
+                style: TextButton.styleFrom(minimumSize: const Size.fromHeight(44)),
                 child: Text(l10n.translate('cancel'),
-                    style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.w700)),
+                    style: const TextStyle(fontFamily: 'Cairo', height: 1.5, fontWeight: FontWeight.w700)),
               ),
             ],
           ),

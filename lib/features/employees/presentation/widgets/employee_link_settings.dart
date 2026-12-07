@@ -1,3 +1,4 @@
+import '../../../../shared/widgets/link_lookup_result.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -9,7 +10,6 @@ import '../../data/employee_api.dart';
 import '../../data/employee_permissions.dart';
 import '../pages/employee_custom_permissions_page.dart';
 import '../providers/employee_providers.dart';
-import 'employee_avatar.dart';
 import '../../../../core/services/connectivity_service.dart'
     show connectivityServiceProvider;
 import '../../../../core/utils/country_phone_data.dart';
@@ -237,26 +237,11 @@ class _EmployeeLinkSettingsState extends ConsumerState<EmployeeLinkSettings> {
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              EmployeeAvatar(photo: user['photo_url'] as String?, size: 76),
-              const SizedBox(height: 12),
-              Text(
-                '${user['name'] ?? ''}',
-                textAlign: TextAlign.center,
-                style: const TextStyle(
-                  fontFamily: 'Cairo',
-                  fontSize: 18,
-                  fontWeight: FontWeight.w800,
-                ),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                query,
-                key: const ValueKey('lookup-identifier'),
-                textDirection: TextDirection.ltr,
-                style: TextStyle(
-                  fontFamily: 'Cairo',
-                  color: AppColors.textSecondary,
-                ),
+              LinkLookupResult(
+                name: '${user['name'] ?? ''}',
+                number: query,
+                byPhone: _byPhone,
+                arabic: _t('ar', 'en') == 'ar',
               ),
               const SizedBox(height: 14),
               Text(

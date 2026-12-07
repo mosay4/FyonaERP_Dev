@@ -1,3 +1,4 @@
+import '../../../../shared/widgets/link_lookup_result.dart';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -7,7 +8,6 @@ import 'package:dio/dio.dart';
 import '../../../../core/localization/app_localizations.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../shared/widgets/styled_snack.dart';
-import '../../../../shared/widgets/secure_image.dart';
 import '../../../personal/data/merchant_api.dart';
 import '../../../branches/data/branch_epoch.dart';
 import '../../../branches/data/branch_scope.dart';
@@ -523,30 +523,11 @@ class _TrackingDialogState extends ConsumerState<_TrackingDialog> {
                   ),
                 ),
               ] else ...[
-                if (_found!['avatar'] != null)
-                  Center(
-                    child: ClipOval(
-                      child: SecureImage(
-                        url: '${_found!['avatar']}',
-                        width: 64,
-                        height: 64,
-                      ),
-                    ),
-                  ),
-                Text(
-                  '${_found!['name'] ?? ''}',
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    fontFamily: 'Cairo',
-                    fontSize: 18,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  _phoneMode ? '+${_country.phoneCode} $_query' : _query,
-                  textDirection: TextDirection.ltr,
-                  textAlign: TextAlign.center,
+                LinkLookupResult(
+                  name: '${_found!['name'] ?? ''}',
+                  number: _phoneMode ? '+${_country.phoneCode} $_query' : _query,
+                  byPhone: _phoneMode,
+                  arabic: _ar,
                 ),
                 const SizedBox(height: 12),
                 Text(

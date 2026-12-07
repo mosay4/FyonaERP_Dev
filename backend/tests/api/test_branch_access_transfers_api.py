@@ -1840,3 +1840,26 @@ async def test_employee_workspace_link_permissions_salary_and_debt(
         r = await client.post(f'{API}/branches/select', headers=_h(emp_tok),
             json={'branch_id': str(main.id), 'organization_id': str(org.id)})
         assert r.status_code == 403, r.text
+
+
+async def test_employee_list_carries_the_latest_invitation_state(client, _session_factory):
+    """Owner 07-12: the merchant's list shows pending / rejected / accepted."""
+    from app.domain.entities.employee_workspace_entities import EmployeeInvitation
+    s = await _employee_access_scenario(_session_factory, full=True)
+    now = datetime.now(timezone.utc)
+    async with _session_factory() as db:
+        db.add(EmployeeInvitation(organization_id=s['org'].id, employee_id=s['emp'].id,
+            invited_user_id=s['worker'].id, invited_by=s['merchant'].id,
+            status='rejected', created_at=now + timedelta(hours=1), responded_at=now))
+        await db.commit()
+    rows = (await client.get(f'{API}/employees', headers=_h(s['owner_token']))).json()['data']['employees']
+    entry = next(r for r in rows if r['id'] == str(s['emp'].id))
+    assert entry['invitation']['status'] == 'rejected'
+    async with _session_factory() as db:
+        db.add(EmployeeInvitation(organization_id=s['org'].id, employee_id=s['emp'].id,
+            invited_user_id=s['worker'].id, invited_by=s['merchant'].id,
+            status='pending', created_at=now + timedelta(hours=2)))
+        await db.commit()
+    rows = (await client.get(f'{API}/employees', headers=_h(s['owner_token']))).json()['data']['employees']
+    entry = next(r for r in rows if r['id'] == str(s['emp'].id))
+    assert entry['invitation']['status'] == 'pending'

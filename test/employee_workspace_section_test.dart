@@ -589,6 +589,13 @@ void main() {
     expect(find.text('الفروع حقك'), findsNothing);
   });
 
+  testWidgets('personal-only employee gets no switch to Business, only the arrow', (tester) async {
+    // Owner 07-12: a merchant membership is not a Business plan.
+    await drawerHost(tester, route: '/personal');
+    expect(find.text('الانتقال إلى قسم الأعمال'), findsNothing);
+    expect(find.byIcon(Icons.keyboard_arrow_down_rounded), findsOneWidget);
+  });
+
   testWidgets('empty own organization without merchants has no switch arrow', (tester) async {
     await drawerHost(tester, route: '/personal', workspaces: [
       {...companies[1], 'branches': <Map<String, dynamic>>[]},
@@ -627,7 +634,7 @@ void main() {
     ),
   ]) {
     testWidgets(
-      'single merchant branch has no personal account entry for ${drawerUser.role}',
+      'single merchant branch lists the personal account for ${drawerUser.role}',
       (tester) async {
         await BranchScope.save(
           token: 'merchant-token',
@@ -657,9 +664,11 @@ void main() {
               find.byType(PopupMenuItem<String>),
             )
             .toList();
-        expect(rows.where((r) => r.value == '__personal__'), isEmpty);
+        // Owner 07-12: the arrow by the name lists the personal account
+        // first, then the merchant's branches.
+        expect(rows.first.value, 'personal|__main__');
         expect(rows.where((r) => r.value == 'merchant|__all__'), isEmpty);
-        expect(find.text('الحساب الشخصي'), findsNothing);
+        expect(find.text('الحساب الشخصي'), findsOneWidget);
         expect(find.text('العودة لحسابك الخاص'), findsNothing);
       },
     );

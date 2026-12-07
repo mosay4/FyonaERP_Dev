@@ -306,74 +306,29 @@ class _EmployeesPageState extends ConsumerState<EmployeesPage> {
                                   ),
                                 ],
                                 const SizedBox(height: 6),
-                                if (linked)
-                                  const Row(
-                                    children: [
-                                      Icon(
-                                        Icons.verified_rounded,
-                                        size: 13,
-                                        color: AppColors.success,
-                                      ),
-                                      SizedBox(width: 4),
-                                      Text(
-                                        'مربوط بالمتجر',
-                                        style: TextStyle(
-                                          fontFamily: 'Cairo',
-                                          fontSize: 9.5,
-                                          fontWeight: FontWeight.w700,
-                                          color: AppColors.success,
+                                // Owner 07-12: every employment request shows
+                                // its state — linked, waiting, or refused
+                                // (with «إعادة الدعوة»).
+                                _LinkState(
+                                  linked: linked,
+                                  invitation: '${(e['invitation'] as Map?)?['status'] ?? ''}',
+                                  canLink: !BranchScope.readOnly,
+                                  onLink: () async {
+                                    if (!await ensureBusinessOnline(context) ||
+                                        !context.mounted) {
+                                      return;
+                                    }
+                                    await Navigator.of(context).push(
+                                      MaterialPageRoute(
+                                        builder: (_) => EmployeeLinkPage(
+                                          employeeId: '${e['id']}',
+                                          employeeName: '${e['full_name'] ?? ''}',
                                         ),
                                       ),
-                                    ],
-                                  )
-                                else if (!BranchScope.readOnly)
-                                  Align(
-                                    alignment: Alignment.centerLeft,
-                                    child: OutlinedButton.icon(
-                                      onPressed: () async {
-                                        if (!await ensureBusinessOnline(
-                                              context,
-                                            ) ||
-                                            !context.mounted) {
-                                          return;
-                                        }
-                                        await Navigator.of(context).push(
-                                          MaterialPageRoute(
-                                            builder: (_) => EmployeeLinkPage(
-                                              employeeId: '${e['id']}',
-                                              employeeName:
-                                                  '${e['full_name'] ?? ''}',
-                                            ),
-                                          ),
-                                        );
-                                        ref.invalidate(employeesProvider);
-                                      },
-                                      icon: const Icon(
-                                        Icons.link_rounded,
-                                        size: 14,
-                                      ),
-                                      label: const Text(
-                                        'ربط الموظف',
-                                        style: TextStyle(
-                                          fontFamily: 'Cairo',
-                                          fontSize: 10,
-                                        ),
-                                      ),
-                                      style: OutlinedButton.styleFrom(
-                                        foregroundColor: AppColors.primary,
-                                        side: const BorderSide(
-                                          color: AppColors.primary,
-                                        ),
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 10,
-                                          vertical: 4,
-                                        ),
-                                        minimumSize: const Size(0, 28),
-                                        tapTargetSize:
-                                            MaterialTapTargetSize.shrinkWrap,
-                                      ),
-                                    ),
-                                  ),
+                                    );
+                                    ref.invalidate(employeesProvider);
+                                  },
+                                ),
                               ],
                             ),
                           ),
@@ -394,4 +349,84 @@ class _EmployeesPageState extends ConsumerState<EmployeesPage> {
     );
   }
 
+}
+
+class _LinkState extends StatelessWidget {
+  const _LinkState({
+    required this.linked,
+    required this.invitation,
+    required this.canLink,
+    required this.onLink,
+  });
+
+  final bool linked;
+  final String invitation;
+  final bool canLink;
+  final VoidCallback onLink;
+
+  Widget _chip(IconData icon, String text, Color color) => Container(
+    key: Key('employee-link-state-$text'),
+    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+    decoration: BoxDecoration(
+      color: color.withAlpha(20),
+      borderRadius: BorderRadius.circular(20),
+      border: Border.all(color: color.withAlpha(60)),
+    ),
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(icon, size: 12, color: color),
+        const SizedBox(width: 4),
+        Text(
+          text,
+          style: TextStyle(
+            fontFamily: 'Cairo',
+            fontSize: 9.5,
+            height: 1.4,
+            fontWeight: FontWeight.w700,
+            color: color,
+          ),
+        ),
+      ],
+    ),
+  );
+
+  Widget _button(String label, IconData icon) => OutlinedButton.icon(
+    onPressed: onLink,
+    icon: Icon(icon, size: 14),
+    label: Text(label, style: const TextStyle(fontFamily: 'Cairo', fontSize: 10, height: 1.4)),
+    style: OutlinedButton.styleFrom(
+      foregroundColor: AppColors.primary,
+      side: const BorderSide(color: AppColors.primary),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      minimumSize: const Size(0, 30),
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+    ),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    if (linked) {
+      return _chip(Icons.verified_rounded, 'مربوط بالمتجر', AppColors.success);
+    }
+    if (invitation == 'pending') {
+      return _chip(Icons.hourglass_top_rounded, 'قيد الانتظار', AppColors.warning);
+    }
+    if (invitation == 'rejected') {
+      return Wrap(
+        spacing: 8,
+        runSpacing: 6,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          _chip(Icons.block_rounded, 'تم رفض الطلب', AppColors.danger),
+          if (canLink) _button('إعادة الدعوة', Icons.refresh_rounded),
+        ],
+      );
+    }
+    if (!canLink) return const SizedBox.shrink();
+    return Align(
+      alignment: AlignmentDirectional.centerStart,
+      child: _button('ربط الموظف', Icons.link_rounded),
+    );
+  }
 }

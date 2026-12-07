@@ -61,4 +61,35 @@ void main() {
   test('empty key never suppresses', () async {
     expect(await NotificationService.tryClaimTrayKey('  '), isTrue);
   });
+
+  test('push events: same text blocked only inside the window (owner 07-12)',
+      () async {
+    final key = NotificationService.trayEventKey(
+        actionPayload: '/chat?link=1', title: 'Ali', body: 'ok');
+    const window = NotificationService.pushDedupWindow;
+    expect(await NotificationService.tryClaimTrayKey(key, window: window), isTrue);
+    // The bridge + poll / redelivery copy of the same event: skipped.
+    expect(await NotificationService.tryClaimTrayKey(key, window: window), isFalse);
+    // A NEW event with the same text after the window: shown again.
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+    expect(
+      await NotificationService.tryClaimTrayKey(key,
+          window: const Duration(milliseconds: 1)),
+      isTrue,
+    );
+  });
+
+  test('a legacy permanent entry never hides a new push event', () async {
+    final key = NotificationService.trayEventKey(
+        actionPayload: 'notifications', title: 'T', body: 'B');
+    SharedPreferences.setMockInitialValues({
+      'fcm_seen_tray_events_v1': [key],
+    });
+    expect(
+      await NotificationService.tryClaimTrayKey(key,
+          window: NotificationService.pushDedupWindow),
+      isTrue,
+    );
+  });
 }
+

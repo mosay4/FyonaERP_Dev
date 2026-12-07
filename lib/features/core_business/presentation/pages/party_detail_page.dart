@@ -2,6 +2,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:fyona_flutter/core/utils/document_number.dart';
 import '../../../employees/presentation/providers/employee_providers.dart';
+import '../widgets/party_link_badge.dart';
 import '../widgets/business_number_field.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -1269,34 +1270,57 @@ class _PartyDetailPageState extends ConsumerState<PartyDetailPage> {
               Expanded(child: col(contactLabel, contactValue, ltr: true)),
             ],
           ),
-          if (!linked &&
-              !BranchScope.readOnly &&
-              ref.watch(
-                employeeCanProvider(
-                  '${widget.isSupplier ? 'suppliers' : 'customers'}.edit',
-                ),
-              )) ...[
+          if (_hasLegacyTarget || widget.localParty != null) ...[
             const SizedBox(height: 12),
-            Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: OutlinedButton.icon(
-                onPressed: _invite,
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: Colors.white,
-                  side: const BorderSide(color: Colors.white70),
-                  minimumSize: const Size(0, 34),
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                // Owner 07-12: pending → waiting, declined → re-invite,
+                // accepted → linked, otherwise a link button.
+                PartyLinkChip(
+                  partyLinkState(status),
+                  arabic: Localizations.localeOf(context).languageCode == 'ar',
+                  onDark: true,
+                  showNone: true,
                 ),
-                icon: const Icon(Icons.person_add_alt_1, size: 16),
-                label: Text(
-                  l10n.translate('merchantInviteBtn'),
-                  style: const TextStyle(
-                    fontFamily: 'Cairo',
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
+                if (!linked &&
+                    status != 'pending' &&
+                    !BranchScope.readOnly &&
+                    ref.watch(
+                      employeeCanProvider(
+                        '${widget.isSupplier ? 'suppliers' : 'customers'}.edit',
+                      ),
+                    ))
+                  OutlinedButton.icon(
+                    key: const Key('party-link-action'),
+                    onPressed: _invite,
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: Colors.white,
+                      side: const BorderSide(color: Colors.white70),
+                      minimumSize: const Size(0, 34),
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                    ),
+                    icon: Icon(
+                      status == 'rejected' ? Icons.refresh_rounded : Icons.person_add_alt_1,
+                      size: 16,
+                    ),
+                    label: Text(
+                      status == 'rejected'
+                          ? (Localizations.localeOf(context).languageCode == 'ar'
+                              ? 'إعادة الدعوة'
+                              : 'Invite again')
+                          : l10n.translate('merchantInviteBtn'),
+                      style: const TextStyle(
+                        fontFamily: 'Cairo',
+                        fontSize: 12,
+                        height: 1.4,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
                   ),
-                ),
-              ),
+              ],
             ),
           ],
         ],

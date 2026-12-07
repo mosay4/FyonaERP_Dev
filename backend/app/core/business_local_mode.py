@@ -113,6 +113,26 @@ async def organization_enabled(db: AsyncSession, org_id: UUID) -> bool:
     return any(enabled_for(owner) for owner in owners)
 
 
+async def ledger_owner(db: AsyncSession, branch) -> UUID | None:
+    """The owner whose devices keep [branch]'s Business, for a whole-
+    organization local Business (any active branch, the main one included).
+
+    Owner 06-12: accounts opened as device-ledger Businesses are not in the
+    old per-branch registry; checks that only read the registry refused
+    them (debt-sharing invite 500, employee salary/debts «no permission»).
+    """
+    from app.domain.entities.auth_entities import User
+
+    if branch is None or not branch.is_active or branch.is_archived:
+        return None
+    owners = (await db.execute(select(User).where(
+        User.organization_id == branch.organization_id, User.role == "owner",
+        User.status == "active",
+    ).with_for_update(read=True))).scalars().all()
+    enabled = [owner.id for owner in owners if enabled_for(owner)]
+    return enabled[0] if len(enabled) == 1 else None
+
+
 async def member_branches(db: AsyncSession, user, org_id: UUID) -> list[str] | None:
     """Branches an active employee (branch member) may work in, or None."""
     from sqlalchemy import text
@@ -151,3 +171,18 @@ async def member_scope(db: AsyncSession, user, branch) -> dict[str, str] | None:
         return None
     names = await branch_names(db, branch.organization_id)
     return {b: names[b] for b in allowed if b in names}
+
+
+def retarget_branch_fk(table: str, constraint: str) -> str:
+    """Owner 06-12: the branch of a device-ledger Business is any real branch
+    (public.branches), not only a row of the old per-branch registry."""
+    return f"""
+        DO $$ BEGIN
+          IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname = '{constraint}'
+                     AND confrelid = 'public.fyona_qa_business_ledger_scope'::regclass) THEN
+            ALTER TABLE {table} DROP CONSTRAINT {constraint};
+            ALTER TABLE {table} ADD CONSTRAINT {constraint}
+              FOREIGN KEY (branch_id) REFERENCES public.branches (id) NOT VALID;
+          END IF;
+        END $$
+    """

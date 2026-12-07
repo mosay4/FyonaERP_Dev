@@ -34,10 +34,12 @@ async def available(db):
 async def install(conn):
     await conn.execute(text(f"""
         CREATE TABLE IF NOT EXISTS {PUBLISHERS} (
-          branch_id uuid PRIMARY KEY REFERENCES public.fyona_qa_business_ledger_scope(branch_id),
+          branch_id uuid PRIMARY KEY REFERENCES public.branches(id),
           session_id uuid NOT NULL
         )
     """))
+    from app.core.business_local_mode import retarget_branch_fk
+    await conn.execute(text(retarget_branch_fk(PUBLISHERS, "fyona_qa_employee_finance_publishers_branch_id_fkey")))
     await conn.execute(text(f"""
         CREATE TABLE IF NOT EXISTS {SNAPSHOTS} (
           branch_id uuid NOT NULL REFERENCES {PUBLISHERS}(branch_id),
@@ -52,10 +54,13 @@ async def install(conn):
 
 
 async def registered_account(db, branch):
+    from app.core import business_local_mode
     from app.core.qa_business_ledger import SCOPE_TABLE
-    if branch.is_default or branch.is_archived or not branch.is_active:
+    if branch.is_archived or not branch.is_active:
         return None
-    return await db.scalar(text(f"""
+    if branch.is_default:
+        return await business_local_mode.ledger_owner(db, branch)
+    registered = await db.scalar(text(f"""
         SELECT l.account_id FROM {SCOPE_TABLE} l
         JOIN public.fyona_qa_directory_scope d USING (organization_id, account_id, branch_id)
         JOIN public.users u ON u.id = l.account_id AND u.organization_id = l.organization_id
@@ -65,6 +70,7 @@ async def registered_account(db, branch):
         FOR SHARE OF l, d
     """), {"org": branch.organization_id, "branch": branch.id,
            "invites": sorted(qa_directory.INVITES)})
+    return registered if registered is not None else await business_local_mode.ledger_owner(db, branch)
 
 
 async def recipients(db, branch, *, user_id=None):

@@ -195,6 +195,7 @@ class _EmployeeFormBodyState extends ConsumerState<_EmployeeFormBody> {
         if (!_editing && _draft.code != null) 'link_code': _draft.code,
       };
       final api = ref.read(employeeApiProvider);
+      String? inviteError;
       if (_editing) {
         await api.update('${widget.initial['id']}', body);
         if (!_linked && _draft.code != null)
@@ -205,7 +206,8 @@ class _EmployeeFormBodyState extends ConsumerState<_EmployeeFormBody> {
             branchIds: _draft.branchIds,
           );
       } else {
-        await api.create(body);
+        final created = await api.create(body);
+        inviteError = created['invite_error'] as String?;
       }
       ref.invalidate(employeesProvider);
       final org = BranchScope.organizationId ??
@@ -216,12 +218,14 @@ class _EmployeeFormBodyState extends ConsumerState<_EmployeeFormBody> {
       if (!mounted) return;
       showFyonaSnack(
         context,
-        _editing
+        inviteError != null
+            ? 'تم حفظ الموظف، ولم يُرسل طلب الربط: $inviteError'
+            : _editing
             ? (!_linked && _draft.code != null
                 ? 'تم حفظ التعديلات وإرسال طلب الربط'
                 : 'تم حفظ التعديلات')
-            : 'تم حفظ الموظف',
-        success: true,
+            : (_draft.code != null ? 'تم حفظ الموظف وإرسال طلب الربط' : 'تم حفظ الموظف'),
+        success: inviteError == null,
       );
       context.pop();
     } catch (e) {

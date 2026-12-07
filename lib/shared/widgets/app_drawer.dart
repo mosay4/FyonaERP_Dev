@@ -1012,6 +1012,22 @@ class _AppDrawerState extends ConsumerState<AppDrawer> {
     final items = <PopupMenuEntry<String>>[];
     final user = ref.read(currentUserProvider) ?? widget.user;
     final ownOrganizationId = user?.organizationId ?? '__self__';
+    // Owner 07-12: inside a merchant's store the arrow by the name lists the
+    // employee's own personal account first, then the stores and branches.
+    final inMerchant = !widget.currentRoute.startsWith('/personal') &&
+        BranchScope.organizationId != null &&
+        BranchScope.organizationId != user?.organizationId;
+    if (inMerchant) {
+      items.add(
+        _branchMenuItem(
+          value: 'personal|__main__',
+          label: l10n.locale.languageCode == 'ar' ? 'الحساب الشخصي' : 'Personal account',
+          subtitle: '',
+          selected: false,
+          personal: true,
+        ),
+      );
+    }
     for (final memberSection in [false, true]) {
       final sectionCompanies = companies.where(
         (c) => (c['organization_id'] != ownOrganizationId) == memberSection,
@@ -1327,15 +1343,15 @@ class _AppDrawerState extends ConsumerState<AppDrawer> {
         ? ref.watch(businessNavigationStatusProvider).asData?.value
         : null;
     final companies = ref.watch(branchMenuAccessProvider).asData?.value;
-    final hasMerchant = _merchantDestinations(
-      companies,
-      user?.organizationId,
-    ).isNotEmpty;
     final isAdmin = user?.isPlatformAdmin ?? false;
     final canSwitch =
         isAdmin ||
         (isPersonal
-            ? hasMerchant || hasSectionAccess(businessStatus, 'business')
+            // Owner 07-12: «switch to Business» only for a Business or gold
+            // plan. An employee with a Personal plan reaches a merchant's
+            // store from the arrow by their name, never through here (that
+            // looked like free Business access).
+            ? hasSectionAccess(businessStatus, 'business')
             // Offline — or the server can't be reached right now — the
             // switch stays: each section opens from what the device saved.
             : (user != null &&

@@ -179,7 +179,9 @@ async def self_finance(
             "employee": {"id": str(employee.id), "full_name": employee.full_name},
             "branch_ids": [str(branch.id)], "branches": [{"id": str(branch.id), "name": branch.name}],
         },
-        "finance": None if records is None else finance.finance_view(records, employee, organization, branch),
+        # Nothing published yet (new employee, owner device not synced yet):
+        # an empty salary/debts view, never «no permission» (owner 06-12).
+        "finance": finance.finance_view(records or [], employee, organization, branch),
     })
     response.headers["Cache-Control"] = "no-store"
     return response
