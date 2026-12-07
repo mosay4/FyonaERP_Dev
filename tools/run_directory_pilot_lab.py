@@ -569,7 +569,8 @@ def main():
     if managed and stripe_env.is_file():
         for line in stripe_env.read_text().splitlines():
             name, _, value = line.partition("=")
-            if re.fullmatch(r"STRIPE_[A-Z_]+", name) and value:
+            # WEB_BILLING_*: the website checkout's own switches (card fields).
+            if re.fullmatch(r"STRIPE_[A-Z_]+|WEB_BILLING_[A-Z_]+", name) and value:
                 env[name] = value.strip()
         env.setdefault("HTTPS_PROXY", "http://127.0.0.1:18990")
         if env["HTTPS_PROXY"] == "http://127.0.0.1:1":
