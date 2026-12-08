@@ -15,9 +15,22 @@ Future<void> _createPartyLinkStates(DatabaseExecutor db) => db.execute('''
     party_id TEXT NOT NULL,
     status TEXT NOT NULL,
     updated_us INTEGER NOT NULL,
+    link_id TEXT,
     PRIMARY KEY (branch_id, kind, party_id)
   )
-''');
+''').then((_) => _addPartyLinkId(db));
+
+/// Owner 08-12: an employee with the chat permission saw no chat for a linked
+/// customer — only the state was synced, not the conversation. The link id
+/// (the conversation, never the opaque sharing key) now travels with it.
+Future<void> _addPartyLinkId(DatabaseExecutor db) async {
+  final cols = {
+    for (final c in await db.rawQuery('PRAGMA table_info($_partyLinkStates)')) c['name'],
+  };
+  if (!cols.contains('link_id')) {
+    await db.execute('ALTER TABLE $_partyLinkStates ADD COLUMN link_id TEXT');
+  }
+}
 
 Future<void> _createBusinessPartyShares(DatabaseExecutor db) => db.execute('''
   CREATE TABLE $_partyShares (
@@ -108,6 +121,9 @@ extension BusinessPartyShares on BusinessLedger {
         [json, snapshotHash, branch, opaqueKey, json, snapshotHash],
       );
       final state = '${status['status'] ?? ''}';
+      final linkId = state == 'accepted' && '${status['id'] ?? ''}'.isNotEmpty
+          ? '${status['id']}'
+          : null;
       if (state.isNotEmpty) {
         final row = (await db.query(
           _partyShares,
@@ -118,11 +134,11 @@ extension BusinessPartyShares on BusinessLedger {
         if (row != null) {
           final known = (await db.query(
             _partyLinkStates,
-            columns: ['status'],
+            columns: ['status', 'link_id'],
             where: 'branch_id = ? AND kind = ? AND party_id = ?',
             whereArgs: [branch, row['kind'], row['party_id']],
-          )).singleOrNull?['status'];
-          if (known != state) {
+          )).singleOrNull;
+          if (known?['status'] != state || known?['link_id'] != linkId) {
             await db.insert(
               _partyLinkStates,
               {
@@ -130,6 +146,7 @@ extension BusinessPartyShares on BusinessLedger {
                 'kind': row['kind'],
                 'party_id': row['party_id'],
                 'status': state,
+                'link_id': linkId,
                 'updated_us': DateTime.now().toUtc().microsecondsSinceEpoch,
               },
               conflictAlgorithm: ConflictAlgorithm.replace,
@@ -147,14 +164,20 @@ extension BusinessPartyShares on BusinessLedger {
   Future<String?> partyLinkState(
     BusinessLedgerAccess access,
     DirectoryPartyReference party,
+  ) async => (await partyLink(access, party))?['status'] as String?;
+
+  /// State and conversation id ({status, link_id}) of [party].
+  Future<Map<String, Object?>?> partyLink(
+    BusinessLedgerAccess access,
+    DirectoryPartyReference party,
   ) {
     party.requireScope(access.directory);
     return _directory._read((db) async => (await db.query(
           _partyLinkStates,
-          columns: ['status'],
+          columns: ['status', 'link_id'],
           where: 'branch_id = ? AND kind = ? AND party_id = ?',
           whereArgs: [party.scope.branchId, party.kind.name, party.id],
-        )).singleOrNull?['status'] as String?);
+        )).singleOrNull);
   }
 }
 

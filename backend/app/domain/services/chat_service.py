@@ -45,19 +45,54 @@ async def _link_for_participant(
     ).scalar_one_or_none()
     if link is None or link.status != "accepted":
         raise ValueError("المحادثة غير متاحة — الحساب غير مرتبط")
-    if user_id not in (link.external_user_id, link.invited_by):
+    if user_id not in (link.external_user_id, link.invited_by) and not await _is_staff(
+            db, link, user_id):
         raise ValueError("غير مصرح بهذه المحادثة")
     return link
 
 
-def _require_side(link: MerchantLink, user_id: UUID, side: Optional[str]) -> str:
+async def _is_staff(db: AsyncSession, link: MerchantLink, user_id: UUID) -> bool:
+    """Owner 08-12: an employee of the merchant with the chat permission (and
+    access to that customer / supplier) talks to the linked party on the
+    business's behalf — the party sees the business, as with the owner."""
+    from app.domain.entities.branch_entities import BranchMember
+    row = (await db.execute(select(BranchMember.permissions).where(
+        BranchMember.organization_id == link.merchant_org_id,
+        BranchMember.user_id == user_id,
+        BranchMember.status == "active",
+    ))).scalar_one_or_none()
+    if not row:
+        return False
+    try:
+        perms = json.loads(row) if isinstance(row, str) else dict(row)
+    except (TypeError, ValueError):
+        return False
+    group = "suppliers" if link.party_kind == "supplier" else "customers"
+    return perms.get("chat") is True and perms.get(group) is True
+
+
+async def _merchant_side(db: AsyncSession, link: MerchantLink, user_id: UUID) -> bool:
+    return user_id == link.invited_by or (
+        user_id != link.external_user_id and await _is_staff(db, link, user_id))
+
+
+async def _require_side(db: AsyncSession, link: MerchantLink, user_id: UUID,
+                        side: Optional[str]) -> str:
     if side not in ("merchant", "personal"):
         raise ValueError("جهة المحادثة غير محددة")
-    if side == "merchant" and user_id != link.invited_by:
+    if side == "merchant" and not await _merchant_side(db, link, user_id):
         raise ValueError("غير مصرح بهذه الجهة")
     if side == "personal" and user_id != link.external_user_id:
         raise ValueError("غير مصرح بهذه الجهة")
     return side
+
+
+def _inbound(link: MerchantLink, side: str, user_id: UUID):
+    """Messages addressed to this reader: the merchant side is the business
+    (owner or an employee) — what the party wrote; else this user's."""
+    if side == "merchant":
+        return ChatMessage.sender_side == "personal"
+    return ChatMessage.recipient_user_id == user_id
 
 
 async def _touch(db: AsyncSession, user_id: UUID) -> None:
@@ -87,7 +122,7 @@ async def set_active_conversation(
 ) -> None:
     link = await _link_for_participant(db, user_id, link_id)
     key = _active_key(link.merchant_org_id, user_id)
-    if side is not None: _require_side(link, user_id, side)
+    if side is not None: await _require_side(db, link, user_id, side)
     if active:
         await cache_set(key, json.dumps({"conversation_id": str(link.id),
                                         "seen_at": _now().timestamp(), 'side': side}), expire=30)
@@ -174,11 +209,11 @@ async def conversation_info(
     link = await _link_for_participant(db, user_id, link_id)
     if side is None:
         # Backward-compatible inference (only when the account is one side).
-        if user_id == link.invited_by and user_id != link.external_user_id:
+        if user_id != link.external_user_id and await _merchant_side(db, link, user_id):
             side = "merchant"
         else:
             side = "personal"
-    side = _require_side(link, user_id, side)
+    side = await _require_side(db, link, user_id, side)
     await _touch(db, user_id)
     is_merchant = side == "merchant"
     other_id = link.external_user_id if is_merchant else link.invited_by
@@ -195,7 +230,7 @@ async def conversation_info(
         await db.execute(
             select(func.count()).select_from(ChatMessage).where(
                 ChatMessage.link_id == link.id,
-                ChatMessage.recipient_user_id == user_id,
+                _inbound(link, side, user_id),
                 ChatMessage.read_at.is_(None),
                 ChatMessage.deleted_at.is_(None),
             )
@@ -307,9 +342,9 @@ async def list_messages(
 ) -> Dict[str, Any]:
     link = await _link_for_participant(db, user_id, link_id)
     if side is None:
-        side = ("merchant" if user_id == link.invited_by
-                and user_id != link.external_user_id else "personal")
-    side = _require_side(link, user_id, side)
+        side = ("merchant" if user_id != link.external_user_id
+                and await _merchant_side(db, link, user_id) else "personal")
+    side = await _require_side(db, link, user_id, side)
     await _touch(db, user_id)
     limit = max(1, min(limit, 100))
     if sum(value is not None for value in (after_id, before_id, around_id)) > 1:
@@ -351,7 +386,7 @@ async def list_messages(
         update(ChatMessage).where(
             ChatMessage.link_id == link.id,
             ChatMessage.id.in_([m.id for m in rows]),
-            ChatMessage.recipient_user_id == user_id,
+            _inbound(link, side, user_id),
             ChatMessage.delivered_at.is_(None),
             ChatMessage.deleted_at.is_(None),
         ).values(delivered_at=_now())
@@ -460,12 +495,14 @@ async def mark_read(
     db: AsyncSession, user_id: UUID, link_id: UUID
 ) -> Dict[str, Any]:
     link = await _link_for_participant(db, user_id, link_id)
+    side = ("merchant" if user_id != link.external_user_id
+            and await _merchant_side(db, link, user_id) else "personal")
     await _touch(db, user_id)
     now = _now()
     res = await db.execute(
         update(ChatMessage).where(
             ChatMessage.link_id == link.id,
-            ChatMessage.recipient_user_id == user_id,
+            _inbound(link, side, user_id),
             ChatMessage.read_at.is_(None),
             ChatMessage.deleted_at.is_(None),
         ).values(read_at=now, delivered_at=func.coalesce(
@@ -517,7 +554,7 @@ async def send_message(
         raise ValueError("Conflicting client message identifiers")
     client_id = client_message_id or client_id or idempotency_key or None
     link = await _link_for_participant(db, user_id, link_id)
-    side = _require_side(link, user_id, side)
+    side = await _require_side(db, link, user_id, side)
     if await blocked_by(db, link.id):
         raise ValueError("chat_blocked")
     kind = (kind or "text").strip().lower()

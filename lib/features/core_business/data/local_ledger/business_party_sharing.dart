@@ -174,10 +174,16 @@ final class BusinessPartySharing {
     // (an employee saw «غير مرتبط» for a customer the owner had linked).
     final state = await _db(
       const {},
-      (db, grant) => db.partyLinkState(grant, party),
+      (db, grant) => db.partyLink(grant, party),
       stillAllowed: () => allows(party, 'details'),
     );
-    return state == null ? const {} : {'status': state};
+    if (state == null) return const {};
+    final linkId = '${state['link_id'] ?? ''}';
+    return {
+      'status': state['status'],
+      // Owner 08-12: the employee with the chat permission opens the chat.
+      if (linkId.isNotEmpty && _can('chat')) 'id': linkId,
+    };
   }
 
   static Map<String, dynamic> _cached(Object? json) =>

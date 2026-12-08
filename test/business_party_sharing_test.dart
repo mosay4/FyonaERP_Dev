@@ -245,6 +245,13 @@ void main() {
       status = 'accepted';
       await sharing.refresh();
       expect(published, hasLength(1));
+      // Owner 08-12: the synced state carries the conversation for employees.
+      final synced = await store.withLedger(
+        grant,
+        () => real,
+        (ledger) => ledger.partyLink(grant, party),
+      );
+      expect(synced, {'status': 'accepted', 'link_id': linkId});
       expect(published.single['debts'], [
         {'currency': 'SAR', 'remaining_minor': 1000, 'paid_minor': 0},
       ]);
