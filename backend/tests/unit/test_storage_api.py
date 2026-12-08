@@ -275,3 +275,60 @@ def test_parts_copied_inside_storage_and_media_status(monkeypatch):
     out = {b["backup_id"]: b for b in asyncio.run(storage._list_backups("o"))["data"]["backups"]}
     assert out["bk-1"]["complete"] and not out["bk-1"]["media_complete"]
     assert out["bk-2"]["complete"] and out["bk-2"]["media_complete"]
+
+
+# ── Relay (owner 08-12) ────────────────────────────────────────────────────
+
+def _relay_app(monkeypatch):
+    monkeypatch.setattr(storage, "_cfg", lambda: FAKE)
+    app = FastAPI()
+    app.include_router(storage.router, prefix="/api/v1")
+    app.dependency_overrides[deps.get_current_user_uuid] = lambda: uuid4()
+    return TestClient(app)
+
+
+@pytest.mark.parametrize("url", [
+    "",
+    "http://acct.r2.cloudflarestorage.com/bucket/t/u_x/m/a?X-Amz-Signature=s&X-Amz-Expires=1",
+    "https://evil.example/bucket/t/u_x/m/a?X-Amz-Signature=s&X-Amz-Expires=1",
+    "https://acct.r2.cloudflarestorage.com/other/t/u_x/m/a?X-Amz-Signature=s&X-Amz-Expires=1",
+    "https://acct.r2.cloudflarestorage.com/bucket/x/a?X-Amz-Signature=s&X-Amz-Expires=1",
+    "https://acct.r2.cloudflarestorage.com/bucket/t/../a?X-Amz-Signature=s&X-Amz-Expires=1",
+    "https://acct.r2.cloudflarestorage.com/bucket/t/u_x/m/a",
+    "https://acct.r2.cloudflarestorage.com:8443/bucket/t/u_x/m/a?X-Amz-Signature=s&X-Amz-Expires=1",
+])
+def test_relay_refuses_anything_but_our_signed_r2_urls(monkeypatch, url):
+    client = _relay_app(monkeypatch)
+    assert client.get("/api/v1/storage/relay", headers={"x-relay-url": url}).status_code == 400
+    assert client.put("/api/v1/storage/relay", content=b"abc",
+                      headers={"x-relay-url": url}).status_code == 400
+
+
+def test_relay_upload_streams_the_signed_request(monkeypatch):
+    client = _relay_app(monkeypatch)
+    sent = {}
+
+    class FakeClient:
+        def __init__(self, *a, **k):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def put(self, url, content, headers):
+            body = b"".join([c async for c in content])
+            sent.update(url=url, body=body, headers=headers)
+            return httpx.Response(200)
+
+    monkeypatch.setattr(storage, "_relay_client", lambda t: FakeClient())
+    url = r2.presign(FAKE, "PUT", f"t/u_{uuid4().hex}/m/{SHA}", expires=600,
+                     headers={"content-type": "video/mp4", "content-length": "3"})
+    r = client.put("/api/v1/storage/relay", content=b"abc",
+                   headers={"x-relay-url": url, "content-type": "video/mp4"})
+    assert r.status_code == 200, r.text
+    assert r.json()["data"]["stored"] == 3
+    assert sent == {"url": url, "body": b"abc",
+                    "headers": {"content-type": "video/mp4", "content-length": "3"}}

@@ -1,3 +1,4 @@
+import 'r2_relay.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -86,7 +87,15 @@ class ChatCloudMedia {
         final url = '${r['url'] ?? ''}';
         if (url.isEmpty) throw const HttpException('no upload url');
         final headers = {for (final e in ((r['headers'] as Map?) ?? const {}).entries) '${e.key}': '${e.value}'};
-        await _put(url, headers, sealed, length, onProgress, cancelled);
+        // Owner 08-12: R2 first; the FYONA API when the phone cannot reach it.
+        await R2Relay.run(
+          () => _put(url, headers, sealed, length, onProgress, cancelled),
+          () async {
+            final code = await R2Relay.put(url, headers, sealed,
+                onProgress: onProgress, cancelled: cancelled);
+            if (code != 200) throw HttpException('upload $code');
+          },
+        );
         await remote.commit(MediaSection.chat, sha, size: length, linkId: linkId);
       }
       onProgress?.call(length, length);

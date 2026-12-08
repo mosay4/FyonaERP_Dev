@@ -1,3 +1,4 @@
+import '../../../core/media/r2_relay.dart';
 import 'dart:async';
 import 'dart:io';
 import 'dart:math';
@@ -136,6 +137,16 @@ class ChatUploadManager {
   /// Something is still on its way (sending, or waiting for the internet).
   bool get hasWork => _jobs.values.any((job) => job.item['busy'] == true);
 
+  /// An attachment of [linkId] written before [at] (µs) is still on its way
+  /// (a red one waits for the user and holds nothing).
+  bool uploadingBefore(String linkId, int at) => _jobs.values.any(
+    (job) =>
+        job.linkId == linkId &&
+        !job.cancelled &&
+        job.item['busy'] == true &&
+        job.created < at,
+  );
+
   bool _restoring = false;
 
   /// Owner 08-12: pictures, videos and files written offline vanished from
@@ -157,6 +168,8 @@ class ChatUploadManager {
         final side = '${job['side'] ?? ''}';
         final caption = job['caption'] as String?;
         final replyToId = job['reply_to_id'] as String?;
+        final written = DateTime.tryParse('${job['created_at'] ?? ''}')
+            ?.microsecondsSinceEpoch;
         final _UploadJob upload;
         if ('${job['type']}' == 'album') {
           final items = <Map<String, dynamic>>[];
@@ -191,6 +204,7 @@ class ChatUploadManager {
             (token) => _runAlbum(
               api, linkId, side, id, item, items, caption, replyToId, token,
             ),
+            created: written,
           );
         } else {
           final path = '${job['path'] ?? ''}';
@@ -221,6 +235,7 @@ class ChatUploadManager {
               api, linkId, side, id, item, null, path, fileName, caption,
               replyToId, durationMs, token,
             ),
+            created: written,
           );
         }
         restored++;
@@ -342,12 +357,15 @@ class ChatUploadManager {
             continue;
           }
           job.item.remove('waiting');
+          // Owner 08-12: a cut / slow transfer of the file itself (TLS, reset,
+          // timeout) failed the attachment at once — red, never sent.
           final transient =
+              R2Relay.networkFailure(error) ||
               error is DioException &&
-              !CancelToken.isCancel(error) &&
-              (error.response == null ||
-                  error.response!.statusCode == 429 ||
-                  (error.response!.statusCode ?? 0) >= 500);
+                  !CancelToken.isCancel(error) &&
+                  (error.response == null ||
+                      error.response!.statusCode == 429 ||
+                      (error.response!.statusCode ?? 0) >= 500);
           if (!transient || attempt == 2) break;
           await _wait(Duration(milliseconds: 500 * (1 << attempt)));
         }
@@ -689,9 +707,13 @@ class _UploadJob {
     this.item,
     this.bytes,
     this.persisted,
-    this.operation,
-  );
+    this.operation, {
+    int? created,
+  }) : created = created ?? DateTime.now().microsecondsSinceEpoch;
   final String linkId;
+
+  /// When it was written (orders the messages queued after it).
+  final int created;
   final String side;
   final Map<String, dynamic> item;
   final int bytes;

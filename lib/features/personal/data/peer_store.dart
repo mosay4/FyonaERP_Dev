@@ -7,6 +7,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:synchronized/synchronized.dart';
 import 'package:uuid/uuid.dart';
 
+import 'chat_timeline.dart';
+
 /// What a linked merchant/party relationship keeps on this device: the
 /// merchant's latest debt copy (customer side), the conversation history, and
 /// chat messages written here that are still on their way. Everything works
@@ -107,12 +109,19 @@ class PeerStore {
     final byKey = {for (final m in history) key(m): m};
     for (final m in messages) {
       final k = key(m);
-      byKey[k] = {...?byKey[k], ...m};
+      final before = byKey[k];
+      byKey[k] = {
+        ...?before,
+        ...m,
+        // An update that omits the time keeps the message where it was.
+        if (m['created_at'] == null && before?['created_at'] != null)
+          'created_at': before!['created_at'],
+      };
       // A server id for a message first known by its client id.
       if (m['id'] != null && m['client_id'] != null) byKey.remove('${m['id']}');
     }
     final merged = byKey.values.toList()
-      ..sort((a, b) => '${a['created_at'] ?? ''}'.compareTo('${b['created_at'] ?? ''}'));
+      ..sort(ChatTimeline.compare);
     // Keep the device copy bounded (newest 5,000 per conversation).
     final kept = merged.length > 5000 ? merged.sublist(merged.length - 5000) : merged;
     await _writeJson('chat_$linkId', kept);

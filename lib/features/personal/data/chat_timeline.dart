@@ -8,6 +8,30 @@ class ChatTimeline {
   final Set<String> _receive = {};
   final Set<String> _sent = {};
 
+  /// Owner 08-12: invoices written offline jumped up the conversation. The
+  /// order compared the time as TEXT — the phone writes `…07.5Z`, the server
+  /// `…07.500000+00:00`, and a row without a time sorted first. Real time
+  /// now; a row whose time is unknown is the newest (bottom), never the top.
+  static int at(Map m) {
+    final raw = m['created_at'];
+    final cached = _parsed[m];
+    if (cached != null && identical(cached.$1, raw)) return cached.$2;
+    final d = raw is String ? DateTime.tryParse(raw) : null;
+    final t = d?.microsecondsSinceEpoch ?? _unknown;
+    _parsed[m] = (raw, t);
+    return t;
+  }
+
+  // Sorting thousands of rows parses each time once.
+  static final _parsed = Expando<(Object?, int)>();
+
+  static const _unknown = 1 << 62;
+
+  static int compare(Map a, Map b) {
+    final t = at(a).compareTo(at(b));
+    return t != 0 ? t : '${a['id']}'.compareTo('${b['id']}');
+  }
+
   static String? clientId(Map message) {
     for (final key in ['client_message_id', 'client_id', 'idempotency_key']) {
       final value = message[key]?.toString();
@@ -45,6 +69,12 @@ class ChatTimeline {
           messages[index]['busy'] == null) {
         message = messages[index]; // Never regress an acknowledged row.
       }
+      // An update that omits the time keeps the message where it was.
+      if (index >= 0 &&
+          message['created_at'] == null &&
+          messages[index]['created_at'] != null) {
+        message = {...message, 'created_at': messages[index]['created_at']};
+      }
       if (index < 0) {
         messages.add(message);
         if (live && message['mine'] != true && message['deleted'] != true) {
@@ -69,10 +99,7 @@ class ChatTimeline {
       }
     }
     if (!changed) return false;
-    messages.sort((a, b) {
-      final time = '${a['created_at']}'.compareTo('${b['created_at']}');
-      return time != 0 ? time : '${a['id']}'.compareTo('${b['id']}');
-    });
+    messages.sort(compare);
     if (messages.length > capacity) {
       if (older) {
         messages.removeRange(capacity, messages.length);

@@ -1,3 +1,4 @@
+import '../media/r2_relay.dart';
 import 'dart:async';
 import '../privacy/ai_consent.dart';
 import 'dart:io';
@@ -500,6 +501,9 @@ final dioProvider = Provider<Dio>((ref) {
     NetworkQualityInterceptor(connectivity.quality),
   ]);
 
+  // Chat attachments, pictures and backups that cannot reach R2 directly
+  // go through this API (owner 08-12).
+  R2Relay.dio = dio;
   return dio;
 });
 

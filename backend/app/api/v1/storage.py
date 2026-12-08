@@ -20,7 +20,7 @@ import re
 from typing import Literal, Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -343,3 +343,107 @@ async def business_account_key(org_id: str = Depends(get_current_org_id),
     from ...core.backup_keys import account_key
     await require_owner(db, user_id, org_id)
     return {"success": True, "data": {"key": account_key("o", UUID(str(org_id))), "v": 1}}
+
+
+# ── Relay (owner 08-12) ────────────────────────────────────────────────────
+# Pictures, videos, voice notes and files never reached the other side: the
+# phones could not reach Cloudflare R2 directly (132 upload URLs signed, not
+# one upload ever confirmed), so nothing was ever sent. The phone first tries
+# R2 itself; when that network path fails it sends the SAME presigned request
+# through this API, which it always reaches. The bytes are already encrypted
+# on the phone (the key never leaves it) and are not kept here: they stream
+# straight on to R2 / back to the phone.
+
+_RELAY_CHUNK = 256 * 1024
+_RELAY_MAX = max(_LIMITS.values()) + (1 << 20)
+
+
+def _relay_target(request: Request) -> str:
+    """The presigned R2 URL this server issued: our host, our bucket, a
+    tenant key, signed. Anything else is refused (never an open proxy)."""
+    from urllib.parse import urlsplit, parse_qs
+
+    raw = (request.headers.get("x-relay-url") or "").strip()
+    cfg = _cfg()
+    try:
+        u = urlsplit(raw)
+        q = parse_qs(u.query)
+    except ValueError:
+        u, q = None, {}
+    if (u is None or u.scheme != "https" or u.hostname != cfg.host or u.port not in (None, 443)
+            or not u.path.startswith(f"/{cfg.bucket}/t/") or ".." in u.path
+            or "X-Amz-Signature" not in q or "X-Amz-Expires" not in q):
+        raise HTTPException(400, detail={"code": "bad_relay_url", "message": "رابط غير صالح"})
+    return raw
+
+
+def _relay_client(read_timeout: float) -> "httpx.AsyncClient":
+    import httpx
+
+    return httpx.AsyncClient(timeout=httpx.Timeout(30.0, read=read_timeout, write=read_timeout))
+
+
+@router.put("/storage/relay")
+async def relay_upload(request: Request, user_id: UUID = Depends(get_current_user_uuid)):
+    url = _relay_target(request)
+    try:
+        length = int(request.headers.get("content-length") or "")
+    except ValueError:
+        raise HTTPException(411, detail={"code": "length_required", "message": "الحجم مطلوب"})
+    if length <= 0 or length > _RELAY_MAX:
+        raise HTTPException(413, detail={"code": "too_large", "message": "الملف أكبر من الحد المسموح"})
+    content_type = request.headers.get("content-type") or "application/octet-stream"
+    received = 0
+
+    async def body():
+        nonlocal received
+        async for chunk in request.stream():
+            received += len(chunk)
+            if received > length:
+                raise HTTPException(400, detail={"code": "size_mismatch", "message": "حجم غير مطابق"})
+            yield chunk
+
+    async with _relay_client(900.0) as client:
+        r = await client.put(url, content=body(),
+                             headers={"content-type": content_type, "content-length": str(length)})
+    if r.status_code != 200:
+        logger.warning("relay upload refused by storage: %s", r.status_code)
+        raise HTTPException(502 if r.status_code >= 500 else 409,
+                            detail={"code": "storage_refused", "message": "تعذّر حفظ الملف",
+                                    "status": r.status_code})
+    return {"success": True, "data": {"stored": received}}
+
+
+@router.get("/storage/relay")
+async def relay_download(request: Request, user_id: UUID = Depends(get_current_user_uuid)):
+    from fastapi.responses import StreamingResponse
+
+    url = _relay_target(request)
+    client = _relay_client(300.0)
+    try:
+        upstream = await client.send(client.build_request("GET", url), stream=True)
+    except Exception:
+        await client.aclose()
+        raise HTTPException(502, detail={"code": "storage_unreachable", "message": "التخزين غير متاح"})
+    if upstream.status_code != 200:
+        status = upstream.status_code
+        await upstream.aclose()
+        await client.aclose()
+        # 404 = gone for good; anything else (an expired link: 403) is retried
+        # by the phone with a fresh one.
+        raise HTTPException(404 if status == 404 else 502,
+                            detail={"code": "not_found" if status == 404 else "storage_error",
+                                    "message": "الملف غير موجود" if status == 404 else "تعذّر التحميل"})
+
+    async def stream():
+        try:
+            async for chunk in upstream.aiter_bytes(_RELAY_CHUNK):
+                yield chunk
+        finally:
+            await upstream.aclose()
+            await client.aclose()
+
+    headers = {"cache-control": "no-store"}
+    if upstream.headers.get("content-length"):
+        headers["content-length"] = upstream.headers["content-length"]
+    return StreamingResponse(stream(), media_type="application/octet-stream", headers=headers)

@@ -7,6 +7,8 @@ import '../../../../core/di/providers.dart' show apiClientProvider;
 import '../../../../core/network/api_client.dart';
 import '../../../../core/offline/offline_guard.dart';
 import '../../../../shared/providers/current_user_provider.dart';
+import 'chat_timeline.dart';
+import 'chat_upload_manager.dart';
 import 'peer_store.dart';
 import '../../../../core/media/chat_cloud_media.dart';
 import '../../../../core/services/media/chat_media_store.dart';
@@ -561,10 +563,10 @@ class MerchantApi {
         ChatMediaStore.keep(_client.dio, fresh);
         final pending = [
           for (final m in await store.chatOutbox())
-            if (m['link_id'] == linkId) {...m, 'status': 'sending'},
+            if (m['link_id'] == linkId) _queuedRow(m),
         ];
-        return _chatWindow([...merged, ...pending], after: after, before: before,
-            around: around, limit: limit);
+        return _chatWindow([...merged, ...pending]..sort(ChatTimeline.compare),
+            after: after, before: before, around: around, limit: limit);
       } on DioException catch (e) {
         // A server error also shows the device copy (reading only).
         if (_store == null ||
@@ -576,11 +578,11 @@ class MerchantApi {
         final history = await _store.chatHistory(linkId);
         final pending = [
           for (final m in await _store.chatOutbox())
-            if (m['link_id'] == linkId) {...m, 'status': 'sending'},
+            if (m['link_id'] == linkId) _queuedRow(m),
         ];
         // The same window as online (the cursor is a message id).
-        return _chatWindow([...history, ...pending], after: after,
-            before: before, around: around, limit: limit);
+        return _chatWindow([...history, ...pending]..sort(ChatTimeline.compare),
+            after: after, before: before, around: around, limit: limit);
       }
     }
     final updates = await _chatMessagesOnline(
@@ -591,6 +593,18 @@ class MerchantApi {
         ChatMediaStore.keep(_client.dio, updates);
     return updates;
   }
+
+  /// A message still waiting on this phone, as the conversation shows it:
+  /// ours (right side), «sending», known by its client id (owner 08-12: after
+  /// a restart it came back without `mine` — on the wrong side, and doubled
+  /// once delivered).
+  static Map<String, dynamic> _queuedRow(Map<String, dynamic> m) => {
+    ...m,
+    'id': m['client_id'],
+    'client_message_id': m['client_id'],
+    'mine': true,
+    'status': 'sending',
+  };
 
   static List<Map<String, dynamic>> _chatWindow(
     List<Map<String, dynamic>> all, {
@@ -731,6 +745,9 @@ class MerchantApi {
       if (!_offline(e) || clientId == null || _store == null) rethrow;
       // Saved on the device and shown as sending; it leaves the moment the
       // connection is back (see sendQueuedChat).
+      // WhatsApp order: written now = below everything already shown, even
+      // when the phone's clock is behind the server's.
+      request['created_at'] = await _queueStamp(_store, linkId);
       await _store.queueChat(request);
       // Leaves by itself once a network is back, app open or closed.
       unawaited(BackgroundSync.request());
@@ -741,12 +758,36 @@ class MerchantApi {
     }
   }
 
+  static Future<String> _queueStamp(PeerStore store, String linkId) async {
+    var latest = 0;
+    for (final m in [
+      ...await store.chatHistory(linkId),
+      ...[for (final q in await store.chatOutbox()) if (q['link_id'] == linkId) q],
+    ]) {
+      final t = ChatTimeline.at(m);
+      if (t != ChatTimeline.at(const {}) && t > latest) latest = t;
+    }
+    final now = DateTime.now().toUtc();
+    final after = DateTime.fromMicrosecondsSinceEpoch(latest + 1000, isUtc: true);
+    return (after.isAfter(now) ? after : now).toIso8601String();
+  }
+
   /// Sends what was written offline, oldest first. Called on reconnect.
+  /// Owner 08-12 «بالترتيب»: a message written after a picture / video /
+  /// voice note / file of the same chat that is still uploading waits for it,
+  /// so the other side receives everything in the order it was written.
   Future<int> sendQueuedChat() async {
     final store = _store;
     if (store == null) return 0;
     var sent = 0;
+    final held = <String>{};
     for (final request in await store.chatOutbox()) {
+      final link = '${request['link_id']}';
+      if (held.contains(link) ||
+          ChatUploadManager.instance.uploadingBefore(link, ChatTimeline.at(request))) {
+        held.add(link);
+        continue;
+      }
       try {
         final result = await _sendChatOnline('${request['link_id']}', request);
         await store.sentChat('${request['client_id']}');

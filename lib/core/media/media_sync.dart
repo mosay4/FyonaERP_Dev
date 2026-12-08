@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'media_store.dart';
+import 'r2_relay.dart';
 
 /// The FYONA server side of media: short-lived presigned URLs only.
 abstract class MediaRemote {
@@ -29,8 +30,19 @@ class HttpMediaTransfer implements MediaTransfer {
   HttpMediaTransfer({this.timeout = const Duration(minutes: 5)});
   final Duration timeout;
 
+  // Owner 08-12: R2 first, the FYONA API when the phone cannot reach it.
   @override
-  Future<int> put(String url, Map<String, String> headers, File file) async {
+  Future<int> put(String url, Map<String, String> headers, File file) =>
+      R2Relay.run(() => _put(url, headers, file), () => R2Relay.put(url, headers, file));
+
+  @override
+  Future<Uint8List> get(String url) => R2Relay.run(() => _get(url), () => R2Relay.get(url));
+
+  @override
+  Future<bool> download(String url, File into) =>
+      R2Relay.run(() => _download(url, into), () => R2Relay.download(url, into));
+
+  Future<int> _put(String url, Map<String, String> headers, File file) async {
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 15);
     try {
       final req = await client.openUrl('PUT', Uri.parse(url));
@@ -45,8 +57,7 @@ class HttpMediaTransfer implements MediaTransfer {
     }
   }
 
-  @override
-  Future<Uint8List> get(String url) async {
+  Future<Uint8List> _get(String url) async {
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 15);
     try {
       final res = await (await client.getUrl(Uri.parse(url))).close().timeout(timeout);
@@ -61,8 +72,7 @@ class HttpMediaTransfer implements MediaTransfer {
     }
   }
 
-  @override
-  Future<bool> download(String url, File into) async {
+  Future<bool> _download(String url, File into) async {
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 15);
     final tmp = File('${into.path}.part');
     try {
