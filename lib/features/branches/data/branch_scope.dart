@@ -36,6 +36,20 @@ class BranchScope {
       (branchId != null || allMode) &&
       (token == null || token!.isEmpty);
 
+  /// The selected branch works on another branch's signed context of the
+  /// same organization (a branch opened offline borrows one, see
+  /// BranchApi._anySavedBranchToken). Good for this device's own ledger,
+  /// never for a server request about THIS branch — owner 08-12: the link
+  /// state of a linked customer was asked of the other branch, came back
+  /// «none» and the card showed «غير مرتبط».
+  static bool get borrowedToken {
+    if (allMode || branchId == null || (token ?? '').isEmpty) return false;
+    final claims = tokenClaims(token);
+    return claims != null &&
+        claims['mode'] == 'branch' &&
+        claims['branch'] != branchId;
+  }
+
   static (String?, String?, bool, String?) get selection =>
       (organizationId, branchId, allMode, selectionOwner);
 

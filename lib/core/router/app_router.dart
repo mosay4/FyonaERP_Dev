@@ -2313,6 +2313,19 @@ class _MainShellState extends ConsumerState<MainShell>
           );
           if (!mounted) return;
           if (resumed) ref.read(branchEpochProvider.notifier).state++;
+        } else if (BranchScope.borrowedToken &&
+            ref.read(connectivityServiceProvider).isOnline &&
+            !ref.read(branchSwitchingProvider)) {
+          // Owner 08-12: the branch's own context, so link states and the
+          // shared debts are asked of THIS branch, not the lent one.
+          final own = await ref.read(branchApiProvider).replaceBorrowedToken(
+            stillSelected: () => mounted &&
+                !ref.read(branchSwitchingProvider) &&
+                !GoRouter.of(context).routeInformationProvider.value.uri.path
+                    .startsWith('/personal'),
+          );
+          if (!mounted) return;
+          if (own) ref.read(branchEpochProvider.notifier).state++;
         } else if (ref.read(connectivityServiceProvider).isOnline &&
             !ref.read(branchSwitchingProvider) &&
             await ref.read(branchApiProvider).ensureSelected()) {

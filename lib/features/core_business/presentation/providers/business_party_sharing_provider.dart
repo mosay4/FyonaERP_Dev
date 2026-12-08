@@ -38,7 +38,9 @@ final localBusinessPartySharingProvider = Provider<BusinessPartySharing?>((
     ref.watch(directoryPilotStoreProvider),
     scope,
     () => selected() ? container.read(businessLocalLedgerScopeProvider) : null,
-    () => selected() ? BranchScope.token : null,
+    // Never another branch's context: the server would answer for THAT
+    // branch («none») and the card would show «غير مرتبط» (owner 08-12).
+    () => selected() && !BranchScope.borrowedToken ? BranchScope.token : null,
     (p) => active && container.read(employeeCanProvider(p)),
     () => active && container.read(connectivityServiceProvider).isOnline,
     () {

@@ -852,6 +852,45 @@ class BranchApi {
     }
   }
 
+  /// Online, the selected branch still works on a context BORROWED from
+  /// another branch (see [BranchScope.borrowedToken]): ask the server for the
+  /// branch's own one. Same selection, nothing forgotten on failure (a branch
+  /// born offline is simply not on the server yet).
+  Future<bool> replaceBorrowedToken({
+    required bool Function() stillSelected,
+  }) async {
+    if (!ownsSavedSelection || !BranchScope.borrowedToken) return false;
+    final selected = BranchScope.selection;
+    final (org, id, _, _) = selected;
+    final companies = await cachedAccess();
+    if (!stillSelected() ||
+        selected != BranchScope.selection ||
+        companies?.any(
+              (c) =>
+                  c['organization_id'] == org &&
+                  selectableBranches(c).any((b) => b['id'] == id),
+            ) !=
+            true) {
+      return false;
+    }
+    try {
+      await _select(
+        organizationId: org,
+        branchId: id,
+        all: false,
+        bounded: true,
+        boundedTimeout: const Duration(seconds: 8),
+        stillSelected: () =>
+            stillSelected() &&
+            selected == BranchScope.selection &&
+            BranchScope.borrowedToken,
+      );
+      return !BranchScope.borrowedToken;
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// Only the owner's own single-branch device-ledger context of the signed-in
   /// account is kept for reading. An employee's context is never held: the
   /// employer may have changed or ended that access meanwhile.
