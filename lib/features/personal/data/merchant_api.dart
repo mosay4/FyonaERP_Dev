@@ -4,6 +4,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../core/di/providers.dart' show apiClientProvider;
 import '../../../../core/network/api_client.dart';
+import '../../../../core/offline/offline_guard.dart';
 import '../../../../shared/providers/current_user_provider.dart';
 import 'peer_store.dart';
 import '../../../../core/media/chat_cloud_media.dart';
@@ -64,11 +65,36 @@ class MerchantApi {
     return '${(_data(r) as Map?)?['code'] ?? ''}';
   }
 
+  /// No route to the server (no network, the offline gate, a gateway with
+  /// the server down) — as opposed to a refusal, which still fails.
+  static bool _offline(Object e) =>
+      e is DioException &&
+      e.type != DioExceptionType.cancel &&
+      isConnectivityError(e);
+
+  /// Owner 08-12: the server answer is kept on the phone; offline the screen
+  /// shows the kept copy — linked merchants never disappear.
+  Future<List<Map<String, dynamic>>> _keptList(
+    String name,
+    Future<Response> Function() fetch,
+  ) async {
+    try {
+      final rows = await _list(fetch());
+      await _store?.keepList(name, rows);
+      return rows;
+    } catch (e) {
+      if (!_offline(e)) rethrow;
+      final kept = await _store?.keptList(name);
+      if (kept == null) rethrow;
+      return kept;
+    }
+  }
+
   Future<List<Map<String, dynamic>>> myMerchants() =>
-      _list(_client.get('/me/merchant-links'));
+      _keptList('merchant_links', () => _client.get('/me/merchant-links'));
 
   Future<List<Map<String, dynamic>>> myInvites() =>
-      _list(_client.get('/me/merchant-invites'));
+      _keptList('merchant_invites', () => _client.get('/me/merchant-invites'));
 
   Future<void> acceptInvite(String linkId) =>
       _client.post('/me/merchant-invites/$linkId/accept');
@@ -486,15 +512,27 @@ class MerchantApi {
       unawaited(_store?.saveChatInfo(linkId, side, info));
       return info;
     } on DioException catch (e) {
-      // Owner 07-12h: offline, the conversation opens like WhatsApp — its
-      // header from the device copy; it used to fail and show nothing.
+      // Owner 07-12h/08-12: offline, the conversation ALWAYS opens like
+      // WhatsApp — its header from the device copy. A chat never opened
+      // online on this phone still opens (name from the kept merchant list;
+      // the merchant screen adds its local party name).
       final store = _store;
-      if (store == null || e.response != null || e.type == DioExceptionType.cancel) {
-        rethrow;
-      }
+      if (store == null || !_offline(e)) rethrow;
       final kept = await store.chatInfo(linkId, side);
-      if (kept == null) rethrow;
-      return {...kept, 'offline': true};
+      if (kept != null) return {...kept, 'offline': true};
+      final links = await store.keptList('merchant_links') ?? const [];
+      final link = links.firstWhere(
+        (m) => '${m['link_id']}' == linkId,
+        orElse: () => const {},
+      );
+      return {
+        if (side != 'merchant' && link.isNotEmpty) ...{
+          'other_name': link['merchant_name'],
+          'other_avatar': link['merchant_avatar'],
+          'party_kind': link['kind'],
+        },
+        'offline': true,
+      };
     }
   }
 
@@ -527,9 +565,11 @@ class MerchantApi {
         return _chatWindow([...merged, ...pending], after: after, before: before,
             around: around, limit: limit);
       } on DioException catch (e) {
-        if (e.type == DioExceptionType.cancel || _store == null) rethrow;
-        if (e.response != null && e.response!.statusCode != null &&
-            e.response!.statusCode! < 500) rethrow;
+        // A server error also shows the device copy (reading only).
+        if (_store == null ||
+            !(_offline(e) || (e.response?.statusCode ?? 0) >= 500)) {
+          rethrow;
+        }
         // Offline: the conversation as kept on this device, with what is
         // still on its way shown as sending.
         final history = await _store.chatHistory(linkId);
@@ -537,11 +577,9 @@ class MerchantApi {
           for (final m in await _store.chatOutbox())
             if (m['link_id'] == linkId) {...m, 'status': 'sending'},
         ];
-        final all = [...history, ...pending];
-        return after == null ? all : [
-          for (final m in all)
-            if ('${m['created_at'] ?? ''}'.compareTo(after) > 0 || m['status'] == 'sending') m,
-        ];
+        // The same window as online (the cursor is a message id).
+        return _chatWindow([...history, ...pending], after: after,
+            before: before, around: around, limit: limit);
       }
     }
     final updates = await _chatMessagesOnline(
@@ -686,8 +724,7 @@ class MerchantApi {
       }
       return result;
     } on DioException catch (e) {
-      final offline = e.response == null && e.type != DioExceptionType.cancel;
-      if (!offline || clientId == null || _store == null) rethrow;
+      if (!_offline(e) || clientId == null || _store == null) rethrow;
       // Saved on the device and shown as sending; it leaves the moment the
       // connection is back (see sendQueuedChat).
       await _store.queueChat(request);
@@ -712,7 +749,7 @@ class MerchantApi {
         }
         sent++;
       } on DioException catch (e) {
-        if (e.response == null) break; // still offline
+        if (_offline(e)) break; // still offline
         if (e.response!.statusCode! < 500) await store.sentChat('${request['client_id']}');
       }
     }

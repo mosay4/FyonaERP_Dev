@@ -53,6 +53,9 @@ class ChatPage extends ConsumerStatefulWidget {
   final String linkId;
   final bool isMerchant;
   final String? focusMessageId;
+  /// The other side's name as the opening screen knows it, shown while the
+  /// header has none yet (a chat opened offline for the first time).
+  final String? fallbackName;
   final ChatUploadManager? uploadManager;
   final ChatSounds? sounds;
   const ChatPage({
@@ -60,6 +63,7 @@ class ChatPage extends ConsumerStatefulWidget {
     required this.linkId,
     required this.isMerchant,
     this.focusMessageId,
+    this.fallbackName,
     this.uploadManager,
     this.sounds,
   });
@@ -2111,7 +2115,9 @@ class _ChatPageState extends ConsumerState<ChatPage>
       unawaited(_presence(visible));
     }
     final l10n = AppLocalizations.of(context);
-    final name = '${_info['other_name'] ?? ''}';
+    final name = '${_info['other_name'] ?? ''}'.trim().isEmpty
+        ? (widget.fallbackName ?? '')
+        : '${_info['other_name']}';
     final online = _info['online'] == true;
     return Scaffold(
       backgroundColor: ChatStyle.pinkBg,

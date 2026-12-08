@@ -64,8 +64,12 @@ class _MerchantAccountsPageState extends ConsumerState<MerchantAccountsPage> {
     if (!quiet) setState(() => _loading = true);
     try {
       final api = ref.read(merchantApiProvider);
-      final invites = await api.myInvites();
+      // Owner 08-12: offline both come from the phone's copy; an invitation
+      // list that cannot load never hides the linked merchants.
       final merchants = await api.myMerchants();
+      final invites = await api.myInvites().catchError(
+        (Object _) => _invites,
+      );
       if (mounted) {
         setState(() {
           _invites = invites;

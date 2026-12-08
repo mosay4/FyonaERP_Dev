@@ -1504,6 +1504,7 @@ final goRouterProvider = Provider<GoRouter>((ref) {
               linkId: state.uri.queryParameters['link'] ?? '',
               isMerchant: false,
               focusMessageId: state.uri.queryParameters['msg'],
+              fallbackName: state.uri.queryParameters['name'],
             ),
           ),
           GoRoute(
@@ -1515,6 +1516,7 @@ final goRouterProvider = Provider<GoRouter>((ref) {
               linkId: state.uri.queryParameters['link'] ?? '',
               isMerchant: true,
               focusMessageId: state.uri.queryParameters['msg'],
+              fallbackName: state.uri.queryParameters['name'],
             ),
           ),
           // Commercial-debt notification center — one per context. The paths

@@ -1720,7 +1720,10 @@ class _PartyDetailPageState extends ConsumerState<PartyDetailPage> {
                 // The conversation opens offline from the device copy; what
                 // is written waits as «sending» until the connection is back.
                 if (!context.mounted) return;
-                context.push('/debts/chat?link=${_link['id']}');
+                context.push(Uri(path: '/debts/chat', queryParameters: {
+                  'link': '${_link['id']}',
+                  if (title.isNotEmpty) 'name': title,
+                }).toString());
               },
             ),
             IconButton(

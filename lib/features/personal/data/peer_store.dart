@@ -129,6 +129,21 @@ class PeerStore {
   Future<void> saveChatInfo(String linkId, String? side, Map<String, dynamic> info) =>
       _lock.synchronized(() => _writeJson('chatinfo_${side ?? 'any'}_$linkId', info));
 
+  /// A list last seen online (linked merchants, invitations), so the screens
+  /// that show it keep showing it offline (owner 08-12: local storage is the
+  /// rule — linked merchants never vanish without internet).
+  Future<List<Map<String, dynamic>>?> keptList(String name) async {
+    final raw = await _readJson('list_$name');
+    if (raw is! List) return null;
+    return [
+      for (final m in raw)
+        if (m is Map) Map<String, dynamic>.from(m),
+    ];
+  }
+
+  Future<void> keepList(String name, List<Map<String, dynamic>> rows) =>
+      _lock.synchronized(() => _writeJson('list_$name', rows));
+
   Future<List<Map<String, dynamic>>> chatOutbox() async {
     final raw = await _readJson('chat_outbox');
     return [
