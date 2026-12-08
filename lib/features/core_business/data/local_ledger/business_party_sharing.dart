@@ -423,8 +423,19 @@ final class BusinessPartySharing {
         ],
     };
     if (cached['generation'] == status['generation'] &&
-        target['snapshot_hash'] == hash)
+        target['snapshot_hash'] == hash) {
+      // Owner 08-12: a customer linked BEFORE the conversation id was synced
+      // never changes again, so this early return never wrote it and the
+      // employee never got the chat. Rewrites nothing; only fills the synced
+      // state (status + conversation) when it is missing or different.
+      await _cache(
+        key,
+        {...cached, 'status': status['status'], 'id': status['id']},
+        hash,
+        canRead,
+      );
       return;
+    }
     // The customer's devices receive the copy through the peer relay, which
     // deletes it once delivered; the server keeps nothing.
     final now = DateTime.now().toUtc();

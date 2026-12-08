@@ -63,6 +63,7 @@ void main() {
       final calls = <RequestOptions>[];
       final published = <Map<String, dynamic>>[];
       final linkId = id();
+      var answeredId = linkId;
       final publisherSession = id();
       FlutterSecureStorage.setMockInitialValues({});
       final customerBox = PeerSealedBox();
@@ -163,7 +164,7 @@ void main() {
                   requestOptions: options,
                   data: {
                     'data': {
-                      'id': linkId,
+                      'id': answeredId,
                       'status': status,
                       'generation': generation,
                       'revision': revision,
@@ -260,6 +261,21 @@ void main() {
       expect(jsonEncode(published.single), isNot(contains('Synthetic Buyer')));
       await sharing.refresh();
       expect(published, hasLength(1));
+      // A link saved before the conversation was synced (nothing else changes
+      // on it): an unchanged refresh still fills the synced conversation.
+      answeredId = id();
+      await sharing.refresh();
+      expect(published, hasLength(1));
+      expect(
+        await store.withLedger(grant, () => real, (ledger) => ledger.partyLink(grant, party)),
+        {'status': 'accepted', 'link_id': answeredId},
+      );
+      answeredId = linkId;
+      await sharing.refresh();
+      expect(
+        (await store.withLedger(grant, () => real, (ledger) => ledger.partyLink(grant, party)))?['link_id'],
+        linkId,
+      );
       online = false;
       await store.withLedger(
         grant,

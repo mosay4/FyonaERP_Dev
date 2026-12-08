@@ -219,6 +219,8 @@ String? employeeRoutePermission(String route) {
   if (route.startsWith('/suppliers/edit')) return 'suppliers.edit';
   if (route.startsWith('/suppliers/detail')) return 'suppliers.details';
   if (route.startsWith('/suppliers')) return 'suppliers';
+  // Owner 08-12: the conversation with a linked party follows «المحادثات».
+  if (route.startsWith('/debts/chat')) return 'chat';
   if (route.startsWith('/debts/party-')) return 'debts.details';
   if (route.startsWith('/debts')) return 'debts';
   if (route.startsWith('/reports')) return 'reports.view';
