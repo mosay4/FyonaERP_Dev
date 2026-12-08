@@ -594,6 +594,24 @@ class BranchApi {
     }
   }
 
+  /// Owner 08-12: the app reopens exactly where the user was — the same
+  /// branch, or all branches, of the same company (an employee's employer
+  /// too). True when that saved place is this account's and still open to it.
+  Future<bool> savedSelectionUsable() async {
+    final org = BranchScope.organizationId;
+    if (org == null || !ownsSavedSelection) return false;
+    if (!BranchScope.allMode && BranchScope.branchId == null) return false;
+    final companies = await cachedAccess();
+    final company = companies?.firstWhereOrNull(
+      (row) => row['organization_id'] == org,
+    );
+    if (company == null || !companyIsOpen(company)) return false;
+    final rows = selectableBranches(company);
+    return BranchScope.allMode
+        ? rows.length > 1 && company['offline_all_denied'] != true
+        : rows.any((row) => row['id'] == BranchScope.branchId);
+  }
+
   Future<Map<String, dynamic>> select({
     String? branchId,
     bool all = false,

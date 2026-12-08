@@ -1,5 +1,6 @@
 import 'dart:async';
 import '../../../branches/data/branch_api.dart' show branchApiProvider;
+import '../../../branches/data/branch_scope.dart';
 import '../../../branches/data/branch_epoch.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -85,6 +86,26 @@ class _AccountEntryPageState extends ConsumerState<AccountEntryPage> {
         // Try the live request when the platform cannot report connectivity.
       }
       if (!mounted) return;
+      // Owner 08-12: an employee who was working in the employer's branch
+      // (or all its branches) reopened in Personal — the entry only asked
+      // whether the employee's OWN account has Business. The last place
+      // wins: the same branch / all branches, the same section.
+      if (user != null &&
+          BranchScope.organizationId != null &&
+          BranchScope.organizationId != user.organizationId &&
+          await SectionHistory.restore(user.id, business: true, personal: true) ==
+              'business' &&
+          mounted &&
+          await ref.read(branchApiProvider).savedSelectionUsable() &&
+          mounted &&
+          ref.read(authProvider).user?.id == user.id) {
+        await BranchScope.setHasMembership(true);
+        if (!mounted) return;
+        ref.read(activeSectionProvider.notifier).state = AppSection.business;
+        ref.read(branchEpochProvider.notifier).state++;
+        _go(RouteNames.dashboard);
+        return;
+      }
       final employee = ref.read(employeeDeviceSelectionProvider);
       if (employee != null &&
           await SectionHistory.restore(employee.account, business: true, personal: true) == 'business' &&
