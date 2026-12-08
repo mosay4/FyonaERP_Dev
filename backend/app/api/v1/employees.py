@@ -272,6 +272,7 @@ class EmployeeCreateBody(BaseModel):
     link_code: Optional[str] = None
     permissions: Optional[Dict[str, bool]] = None
     branch_ids: Optional[List[uuid.UUID]] = None
+    branch_permissions: Optional[Dict[str, Dict[str, bool]]] = None
 
 
 class EmployeeUpdateBody(BaseModel):
@@ -284,6 +285,8 @@ class EmployeeUpdateBody(BaseModel):
     notes: Optional[str] = None
     permissions: Optional[Dict[str, bool]] = None
     branch_ids: Optional[List[uuid.UUID]] = None
+    # Owner 08-12: each branch of the employee has its own permissions.
+    branch_permissions: Optional[Dict[str, Dict[str, bool]]] = None
 
 
 class InviteBody(BaseModel):
@@ -488,6 +491,10 @@ async def update_employee(employee_id: uuid.UUID, data: EmployeeUpdateBody,
             before = None if member.all_branches else set(json.loads(member.branch_ids or '[]'))
             after = None if ws.branch_ids is None else set(json.loads(ws.branch_ids or '[]'))
             member.permissions = ws.permissions
+            if data.branch_permissions is not None:
+                member.per_branch = json.dumps({
+                    str(b): _perm(json.dumps({**_perm(ws.permissions), **(v or {})}))
+                    for b, v in data.branch_permissions.items()})
             member.all_branches = ws.branch_ids is None
             member.branch_ids = ws.branch_ids or '[]'
             # Owner 07-12: a branch taken away stops at once — the old signed

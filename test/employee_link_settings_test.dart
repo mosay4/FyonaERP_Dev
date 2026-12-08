@@ -213,8 +213,8 @@ void main() {
       await tester.tap(find.text('حفظ الصلاحيات'));
       await tester.pumpAndSettle();
       expect(find.text('صلاحيات مخصصة'), findsOneWidget);
-      expect(draft!.permissions['dashboard'], isFalse);
-      expect(draft!.permissions.entries.where((e) => e.key != 'dashboard')
+      expect(draft!.permissions['banks'], isFalse);
+      expect(draft!.permissions.entries.where((e) => e.key != 'banks' && !e.key.startsWith('banks.'))
           .every((e) => e.value), isTrue);
       await tester.tap(find.widgetWithText(OutlinedButton, 'صلاحيات مخصصة'));
       await tester.pumpAndSettle();
@@ -223,7 +223,7 @@ void main() {
           scrollable: find.byType(Scrollable).last);
       await tester.tap(find.text('حفظ الصلاحيات'));
       await tester.pumpAndSettle();
-      expect(draft!.permissions['dashboard'], isFalse);
+      expect(draft!.permissions['banks'], isFalse);
       await tester.tap(find.byType(SwitchListTile).first);
       await tester.pumpAndSettle();
       expect(find.text('صلاحيات مخصصة'), findsNothing);

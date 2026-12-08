@@ -577,6 +577,9 @@ async def access_summary(db: AsyncSession, user_id: UUID) -> Dict[str, Any]:
             entry["branches"].append(branch)
         if member is not None:
             entry["permissions"] = _permissions(member.permissions)
+            # Owner 08-12: each branch's own permissions (the app picks the
+            # selected branch's; the company-wide map stays for older apps).
+            entry["branch_permissions"] = _permissions(member.per_branch)
 
     if user.organization_id:
         own_role = "owner" if (user.role or "").lower() == "owner" else "member"

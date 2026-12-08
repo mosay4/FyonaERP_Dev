@@ -400,6 +400,17 @@ final localMemberPermissionsProvider = FutureProvider<Map<String, bool>?>((ref) 
       .withSync(scope, (db) => db.memberPermissions(scope, user.id));
 });
 
+/// The server's grant for the selected branch (owner 08-12: each branch of
+/// an employee has its own permissions), else the company-wide one.
+Object? _branchGrant(Map c) {
+  final perBranch = c['branch_permissions'];
+  final branch = BranchScope.branchId;
+  if (perBranch is Map && branch != null && perBranch[branch] is Map) {
+    return perBranch[branch];
+  }
+  return c['permissions'];
+}
+
 final employeePermissionsProvider = Provider<Map<String, bool>>((ref) {
   ref.watch(branchEpochProvider);
   final synced = ref.watch(localMemberPermissionsProvider).valueOrNull;
@@ -412,7 +423,7 @@ final employeePermissionsProvider = Provider<Map<String, bool>>((ref) {
     final server = companies
         .where((c) =>
             '${c['organization_id']}' == org && '${c['role']}' == 'member')
-        .map((c) => c['permissions'])
+        .map(_branchGrant)
         .whereType<Map>()
         .firstOrNull;
     return {
@@ -426,7 +437,7 @@ final employeePermissionsProvider = Provider<Map<String, bool>>((ref) {
   }
   for (final c in companies) {
     if ('${c['organization_id']}' == org && '${c['role']}' == 'member') {
-      final raw = c['permissions'];
+      final raw = _branchGrant(c);
       if (raw is Map) {
         return {
           for (final e in raw.entries) '${e.key}': e.value == true,

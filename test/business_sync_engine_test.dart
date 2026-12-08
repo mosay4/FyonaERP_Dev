@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -508,6 +509,118 @@ void main() {
     }
     expect((await staff.db.syncNotices()).map((n) => n.kind), ['revoked']);
     expect(await owner.db.syncNotices(), isEmpty);
+  });
+
+  test('owner 08-12: an employee of two branches has each branch\'s own '
+      'permissions and salary; one branch never changes the other', () async {
+    final owner = await device('المالك');
+    final branchB = _id();
+    final ownerB = DirectoryAccess(
+      workspace: workspace,
+      branchId: branchB,
+      readable: {_customer, DirectoryPartyKind.supplier},
+      writable: {_customer, DirectoryPartyKind.supplier},
+      financialCutover: true,
+    );
+    final staffId = _id();
+    final staffWorkspace = DirectoryWorkspace(
+      server: workspace.server,
+      accountId: staffId,
+      organizationId: workspace.organizationId,
+    );
+    final root = await Directory.systemTemp.createTemp('fyona-sync-staff-br-');
+    roots.add(root);
+    final staffDb = await DirectoryDatabase.open(
+      root: root,
+      workspace: staffWorkspace,
+      keys: FixtureDirectoryKeys(),
+    );
+    final staffReplica = await staffDb.syncReplicaId();
+    await staffDb.syncSetAuthor(userId: staffId, name: 'الموظف خالد');
+    relay.register(staffReplica);
+    DirectoryAccess staffIn(String b) => DirectoryAccess(
+      workspace: staffWorkspace,
+      branchId: b,
+      readable: {_customer, DirectoryPartyKind.supplier},
+      writable: {_customer, DirectoryPartyKind.supplier},
+      member: true,
+      financialCutover: true,
+    );
+    final staffA = staffIn(branch);
+    final staffB = staffIn(branchB);
+    final staff = _Device(
+      staffDb,
+      staffReplica,
+      BusinessLedgerAccess(staffA, BusinessLedgerAction.values.toSet()),
+      staffA,
+    );
+    devices.add(staff);
+
+    final employee = await owner.db.createLocalEmployee(owner.directory, {
+      'full_name': 'خالد',
+      'salary': 1000,
+      'permissions': {'customers': true, 'banks': true, 'sales': true},
+      'branch_ids': [branch, branchB],
+    });
+    final id = employee['id'] as String;
+    await owner.db.markEmployeeServer(owner.directory, id, linkedUserId: staffId);
+    // In branch B the owner turns banks off and gives another salary.
+    await owner.db.updateLocalEmployee(ownerB, id, {
+      'salary': 700,
+      'permissions': {'customers': true, 'banks': false, 'sales': true},
+    });
+    Map perms(Map<String, Object?>? row) =>
+        row!['permissions'] as Map;
+    final inA = await owner.db.localEmployee(owner.directory, id);
+    final inB = await owner.db.localEmployee(ownerB, id);
+    expect(perms(inA)['banks'], true);
+    expect(perms(inB)['banks'], false);
+    expect(inA!['salary'], 1000);
+    expect(inB!['salary'], 700);
+    // Each branch's employees list shows that branch's own values.
+    expect((await owner.db.localEmployees(ownerB)).single['salary'], 700);
+
+    await relay.sync([owner, staff]);
+    expect((await staff.db.memberPermissions(staffA, staffId))!['banks'], true);
+    expect((await staff.db.memberPermissions(staffB, staffId))!['banks'], false);
+
+    // Branch A change later: branch B keeps its own (and the reverse).
+    await owner.db.updateLocalEmployee(owner.directory, id, {
+      'permissions': {'customers': false, 'banks': true, 'sales': true},
+    });
+    await relay.sync([owner, staff]);
+    expect((await staff.db.memberPermissions(staffA, staffId))!['customers'], false);
+    expect((await staff.db.memberPermissions(staffB, staffId))!['customers'], true);
+    expect((await staff.db.memberPermissions(staffB, staffId))!['banks'], false);
+
+    // A (modified) app opens a bank account in each branch: the one in
+    // branch B (banks off there) is cancelled on every device; A stays.
+    final keptAccount = _id();
+    await staff.ledger.createAccount(
+      BusinessLedgerAccess(staffA, BusinessLedgerAction.values.toSet()),
+      commandId: keptAccount,
+      bankName: 'بنك أ',
+      accountName: 'أ',
+      accountNumber: '1',
+      currency: 'SAR',
+    );
+    final cancelled = _id();
+    await staff.ledger.createAccount(
+      BusinessLedgerAccess(staffB, BusinessLedgerAction.values.toSet()),
+      commandId: cancelled,
+      bankName: 'بنك ب',
+      accountName: 'ب',
+      accountNumber: '2',
+      currency: 'SAR',
+    );
+    await relay.sync([owner, staff]);
+    await relay.sync([owner, staff]);
+    final ownerAccountsB = await owner.ledger.accounts(
+      BusinessLedgerAccess(ownerB, BusinessLedgerAction.values.toSet()),
+    );
+    expect(ownerAccountsB.map((a) => a['account_id'] ?? a['id']), isNot(contains(cancelled)));
+    expect((await owner.ledger.accounts(owner.access)).map((a) => a['account_id'] ?? a['id']), contains(keptAccount));
+    expect((await staff.db.syncNotices()).map((n) => n.kind), ['revoked']);
   });
 
   test('red team 06-12: a delete needs its own permission (an employee '

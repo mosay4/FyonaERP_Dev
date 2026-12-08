@@ -131,6 +131,13 @@ class EmployeeApi {
         'salary_currency': row['salary_currency'],
         'permissions': jsonDecode('${row['permissions'] ?? '{}'}'),
         if (row['branch_ids'] != null) 'branch_ids': jsonDecode('${row['branch_ids']}'),
+        // Owner 08-12: each branch's own permissions (server checks the
+        // branch a request is made in).
+        if (row['branch_profiles'] != null)
+          'branch_permissions': {
+            for (final e in employeeBranchProfiles(row['branch_profiles']).entries)
+              if (e.value['permissions'] is Map) e.key: e.value['permissions'],
+          },
       };
       if (row['deleted_us'] != null) {
         try {
@@ -154,15 +161,19 @@ class EmployeeApi {
     var joined = false;
     for (final e in server) {
       if (e['linked_user_id'] == null) continue;
-      joined |=
+      final newlyLinked =
           linkedHere.containsKey('${e['id']}') &&
           linkedHere['${e['id']}'] != '${e['linked_user_id']}';
+      joined |= newlyLinked;
       try {
         await local.markEmployeeServer(
           '${e['id']}',
           linkedUserId: '${e['linked_user_id']}',
           userName: e['user_name'] as String?,
           userCode: e['user_code'] as String?,
+          // Owner 08-12: a just-accepted employee gets each branch's own
+          // permissions on the server at the next sync.
+          synced: !newlyLinked,
         );
       } catch (_) {}
     }

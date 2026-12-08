@@ -54,7 +54,8 @@ void main() {
     expect(tester.getCenter(save).dx, lessThan(tester.getCenter(find.text('صلاحيات مخصصة')).dx - 40));
     await tester.tap(find.byType(Switch).first); await tester.pumpAndSettle();
     await tester.tap(save); await tester.pumpAndSettle();
-    expect(saved?['dashboard'], isFalse);
+    expect(saved?['banks'], isFalse);
+    expect(saved?['dashboard'], isTrue); // home is always on (owner 08-12)
   });
 
   testWidgets('employee branch epoch clears previous branch list to empty', (tester) async {

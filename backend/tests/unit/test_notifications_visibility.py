@@ -42,14 +42,15 @@ def _dev_dsn():
                     url = line.split("=", 1)[1].strip().strip('"').strip("'")
         except Exception:
             pass
-    return url
+    # tools/claude/backend_tests.sh: its throw-away PostgreSQL.
+    return url or (os.environ.get("DATABASE_URL") if os.environ.get("FYONA_TEST_CUTOVER_SOCKET") else None)
 
 
 def _dsn_for(dbname):
     base = _dev_dsn()
     assert base, "no dev DATABASE_URL found for scratch DB"
-    head, _, tail = base.rpartition("/")
-    dbpart, sep, query = tail.partition("?")
+    path, sep, query = base.partition("?")  # a socket ?host= has slashes
+    head, _, dbpart = path.rpartition("/")
     out = f"{head}/{dbname}{sep}{query}" if sep else f"{head}/{dbname}"
     return out
 

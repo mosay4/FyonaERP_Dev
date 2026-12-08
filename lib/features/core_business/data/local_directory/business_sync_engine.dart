@@ -828,7 +828,7 @@ extension BusinessSyncEngine on DirectoryDatabase {
         int.tryParse(await _syncGet(txn, 'permissions_checked_through') ?? '') ?? 0;
     final ops = await txn.rawQuery(
       '''
-      SELECT op_id, seq, author_user FROM $_syncLog
+      SELECT op_id, seq, author_user, branch_id FROM $_syncLog
       WHERE status = 'applied' AND author_user IN (${members.map((_) => '?').join(',')})
         AND (seq IS NULL OR seq > ?)
       ORDER BY COALESCE(seq, $_syncNever), applied_us
@@ -849,7 +849,23 @@ extension BusinessSyncEngine on DirectoryDatabase {
       );
       final needed = _syncRequiredPermission(changes);
       if (needed != null) {
-        final grant = await _syncMemberGrant(txn, op['author_user'] as String, seq);
+        // Owner 08-12: checked against the permissions of the branch the
+        // operation was made in (each branch has its own).
+        var branch = op['branch_id'] as String?;
+        if (branch == null) for (final c in changes) {
+          final raw = c['new_row'] ?? c['old_row'];
+          final row = raw == null ? null : jsonDecode(raw as String);
+          if (row is Map && row['branch_id'] is String) {
+            branch = row['branch_id'] as String;
+            break;
+          }
+        }
+        final grant = await _syncMemberGrant(
+          txn,
+          op['author_user'] as String,
+          seq,
+          branch: branch,
+        );
         if (grant == null || !_syncAllowed(grant, needed)) {
           await _syncReject(txn, opId, BusinessSyncConflict.revoked, winner: null);
           changed = true;
@@ -867,8 +883,9 @@ extension BusinessSyncEngine on DirectoryDatabase {
   Future<Map<String, bool>?> _syncMemberGrant(
     DatabaseExecutor db,
     String userId,
-    int? seq,
-  ) async {
+    int? seq, {
+    String? branch,
+  }) async {
     final rows = await db.rawQuery(
       '''
       SELECT c.new_row FROM $_syncChanges c JOIN $_syncLog l ON l.op_id = c.op_id
@@ -880,7 +897,9 @@ extension BusinessSyncEngine on DirectoryDatabase {
       ''',
       [userId, seq ?? _syncNever],
     );
-    Map? row = rows.isEmpty ? null : jsonDecode(rows.single['new_row'] as String) as Map;
+    Map<String, Object?>? row = rows.isEmpty
+        ? null
+        : Map<String, Object?>.from(jsonDecode(rows.single['new_row'] as String) as Map);
     // No history here (e.g. a device that joined by snapshot): the record.
     row ??= (await db.query(
       'business_employees',
@@ -889,6 +908,7 @@ extension BusinessSyncEngine on DirectoryDatabase {
       limit: 1,
     )).singleOrNull;
     if (row == null || row['deleted_us'] != null) return null;
+    row = employeeRowInBranch(row, branch);
     try {
       final raw = jsonDecode('${row['permissions'] ?? '{}'}') as Map;
       return {for (final e in raw.entries) '${e.key}': e.value == true};

@@ -123,6 +123,7 @@ final class EmployeeLocalFinance {
     String? linkedUserId,
     String? userName,
     String? userCode,
+    bool synced = true,
   }) => _records(
     (db, scope) => db.markEmployeeServer(
       scope,
@@ -130,6 +131,7 @@ final class EmployeeLocalFinance {
       linkedUserId: linkedUserId,
       userName: userName,
       userCode: userCode,
+      synced: synced,
     ),
   );
 

@@ -73,6 +73,15 @@ async def member_policy(db, request, user_id):
             or 'read' in permissions or 'write' in permissions):
         return None
     permissions = permissions if isinstance(permissions, dict) else {}
+    # Owner 08-12: the branch the request is made in has its own permissions.
+    branch = str(scope.get('branch')) if scope and scope.get('branch') else None
+    if branch:
+        try:
+            own = json.loads(member.per_branch or '{}').get(branch)
+        except (ValueError, TypeError, AttributeError):
+            own = None
+        if isinstance(own, dict):
+            permissions = own
     request.state.employee_policy = permissions
     if request.method == 'POST' and request.headers.get('content-type', '').startswith('application/json'):
         from ...core.request_body import json_object
