@@ -17,7 +17,7 @@ void main() {
       TextButton(onPressed: () async {
         result = await Navigator.of(context).push<Map<String, bool>>(
           MaterialPageRoute(builder: (_) => const EmployeeCustomPermissionsPage(
-            value: {'dashboard': false})));
+            value: {'banks': false})));
       }, child: const Text('open')))));
     await tester.tap(find.text('open'));
     await tester.pumpAndSettle();
@@ -60,7 +60,7 @@ void main() {
                               MaterialPageRoute(
                                 builder: (_) =>
                                     const EmployeeCustomPermissionsPage(
-                                      value: {'dashboard': false},
+                                      value: {'banks': false},
                                     ),
                               ),
                             );

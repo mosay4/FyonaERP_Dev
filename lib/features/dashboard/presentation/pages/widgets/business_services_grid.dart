@@ -45,49 +45,54 @@ class BusinessServicesGrid extends ConsumerWidget {
   /// The same visual language as the Personal home grid: ONE two-tone
   /// icon per button (32px, theme-aware grey outline + the burgundy
   /// detail accent). No colored chips, no per-button palettes.
-  static Widget _glyph(BuildContext context, String key) {
+  static Widget _glyph(BuildContext context, String key) => glyph(context, key);
+
+  /// The button's icon; [size]/[color] let the bottom bar reuse it.
+  static Widget glyph(BuildContext context, String key, {double size = 32, Color? color}) {
+    final grey = color ?? AppColors.textSecondary;
+    final accent = color ?? AppColors.primary;
     switch (key) {
       case 'bizSaleInvoice':
         // Sale invoice: a receipt with the money mark — one clear outline, no red marks (owner, 02-12).
         return TwoToneIcon(
           data: const TwoToneIconData(outline: HugeIcons.strokeRoundedReceiptDollar),
-          size: 32,
-          outlineColor: AppColors.textSecondary,
+          size: size,
+          outlineColor: grey,
         );
       case 'bizPurchaseInvoice':
         // Purchase invoice: the shopping cart — one clear outline, no red marks (owner, 02-12).
         return TwoToneIcon(
           data: const TwoToneIconData(outline: HugeIcons.strokeRoundedShoppingCart01),
-          size: 32,
-          outlineColor: AppColors.textSecondary,
+          size: size,
+          outlineColor: grey,
         );
       case 'bizReturns':
         return TwoToneIcon(
           data: TwoToneIcons.repeat,
-          size: 32,
-          outlineColor: AppColors.textSecondary,
-          detailColor: AppColors.primary,
+          size: size,
+          outlineColor: grey,
+          detailColor: accent,
         );
       case 'bizCustomers':
         return TwoToneIcon(
           data: TwoToneIcons.users,
-          size: 32,
-          outlineColor: AppColors.textSecondary,
-          detailColor: AppColors.primary,
+          size: size,
+          outlineColor: grey,
+          detailColor: accent,
         );
       case 'bizSuppliers':
         return TwoToneIcon(
           data: TwoToneIcons.truck,
-          size: 32,
-          outlineColor: AppColors.textSecondary,
-          detailColor: AppColors.primary,
+          size: size,
+          outlineColor: grey,
+          detailColor: accent,
         );
       case 'bizWarehouse':
         // Inventory: a stock box — one clear outline, no red marks (owner, 02-12).
         return TwoToneIcon(
           data: const TwoToneIconData(outline: HugeIcons.strokeRoundedPackage),
-          size: 32,
-          outlineColor: AppColors.textSecondary,
+          size: size,
+          outlineColor: grey,
         );
       case 'bizExpenses':
         // Expense / income: a wallet with money going in and out.
@@ -99,51 +104,52 @@ class BusinessServicesGrid extends ConsumerWidget {
             detailOffsetX: -1,
             detailOffsetY: 1.5,
           ),
-          size: 32,
-          outlineColor: AppColors.textSecondary,
-          detailColor: AppColors.primary,
+          size: size,
+          outlineColor: grey,
+          detailColor: accent,
         );
       case 'bizReconcile':
         return TwoToneIcon(
           data: TwoToneIcons.check,
-          size: 32,
-          outlineColor: AppColors.textSecondary,
-          detailColor: AppColors.primary,
+          size: size,
+          outlineColor: grey,
+          detailColor: accent,
         );
       case 'bizInvoices':
         // All invoices: a stack of papers — one clear outline, no red marks (owner, 02-12).
         return TwoToneIcon(
           data: const TwoToneIconData(outline: HugeIcons.strokeRoundedFiles02),
-          size: 32,
-          outlineColor: AppColors.textSecondary,
+          size: size,
+          outlineColor: grey,
         );
       case 'bizTransactions':
         // Transactions: money moving — one clear outline, no red marks (owner, 02-12).
         return TwoToneIcon(
           data: const TwoToneIconData(outline: HugeIcons.strokeRoundedTransaction),
-          size: 32,
-          outlineColor: AppColors.textSecondary,
+          size: size,
+          outlineColor: grey,
         );
       case 'bizEmployees':
         // Employees: a staff ID card — one clear outline, no red marks (owner, 02-12).
         return TwoToneIcon(
           data: const TwoToneIconData(outline: HugeIcons.strokeRoundedIdentityCard),
-          size: 32,
-          outlineColor: AppColors.textSecondary,
+          size: size,
+          outlineColor: grey,
         );
       case 'bizSara':
       default:
         return TwoToneIcon(
           data: TwoToneIcons.sara,
-          size: 32,
-          outlineColor: AppColors.textSecondary,
-          detailColor: AppColors.primary,
+          size: size,
+          outlineColor: grey,
+          detailColor: accent,
         );
     }
   }
 
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  /// The buttons this user may use here, in the grid's order (employee
+  /// rights + the merchant's customization + read-only all-branches).
+  static List<String> allowedKeys(WidgetRef ref) {
     const permissionKeys = <String, String>{
       'bizSaleInvoice': 'sales.create',
       'bizPurchaseInvoice': 'purchases.create',
@@ -187,59 +193,12 @@ class BusinessServicesGrid extends ConsumerWidget {
               : ref.watch(businessVisibleProvider(permissionKeys[k] ?? 'dashboard')),
         )
         .toList();
-    final rows = <List<String>>[];
-    for (var i = 0; i < allowed.length; i += 3) {
-      rows.add(allowed.sublist(i, (i + 3).clamp(0, allowed.length)));
-    }
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 20),
-      child: Column(
-        children: [
-          for (var r = 0; r < rows.length; r++) ...[
-            if (r > 0) const SizedBox(height: 8),
-            Row(
-              children: [
-                // Natural 3-column grid: the last row keeps the EXACT same
-                // tile sizes; its third slot stays completely empty.
-                for (var i = 0; i < rows[r].length; i++)
-                  Expanded(
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 4),
-                      child: rows[r][i] == 'bizSara'
-                          ? TourAnchor(id: 'biz.sara', child: _BusinessActionCard(labelKey: rows[r][i]))
-                          : _BusinessActionCard(labelKey: rows[r][i]),
-                    ),
-                  ),
-              ],
-            ),
-          ],
-        ],
-      ),
-    );
+    return allowed;
   }
-}
 
-class _BusinessActionCard extends StatefulWidget {
-  final String labelKey;
-
-  const _BusinessActionCard({required this.labelKey});
-
-  @override
-  State<_BusinessActionCard> createState() => _BusinessActionCardState();
-}
-
-class _BusinessActionCardState extends State<_BusinessActionCard>
-    with SingleTickerProviderStateMixin {
-  double _scale = 1.0;
-
-  Future<void> _tap(BuildContext context) async {
-    HapticFeedback.lightImpact();
-    setState(() => _scale = 0.96);
-    Future.delayed(const Duration(milliseconds: 120), () {
-      if (mounted) setState(() => _scale = 1.0);
-    });
+  /// What a home button does — the bottom bar uses the same (owner 08-12).
+  static Future<void> open(BuildContext context, String key) async {
     // Live buttons navigate; the rest stay shells until their step lands.
-    final key = widget.labelKey;
     // A button the admin stopped plays the maintenance motion instead.
     final maintenanceKey = kBusinessTileMaintenanceKey[key];
     if (maintenanceKey != null &&
@@ -260,7 +219,7 @@ class _BusinessActionCardState extends State<_BusinessActionCard>
         (key == 'bizSaleInvoice' ||
             key == 'bizPurchaseInvoice' ||
             key == 'bizReconcile')) {
-      await _showReadOnly(context);
+      await showBusinessReadOnlyDialog(context);
       return;
     }
     if (key == 'bizSaleInvoice') {
@@ -358,7 +317,63 @@ class _BusinessActionCardState extends State<_BusinessActionCard>
       );
   }
 
-  Future<void> _showReadOnly(BuildContext context) => showBusinessReadOnlyDialog(context);
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final allowed = allowedKeys(ref);
+    final rows = <List<String>>[];
+    for (var i = 0; i < allowed.length; i += 3) {
+      rows.add(allowed.sublist(i, (i + 3).clamp(0, allowed.length)));
+    }
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 20),
+      child: Column(
+        children: [
+          for (var r = 0; r < rows.length; r++) ...[
+            if (r > 0) const SizedBox(height: 8),
+            Row(
+              children: [
+                // Natural 3-column grid: the last row keeps the EXACT same
+                // tile sizes; its third slot stays completely empty.
+                for (var i = 0; i < rows[r].length; i++)
+                  Expanded(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 4),
+                      child: rows[r][i] == 'bizSara'
+                          ? TourAnchor(id: 'biz.sara', child: _BusinessActionCard(labelKey: rows[r][i]))
+                          : _BusinessActionCard(labelKey: rows[r][i]),
+                    ),
+                  ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _BusinessActionCard extends StatefulWidget {
+  final String labelKey;
+
+  const _BusinessActionCard({required this.labelKey});
+
+  @override
+  State<_BusinessActionCard> createState() => _BusinessActionCardState();
+}
+
+class _BusinessActionCardState extends State<_BusinessActionCard>
+    with SingleTickerProviderStateMixin {
+  double _scale = 1.0;
+
+  Future<void> _tap(BuildContext context) async {
+    HapticFeedback.lightImpact();
+    setState(() => _scale = 0.96);
+    Future.delayed(const Duration(milliseconds: 120), () {
+      if (mounted) setState(() => _scale = 1.0);
+    });
+    await BusinessServicesGrid.open(context, widget.labelKey);
+  }
+
 
   @override
   Widget build(BuildContext context) {

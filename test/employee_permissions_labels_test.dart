@@ -81,7 +81,8 @@ void main() {
           ),
         ),
       );
-      expect(find.text(arabic ? 'الرئيسية' : 'Dashboard'), findsOneWidget);
+      // The home screen is always on: no switch for it (owner 08-12).
+      expect(find.text(arabic ? 'الرئيسية' : 'Dashboard'), findsNothing);
       expect(find.text(arabic ? 'البنوك' : 'Banks'), findsOneWidget);
       for (final group in ['sales', 'purchases', 'reconciliation']) {
         final title = find.text(employeeGroupLabel(group, arabic: arabic));

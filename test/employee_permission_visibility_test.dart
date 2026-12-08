@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fyona_flutter/features/dashboard/presentation/pages/widgets/business_services_grid.dart';
 import 'package:go_router/go_router.dart';
 import 'package:fyona_flutter/core/localization/app_localizations.dart';
 import 'package:fyona_flutter/features/dashboard/presentation/pages/business_dashboard_page.dart';
@@ -79,20 +80,37 @@ void main() {
       ]) {
         expect(find.text(l10n.translate(key)), findsNothing, reason: key);
       }
+      Finder inGrid(String key) => find.descendant(
+        of: find.byType(BusinessServicesGrid),
+        matching: find.text(l10n.translate(key)),
+      );
       for (final key in ['bizCustomers', 'bizWarehouse', 'bizExpenses']) {
-        expect(find.text(l10n.translate(key)), findsOneWidget, reason: key);
+        expect(inGrid(key), findsOneWidget, reason: key);
+        // Owner 08-12: Banks, Debts and Reports are off — the bar is never
+        // empty: it takes the home buttons this employee may use.
+        expect(
+          find.descendant(
+            of: find.byType(BusinessBottomNav),
+            matching: find.text(l10n.translate(key)),
+          ),
+          findsOneWidget,
+          reason: 'bar $key',
+        );
       }
+      expect(
+        find.descendant(
+          of: find.byType(BusinessBottomNav),
+          matching: find.text(l10n.translate('bizHome')),
+        ),
+        findsOneWidget,
+      );
       expect(find.byType(HomeAccountCard), findsNothing);
       expect(find.byIcon(Icons.account_balance_outlined), findsNothing);
       expect(bankLoads, 0);
       // Three surviving tiles occupy one complete row, not their old slots.
-      final customers = tester.getCenter(
-        find.text(l10n.translate('bizCustomers')),
-      );
-      final inventory = tester.getCenter(
-        find.text(l10n.translate('bizWarehouse')),
-      );
-      final income = tester.getCenter(find.text(l10n.translate('bizExpenses')));
+      final customers = tester.getCenter(inGrid('bizCustomers'));
+      final inventory = tester.getCenter(inGrid('bizWarehouse'));
+      final income = tester.getCenter(inGrid('bizExpenses'));
       expect(customers.dy, inventory.dy);
       expect(inventory.dy, income.dy);
       expect(tester.takeException(), isNull);

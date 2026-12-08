@@ -65,7 +65,18 @@ class EmployeeFeatureGate extends ConsumerWidget {
       permitted &= ref.watch(
         employeeReportCanProvider(uri.queryParameters['kind'] ?? 'overview'),
       );
-    if (!permitted) return const Center(child: Icon(Icons.lock_outline_rounded));
+    if (!permitted) {
+      // Owner 08-12: the merchant turned this off while the employee was on
+      // it — back to the home screen (always open) instead of a locked page.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (context.mounted &&
+            GoRouterState.of(context).uri.path == uri.path &&
+            uri.path != '/dashboard') {
+          context.go('/dashboard');
+        }
+      });
+      return const Center(child: Icon(Icons.lock_outline_rounded));
+    }
     // FYONA Smart Workspace: a feature the merchant hid (its records stay
     // readable — hiding is never deleting).
     if (key != null && !workspaceRecordRoute(route) && !ref.watch(workspaceAllowsProvider(key))) {

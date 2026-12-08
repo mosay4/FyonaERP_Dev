@@ -2661,17 +2661,20 @@ class _MainShellState extends ConsumerState<MainShell>
                             fullScreen: true,
                             child: MerchantWorkspaceGate(
                               route: currentRoute,
-                              child: EmployeeFeatureGate(
-                                route: currentRoute,
-                                 child: PersonalRelayRuntime(child: PeerRelayRuntime(child: isPersonal ? widget.child
-                                      : EmployeeDeviceFinanceRuntime(
-                                          child: BusinessSyncRuntime(
-                                            child: BusinessCashRelayRuntime(
-                                              child: BusinessPartyShareRuntime(child: widget.child),
-                                            ),
+                              // Owner 08-12: a page whose permission was just
+                              // turned off is closed — never the sync with it
+                              // (the runtimes used to sit inside the lock).
+                              child: PersonalRelayRuntime(child: PeerRelayRuntime(child: isPersonal
+                                  ? EmployeeFeatureGate(route: currentRoute, child: widget.child)
+                                  : EmployeeDeviceFinanceRuntime(
+                                      child: BusinessSyncRuntime(
+                                        child: BusinessCashRelayRuntime(
+                                          child: BusinessPartyShareRuntime(
+                                            child: EmployeeFeatureGate(route: currentRoute, child: widget.child),
                                           ),
-                                        ))),
-                              ),
+                                        ),
+                                      ),
+                                    ))),
                             ),
                           ),
                         ),

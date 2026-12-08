@@ -10,6 +10,7 @@ import '../../../../../core/localization/app_localizations.dart';
 import '../../../../../shared/widgets/liquid_glass_nav_bar.dart';
 import '../../../../../core/router/route_names.dart';
 import 'business_icon_theme.dart';
+import 'business_services_grid.dart';
 import '../../../../personal/presentation/providers/merchant_unread_provider.dart';
 import '../../../../purchases/presentation/providers/purchase_providers.dart';
 import '../../../../sales/presentation/providers/sale_providers.dart';
@@ -153,6 +154,36 @@ class _BusinessBottomNavState extends ConsumerState<BusinessBottomNav> {
     return true;
   }
 
+  /// Where each home button leads (the bar marks the one that is open).
+  static const _serviceRoutes = {
+    'bizSaleInvoice': RouteNames.salesAdd,
+    'bizPurchaseInvoice': RouteNames.purchasesAdd,
+    'bizReturns': RouteNames.returns,
+    'bizCustomers': RouteNames.customers,
+    'bizSuppliers': RouteNames.suppliers,
+    'bizWarehouse': RouteNames.inventory,
+    'bizExpenses': RouteNames.businessIncomeExpense,
+    'bizReconcile': RouteNames.reconciliation,
+    'bizInvoices': RouteNames.invoices,
+    'bizTransactions': RouteNames.businessTransactions,
+    'bizEmployees': '/employees',
+    'bizSara': RouteNames.ai,
+  };
+
+  Future<void> _onService(BuildContext context, String key) async {
+    if (_navigating) return;
+    final route = _serviceRoutes[key];
+    if (route != null && GoRouterState.of(context).uri.path.startsWith(route)) return;
+    _navigating = true;
+    try {
+      HapticFeedback.lightImpact();
+      if (!await _leaveInvoiceIfNeeded(context, ref) || !context.mounted) return;
+      await BusinessServicesGrid.open(context, key);
+    } finally {
+      _navigating = false;
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final unread = ref.watch(debtUnreadProvider('merchant')).valueOrNull ?? 0;
@@ -175,18 +206,41 @@ class _BusinessBottomNavState extends ConsumerState<BusinessBottomNav> {
         : path.startsWith('/reports')
         ? 3
         : 0;
-    final currentIndex = visible.indexWhere((e) => e.$1 == currentOriginal);
+    // Owner 08-12: an employee whose Banks / Debts / Reports are off had an
+    // EMPTY bar. The free places take the home buttons this employee may
+    // use, in the home screen's order — the bar follows the permissions.
+    final services = ref.watch(employeeWorkspaceCompanyProvider) != null &&
+            visible.length < _items.length
+        ? BusinessServicesGrid.allowedKeys(ref)
+            .take(_items.length - visible.length)
+            .toList()
+        : const <String>[];
+    final openService = services.indexWhere(
+      (k) => _serviceRoutes[k] != null && path.startsWith(_serviceRoutes[k]!),
+    );
+    final currentIndex = openService >= 0
+        ? visible.length + openService
+        : visible.indexWhere((e) => e.$1 == currentOriginal);
     final l10n = AppLocalizations.of(context);
     return LiquidGlassNavBar(
       currentIndex: currentIndex,
       accent: bizIconRed(context),
-      onTap: (vi) => _onTap(context, ref, visible[vi].$1),
+      onTap: (vi) => vi < visible.length
+          ? _onTap(context, ref, visible[vi].$1)
+          : _onService(context, services[vi - visible.length]),
       items: [
         for (final (originalIndex, item) in visible)
           LiquidGlassNavItem(
             label: l10n.translate(item.labelKey),
             badge: originalIndex == 2 && unread > 0,
             icon: (active, color) => Icon(item.icon, size: 20, color: color),
+          ),
+        for (final key in services)
+          LiquidGlassNavItem(
+            label: l10n.translate(key),
+            badge: false,
+            icon: (active, color) =>
+                BusinessServicesGrid.glyph(context, key, size: 20, color: color),
           ),
       ],
     );

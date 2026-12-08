@@ -175,6 +175,10 @@ const employeePermissionOrder = [
 bool employeePermissionAllowed(Map<String, bool> permissions, String key) {
   final parent = key.split('.').first;
   if (parent == 'employees' || parent == 'subscription' || parent == 'ai') return false;
+  // Owner 08-12: the home screen is the base of the app — it can never be
+  // turned off for an employee (with everything else off, the screen locked
+  // and the bottom bar was left empty).
+  if (parent == 'dashboard') return true;
   const legacy = {
     'falcon': 'inventory',
     'transactions': 'dashboard',

@@ -38,6 +38,7 @@ void main() {
       initialExtra: extra,
       routes: [
         GoRoute(path: '/', builder: (_, _) => page),
+        GoRoute(path: '/dashboard', builder: (_, _) => const Text('HOME')),
         if (path != '/')
           GoRoute(path: Uri.parse(path).path, builder: (_, _) => page),
       ],
@@ -229,7 +230,10 @@ void main() {
         path: uri,
       );
       expect(find.text('SECRET BODY'), findsNothing);
-      expect(find.byIcon(Icons.lock_outline_rounded), findsOneWidget);
+      // Owner 08-12: a denied page goes back to the home screen.
+      await tester.pumpAndSettle();
+      expect(find.text('SECRET BODY'), findsNothing);
+      expect(find.text('HOME'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   }
@@ -274,7 +278,9 @@ void main() {
         extra: LocalCommerceTarget(scope, path, id, kind: kind),
       );
       expect(find.text('Protected record'), findsNothing);
-      expect(find.byIcon(Icons.lock_outline_rounded), findsOneWidget);
+      await tester.pumpAndSettle();
+      expect(find.text('Protected record'), findsNothing);
+      expect(find.text('HOME'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   }

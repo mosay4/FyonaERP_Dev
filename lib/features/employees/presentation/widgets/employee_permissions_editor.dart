@@ -47,14 +47,16 @@ class _EmployeePermissionsEditorState extends State<EmployeePermissionsEditor> {
     _value = {...defaultEmployeePermissions(), ...widget.value};
   }
 
-  void _emit() => widget.onChanged({..._value});
+  void _emit() => widget.onChanged({..._value, 'dashboard': true});
 
   @override
   Widget build(BuildContext context) => Column(
     children: [
       for (final key in employeePermissionOrder)
         // A feature the merchant hid is not offered (its saved value stays).
-        if (employeePermissionGroups.containsKey(key) &&
+        // The home screen is always on (owner 08-12): no switch for it.
+        if (key != 'dashboard' &&
+            employeePermissionGroups.containsKey(key) &&
             WorkspaceRules.allows(WorkspaceVisibility.current, key))
           _groupCard(key, employeePermissionGroups[key]!),
     ],
