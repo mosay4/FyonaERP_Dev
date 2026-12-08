@@ -54,21 +54,56 @@ async def _link_for_participant(
 async def _is_staff(db: AsyncSession, link: MerchantLink, user_id: UUID) -> bool:
     """Owner 08-12: an employee of the merchant with the chat permission (and
     access to that customer / supplier) talks to the linked party on the
-    business's behalf — the party sees the business, as with the owner."""
+    business's behalf — the party sees the business, as with the owner.
+
+    Owner 08-12e: permissions are per branch. The branch is the one the
+    employee is working in (the signed branch token of the request): it must
+    be one of theirs and allow chat there. Without a branch, every branch of
+    theirs must allow it (the strictest wins — never more than any branch)."""
     from app.domain.entities.branch_entities import BranchMember
-    row = (await db.execute(select(BranchMember.permissions).where(
+    from app.core.request_branch import current_token
+    from app.domain.services.branch_service import decode_scope_token
+    member = (await db.execute(select(BranchMember).where(
         BranchMember.organization_id == link.merchant_org_id,
         BranchMember.user_id == user_id,
         BranchMember.status == "active",
     ))).scalar_one_or_none()
-    if not row:
+    if member is None or not member.permissions:
         return False
+
+    def load(raw):
+        try:
+            value = json.loads(raw) if isinstance(raw, str) else dict(raw or {})
+        except (TypeError, ValueError):
+            return None
+        return value if isinstance(value, dict) else None
+
+    company = load(member.permissions)
+    if company is None:
+        return False
+    per_branch = load(member.per_branch) or {}
     try:
-        perms = json.loads(row) if isinstance(row, str) else dict(row)
+        mine = set(json.loads(member.branch_ids or "[]"))
     except (TypeError, ValueError):
-        return False
+        mine = set()
+
+    def works_in(branch: str) -> bool:
+        return bool(member.all_branches) or branch in mine
+
     group = "suppliers" if link.party_kind == "supplier" else "customers"
-    return perms.get("chat") is True and perms.get(group) is True
+
+    def allows(perms) -> bool:
+        return isinstance(perms, dict) and perms.get("chat") is True and perms.get(group) is True
+
+    scope = decode_scope_token(current_token())
+    branch = None
+    if (scope and str(scope.get("sub")) == str(user_id)
+            and str(scope.get("org")) == str(link.merchant_org_id) and scope.get("branch")):
+        branch = str(scope["branch"])
+    if branch is not None:
+        return works_in(branch) and allows(per_branch.get(branch, company))
+    return allows(company) and all(
+        allows(perms) for b, perms in per_branch.items() if works_in(b))
 
 
 async def _merchant_side(db: AsyncSession, link: MerchantLink, user_id: UUID) -> bool:

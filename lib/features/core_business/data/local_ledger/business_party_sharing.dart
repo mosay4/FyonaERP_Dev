@@ -440,6 +440,17 @@ final class BusinessPartySharing {
     // deletes it once delivered; the server keeps nothing.
     final now = DateTime.now().toUtc();
     final linkId = '${status['id']}';
+    // Owner 08-12e: how far this device's ledger has synced. A device that is
+    // behind publishes an older state with a newer clock: the customer keeps
+    // the copy built from the most advanced ledger, never the latest clock.
+    int? ledgerSeq;
+    try {
+      ledgerSeq = await _store.withSync(
+        scope,
+        (db) => db.syncConfirmedThrough(),
+        write: false,
+      );
+    } catch (_) {}
     final delivered = await _peerPush(
       linkId: linkId,
       opId: const Uuid().v5(linkId, 'fyona.debt-copy.v1:$hash'),
@@ -449,6 +460,7 @@ final class BusinessPartySharing {
         'link_id': linkId,
         'published_at': now.toIso8601String(),
         'published_us': now.microsecondsSinceEpoch,
+        'ledger_seq': ?ledgerSeq,
       },
       notify: _debtNotice(
         cached['shared_totals'],

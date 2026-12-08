@@ -1239,7 +1239,15 @@ extension BusinessSyncEngine on DirectoryDatabase {
             : _syncInt(row[floor.column]) -
                   events.fold<int>(0, (sum, e) => sum + _syncEventDelta(e, floor.column));
         String? previous;
-        var wasCrossed = await floor.crossed(txn, state);
+        // Owner 08-12e: «allow a negative balance» counts as it stood at each
+        // operation's place in server order — the same on every device,
+        // whenever each one decides (never today's value).
+        final isTill = floor.table == 'business_local_accounts';
+        Future<bool> crossedAt(Map<String, Object?> row, int? seq) async => isTill
+            ? _syncInt(row['balance_minor']) < 0 &&
+                !await _syncAllowNegativeAt(txn, '${row['branch_id']}', seq)
+            : floor.crossed(txn, row);
+        var wasCrossed = await crossedAt(state, first['seq'] as int?);
         // A debt or invoice deleted/cancelled (owner 08-12 audit): money
         // collected on it after the deletion, or a deletion that did not know
         // a collection made before it, cannot both stand.
@@ -1285,7 +1293,7 @@ extension BusinessSyncEngine on DirectoryDatabase {
             changed = true;
             break;
           }
-          final crossed = await floor.crossed(txn, state);
+          final crossed = await crossedAt(state, seq);
           // The operation that takes the row past its limit, or deeper past
           // it (an approved overdraft stays; a further withdrawal does not).
           final worse = floor.column == 'paid_minor' ? move > 0 : move < 0;
@@ -1309,6 +1317,59 @@ extension BusinessSyncEngine on DirectoryDatabase {
       await _syncPut(txn, 'floors_checked_through', '$through');
     }
     return changed;
+  }
+
+  /// The branch's negative-balance setting as of server position [seq]: the
+  /// last change of it sequenced at or before [seq] (unsent ones last);
+  /// with no history here (joined by snapshot), the stored value.
+  Future<bool> _syncAllowNegativeAt(
+    Transaction txn,
+    String branch,
+    int? seq,
+  ) async {
+    final rows = await txn.rawQuery(
+      '''
+      SELECT c.new_row FROM $_syncChanges c JOIN $_syncLog l ON l.op_id = c.op_id
+      WHERE c.tbl = 'business_ledger_policy' AND c.pk = ? AND l.status = 'applied'
+        AND c.new_row IS NOT NULL
+        AND COALESCE(l.seq, $_syncNever) <= ?
+      ORDER BY COALESCE(l.seq, $_syncNever) DESC, l.applied_us DESC, c.ord DESC
+      LIMIT 1
+      ''',
+      [jsonEncode([branch]), seq ?? _syncNever],
+    );
+    if (rows.isNotEmpty) {
+      final row = jsonDecode(rows.single['new_row'] as String) as Map;
+      return row['allow_negative'] == 1;
+    }
+    final earlier = await txn.rawQuery(
+      '''
+      SELECT 1 FROM $_syncChanges c JOIN $_syncLog l ON l.op_id = c.op_id
+      WHERE c.tbl = 'business_ledger_policy' AND c.pk = ? AND l.status = 'applied'
+      LIMIT 1
+      ''',
+      [jsonEncode([branch])],
+    );
+    if (earlier.isNotEmpty) {
+      // Every recorded change comes later: before them, the old value.
+      final first = await txn.rawQuery(
+        '''
+        SELECT c.old_row FROM $_syncChanges c JOIN $_syncLog l ON l.op_id = c.op_id
+        WHERE c.tbl = 'business_ledger_policy' AND c.pk = ? AND l.status = 'applied'
+        ORDER BY COALESCE(l.seq, $_syncNever), l.applied_us, c.ord LIMIT 1
+        ''',
+        [jsonEncode([branch])],
+      );
+      final old = first.single['old_row'];
+      return old != null && (jsonDecode(old as String) as Map)['allow_negative'] == 1;
+    }
+    return (await txn.query(
+          'business_ledger_policy',
+          columns: ['allow_negative'],
+          where: 'branch_id = ?',
+          whereArgs: [branch],
+        )).singleOrNull?['allow_negative'] ==
+        1;
   }
 
   /// The operation carries the merchant's explicit one-time overdraft (a

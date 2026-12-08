@@ -369,6 +369,16 @@ async def personal_data_stays_on_devices(request, call_next):
     return await _personal_local_guard(request, call_next)
 
 
+async def branch_of_the_request(request, call_next):
+    from .core.request_branch import guard as _branch_guard
+    return await _branch_guard(request, call_next)
+
+
+async def writes_wait_for_recovery_switch(request, call_next):
+    from .core.write_freeze import guard as _freeze_guard
+    return await _freeze_guard(request, call_next)
+
+
 async def business_reset_reaches_every_device(request, call_next):
     from .domain.services.business_reset_events import guard as _reset_guard
     return await _reset_guard(request, call_next)
@@ -377,6 +387,8 @@ async def business_reset_reaches_every_device(request, call_next):
 app.add_middleware(_asgi_layers.guard(business_reset_reaches_every_device))
 app.add_middleware(_asgi_layers.guard(business_data_stays_on_devices))
 app.add_middleware(_asgi_layers.guard(personal_data_stays_on_devices))
+app.add_middleware(_asgi_layers.guard(branch_of_the_request))
+app.add_middleware(_asgi_layers.guard(writes_wait_for_recovery_switch))
 app.add_middleware(_asgi_layers.StripMetricsCors)
 app.add_middleware(_asgi_layers.RequestId, shutting_down=lambda: _shutting_down)
 

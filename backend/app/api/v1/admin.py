@@ -4457,6 +4457,32 @@ async def run_maintenance_task(body: MaintenanceRunRequest, _=Depends(require_ad
     raise HTTPException(status_code=404, detail="المهمة غير موجودة")
 
 
+class WriteFreezeRequest(BaseModel):
+    frozen: bool
+    max_minutes: float = Field(default=15, ge=1, le=60)
+    # After a switch to the standby server: this server never writes again
+    # until {"retired": false} (owner rollback). Auto-expiry does not apply.
+    retired: Optional[bool] = None
+
+
+@router.get("/admin/maintenance/write-freeze")
+async def get_write_freeze(_=Depends(require_admin_perm("maintenance", "read"))):
+    from ...core import write_freeze
+    return ok(write_freeze.state())
+
+
+@router.post("/admin/maintenance/write-freeze")
+async def post_write_freeze(body: WriteFreezeRequest,
+                            _=Depends(require_admin_perm("maintenance", "update"))):
+    """Recovery Center (FYONA Control): freeze writes before the final backup
+    of a switch, and retire this server after it (prompt 10, 08-12)."""
+    from ...core import write_freeze
+    result = write_freeze.set_state(frozen=body.frozen, max_minutes=body.max_minutes,
+                                    retired=body.retired)
+    logger.warning("write_freeze_changed", extra={"state": result})
+    return ok(result)
+
+
 # ════════════════════════════════════════════════════════════
 #  ADMIN HEALTH
 # ════════════════════════════════════════════════════════════

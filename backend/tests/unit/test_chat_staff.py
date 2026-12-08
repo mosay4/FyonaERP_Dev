@@ -87,3 +87,47 @@ async def test_employee_never_takes_the_party_side(db):
     await db.commit()
     with pytest.raises(ValueError):
         await cs.conversation_info(db, staff, other.id)
+
+
+@pytest.mark.asyncio
+async def test_chat_permission_is_per_branch(db):
+    """Owner 08-12e: chat in branch A, not in branch B — the branch the
+    employee works in decides; without one, the strictest branch wins."""
+    from app.core import request_branch
+    from app.domain.services.branch_service import issue_scope_token
+    a, b, other = uuid4(), uuid4(), uuid4()
+    link, owner, person, staff = await _setup(db, FULL)
+    member = (await db.execute(
+        cs.select(BranchMember).where(BranchMember.user_id == staff))).scalar_one()
+    member.branch_ids = json.dumps([str(a), str(b)])
+    member.per_branch = json.dumps({str(a): FULL, str(b): {**FULL, "chat": False}})
+    await db.commit()
+
+    def working_in(branch):
+        token = issue_scope_token(staff, link.merchant_org_id, branch, False)
+        return request_branch._token.set(token)
+
+    reset = working_in(a)
+    try:
+        assert await cs._is_staff(db, link, staff)
+    finally:
+        request_branch._token.reset(reset)
+    reset = working_in(b)
+    try:
+        assert not await cs._is_staff(db, link, staff)
+        with pytest.raises(ValueError):
+            await cs.send_message(db, staff, link.id, side="merchant", kind="text", text="x")
+    finally:
+        request_branch._token.reset(reset)
+    # A branch that is not theirs never opens it, even with a valid token.
+    reset = working_in(other)
+    try:
+        assert not await cs._is_staff(db, link, staff)
+    finally:
+        request_branch._token.reset(reset)
+    # No branch: B denies, so no.
+    assert not await cs._is_staff(db, link, staff)
+    # Turned back on in B: applies at once.
+    member.per_branch = json.dumps({str(a): FULL, str(b): FULL})
+    await db.commit()
+    assert await cs._is_staff(db, link, staff)

@@ -79,13 +79,23 @@ class PeerStore {
     return raw is Map ? Map<String, dynamic>.from(raw) : null;
   }
 
+  /// A late, older copy never replaces a newer one. Owner 08-12e: «older»
+  /// is the merchant's ledger position first (a merchant device behind on
+  /// sync publishes an old state with a new clock), then the publish time.
+  /// Copies from older apps (no position) compare by time only.
+  static bool newerDebtCopy(Map incoming, Map current) {
+    final seq = incoming['ledger_seq'];
+    final prevSeq = current['ledger_seq'];
+    if (seq is int && prevSeq is int && seq != prevSeq) return seq > prevSeq;
+    final at = incoming['published_us'] as int? ?? 0;
+    final prevAt = current['published_us'] as int? ?? 0;
+    return at >= prevAt;
+  }
+
   Future<void> saveDebtSnapshot(String linkId, Map<String, dynamic> snapshot) =>
       _lock.synchronized(() async {
         final previous = await debtSnapshot(linkId);
-        // A late, older copy never replaces a newer one.
-        final prevAt = previous?['published_us'] as int? ?? 0;
-        final at = snapshot['published_us'] as int? ?? 0;
-        if (previous != null && at < prevAt) return;
+        if (previous != null && !newerDebtCopy(snapshot, previous)) return;
         await _writeJson('debt_$linkId', snapshot);
       });
 

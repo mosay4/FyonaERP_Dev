@@ -362,6 +362,9 @@ void main() {
       await until(edit);
       await tester.tap(edit);
       await tester.pumpAndSettle();
+      // The sheet opens on the newest copy (owner 07-12h): a quick local
+      // read first — wait for it before taking the permission away.
+      await until(find.widgetWithText(FilledButton, 'حفظ التعديلات'));
       final detail = tester.element(find.byType(DebtOperationDetailPage));
       final grants = ProviderScope.containerOf(detail).read(denied.notifier);
       grants.state = {'customers.edit'};

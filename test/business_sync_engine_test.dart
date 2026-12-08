@@ -22,7 +22,14 @@ final class _Relay {
 
   void register(String replica) => inbox.putIfAbsent(replica, () => {});
 
+  /// Recovery switch (08-12): the server refuses every write (503).
+  bool frozen = false;
+
+  /// The server stored the push but its answer never reached the phone.
+  bool loseReply = false;
+
   Future<void> push(_Device d) async {
+    if (frozen) throw const SocketException('503 write freeze');
     final out = await d.db.syncOutbox();
     final sequenced = <String, int>{};
     for (final op in out) {
@@ -36,6 +43,7 @@ final class _Relay {
       }
       sequenced[op.id] = seq;
     }
+    if (loseReply) return;
     await d.db.syncPushed(sequenced);
   }
 
@@ -509,6 +517,48 @@ void main() {
     }
     expect((await staff.db.syncNotices()).map((n) => n.kind), ['revoked']);
     expect(await owner.db.syncNotices(), isEmpty);
+  });
+
+  test('recovery switch 08-12: work saved during a write freeze stays on '
+      'the phone and arrives exactly once after it, even when a reply is lost',
+      () async {
+    final a = await device('أحمد');
+    final b = await device('سالم');
+    final till = await openAccount(a, opening: 50000);
+    final customer = await a.db.create(a.directory, _customer, name: 'عميل');
+    final ref = DirectoryPartyReference(scope: a.directory, kind: _customer, id: customer.id);
+    await relay.sync([a, b]);
+    await relay.sync([a, b]);
+    final before = relay.head;
+
+    relay.frozen = true;
+    final debt = _id();
+    await a.ledger.recordOpeningDebt(a.access, ref, commandId: debt, amountMinor: 10000, currency: 'SAR');
+    await a.ledger.settle(a.access, ref, commandId: _id(), accountId: till, amountMinor: 3000, currency: 'SAR', invoiceId: debt);
+    // The phone keeps working from its own copy while the server is frozen.
+    expect(await a.balance(till), 53000);
+    for (var round = 0; round < 3; round++) {
+      await expectLater(relay.push(a), throwsA(isA<SocketException>()));
+    }
+    final waiting = (await a.db.syncOutbox()).length;
+    expect(waiting, greaterThanOrEqualTo(2));
+
+    // Unfrozen: the first send is stored but its answer is lost; the phone
+    // sends again — the relay keeps one copy of each.
+    relay.frozen = false;
+    relay.loseReply = true;
+    await relay.push(a);
+    expect((await a.db.syncOutbox()).length, waiting);
+    relay.loseReply = false;
+    await relay.sync([a, b]);
+    await relay.sync([a, b]);
+    expect(relay.head - before, waiting, reason: 'each operation sequenced once');
+    expect(await a.db.syncOutbox(), isEmpty);
+    for (final d in [a, b]) {
+      expect(await d.balance(till), 53000, reason: 'on ${d.replica}');
+    }
+    expect(await a.db.syncNotices(), isEmpty);
+    expect(await b.db.syncNotices(), isEmpty);
   });
 
   test('owner 08-12: an employee of two branches has each branch\'s own '
