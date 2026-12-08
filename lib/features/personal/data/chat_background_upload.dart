@@ -1,33 +1,27 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/widgets.dart';
-import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:path_provider/path_provider.dart';
-import 'package:workmanager/workmanager.dart';
 
-import '../../../core/media/chat_cloud_media.dart';
-import '../../../core/services/media/chat_media_store.dart';
+import '../../../core/background/background_sync.dart';
 
-const String chatUploadTaskName = 'fyona.chat.upload';
-
-@pragma('vm:entry-point')
-void chatUploadCallbackDispatcher() {
-  WidgetsFlutterBinding.ensureInitialized();
-  Workmanager().executeTask((task, inputData) async {
-    final path = '${inputData?['job_path'] ?? ''}';
-    if (path.isEmpty) return true;
-    return ChatBackgroundUpload.runJobFile(path);
-  });
-}
-
+/// The device copy of every chat attachment that has not reached the other
+/// side yet (owner 08-12: pictures, videos and files written offline
+/// vanished from the conversation once the app was closed).
+///
+/// Each job is a JSON file plus the attachment copied next to it. It is
+/// removed only when the server accepted the message (or the user cancelled
+/// it). [ChatUploadManager.restore] brings the pending bubbles back after a
+/// restart and sends them — in the app, or in the background sync with the
+/// app closed (see [BackgroundSync]). No sign-in token is ever written here:
+/// the sender uses the account's current session.
 class ChatBackgroundUpload {
-  static FlutterLocalNotificationsPlugin? _notifications;
-  static bool _notificationsReady = false;
+  static Directory? debugDirectory;
 
   static Future<Directory> _dir() async {
+    final fixed = debugDirectory;
+    if (fixed != null) return fixed;
     final docs = await getApplicationDocumentsDirectory();
     final d = Directory('${docs.path}/chat_upload_queue');
     if (!await d.exists()) await d.create(recursive: true);
@@ -58,6 +52,14 @@ class ChatBackgroundUpload {
     return null;
   }
 
+  static Future<void> _write(String id, Map<String, dynamic> job) async {
+    final file = File('${(await _dir()).path}/$id.json');
+    // Written whole, then renamed: a crash never leaves half a job.
+    final tmp = File('${file.path}.tmp');
+    await tmp.writeAsString(jsonEncode(job), flush: true);
+    await tmp.rename(file.path);
+  }
+
   static Future<void> enqueueSingle({
     required String linkId,
     required String side,
@@ -69,13 +71,11 @@ class ChatBackgroundUpload {
     String? caption,
     String? replyToId,
     int? durationMs,
-    required String baseUrl,
-    String? token,
   }) async {
     try {
       final stored = await _copy(path, id, 0, fileName, bytes);
       if (stored == null) return;
-      final job = <String, dynamic>{
+      await _write(id, {
         'id': id,
         'type': 'single',
         'link_id': linkId,
@@ -86,15 +86,10 @@ class ChatBackgroundUpload {
         'caption': caption,
         'reply_to_id': replyToId,
         'duration_ms': durationMs,
-        'base_url': baseUrl,
-        'token': token,
-        'pct': 0,
-        'attempts': 0,
-      };
-      final file = File('${(await _dir()).path}/$id.json');
-      await file.writeAsString(jsonEncode(job), flush: true);
-      await _schedule(id, file.path);
+        'created_at': DateTime.now().toUtc().toIso8601String(),
+      });
       await touch(id);
+      await BackgroundSync.request();
     } catch (_) {}
   }
 
@@ -105,8 +100,6 @@ class ChatBackgroundUpload {
     required List<Map<String, dynamic>> items,
     String? caption,
     String? replyToId,
-    required String baseUrl,
-    String? token,
   }) async {
     try {
       final stored = <Map<String, dynamic>>[];
@@ -121,14 +114,13 @@ class ChatBackgroundUpload {
         );
         if (path == null) continue;
         stored.add({
-          'url': '',
           'path': path,
           'name': '${it['name']}',
           'kind': '${it['kind']}',
         });
       }
       if (stored.isEmpty) return;
-      final job = <String, dynamic>{
+      await _write(id, {
         'id': id,
         'type': 'album',
         'link_id': linkId,
@@ -137,39 +129,15 @@ class ChatBackgroundUpload {
         'media': stored,
         'caption': caption,
         'reply_to_id': replyToId,
-        'base_url': baseUrl,
-        'token': token,
-        'pct': 0,
-        'attempts': 0,
-      };
-      final file = File('${(await _dir()).path}/$id.json');
-      await file.writeAsString(jsonEncode(job), flush: true);
-      await _schedule(id, file.path);
+        'created_at': DateTime.now().toUtc().toIso8601String(),
+      });
       await touch(id);
+      await BackgroundSync.request();
     } catch (_) {}
   }
 
-  static Future<void> _schedule(String id, String jobPath) async {
-    await Workmanager().registerOneOffTask(
-      'chat-upload-$id',
-      chatUploadTaskName,
-      inputData: {'job_path': jobPath},
-      initialDelay: const Duration(seconds: 60),
-      constraints: Constraints(networkType: NetworkType.connected),
-      existingWorkPolicy: ExistingWorkPolicy.replace,
-      backoffPolicy: BackoffPolicy.exponential,
-      backoffPolicyDelay: const Duration(seconds: 30),
-      foregroundServiceConfig: ForegroundServiceConfig(
-        notificationTitle: 'FYONA — رفع الوسائط',
-        notificationText: 'جارٍ رفع الوسائط في الخلفية',
-        notificationChannelId: 'chat_upload_progress',
-        notificationChannelName: 'Chat uploads',
-        notificationId: 9081,
-        foregroundServiceType: ForegroundServiceType.dataSync,
-      ),
-    );
-  }
-
+  /// «This job is being sent right now» (refreshed every few seconds by the
+  /// sender): another engine (app ↔ background sync) leaves it alone.
   static Future<void> touch(String id) async {
     try {
       final d = await _dir();
@@ -177,8 +145,8 @@ class ChatBackgroundUpload {
     } catch (_) {}
   }
 
-  /// A terminal foreground failure must not be silently retried by WorkManager.
-  /// Keep the persisted source for an explicit retry with the SAME client ID.
+  /// A failure the user must retry (red bubble) is kept as such across
+  /// restarts; a retry clears it and asks for a background run.
   static Future<void> setFailed(String id, bool failed) async {
     try {
       final dir = await _dir();
@@ -187,10 +155,10 @@ class ChatBackgroundUpload {
       final job = Map<String, dynamic>.from(
         jsonDecode(await file.readAsString()) as Map,
       );
+      if ((job['failed'] == true) == failed) return;
       job['failed'] = failed;
-      if (!failed) job['attempts'] = 0;
-      await file.writeAsString(jsonEncode(job), flush: true);
-      if (!failed) await _schedule(id, file.path);
+      await _write(id, job);
+      if (!failed) await BackgroundSync.request();
     } catch (_) {}
   }
 
@@ -201,8 +169,8 @@ class ChatBackgroundUpload {
         final live = File('${dir.path}/$id.live');
         if (await live.exists()) await live.delete();
       } catch (_) {}
-      // A completion/cancel tombstone closes the small race where the
-      // foreground upload finishes before the queued job file is written.
+      // A completion/cancel tombstone closes the race where another engine
+      // read the job just before it was finished here.
       await File('${dir.path}/$id.done').writeAsString('1', flush: true);
       final f = File('${dir.path}/$id.json');
       if (await f.exists()) {
@@ -219,353 +187,66 @@ class ChatBackgroundUpload {
         }
         await f.delete();
       }
-      await _notificationsCancel(id.hashCode & 0x7fffffff);
     } catch (_) {}
   }
 
-  static Future<bool> runJobFile(String path) async {
-    final file = File(path);
-    if (!await file.exists()) return true;
-    final live = File(path.replaceFirst(RegExp(r'\.json$'), '.live'));
-    if (await live.exists()) {
-      final age = DateTime.now().difference((await live.stat()).modified);
-      if (age.inSeconds < 20) return false;
-    }
-    final done = File(path.replaceFirst(RegExp(r'\.json$'), '.done'));
-    if (await done.exists()) {
-      try {
-        await file.delete();
-        await done.delete();
-      } catch (_) {}
-      return true;
-    }
-    Map<String, dynamic> job;
+  /// Every attachment still waiting on this device, oldest first. Jobs that
+  /// another engine is sending right now carry `sending_elsewhere: true`.
+  static Future<List<Map<String, dynamic>>> saved() async {
+    final out = <Map<String, dynamic>>[];
     try {
-      job = Map<String, dynamic>.from(
-        jsonDecode(await file.readAsString()) as Map,
-      );
-    } catch (_) {
-      return true;
-    }
-    final id = '${job['id'] ?? ''}';
-    final base = '${job['base_url'] ?? ''}';
-    if (id.isEmpty || base.isEmpty) {
-      await file.delete();
-      return true;
-    }
-    final token = '${job['token'] ?? ''}';
-    if (job['failed'] == true || ((job['attempts'] as num?)?.toInt() ?? 0) >= 3)
-      return true;
-    final dio = Dio(
-      BaseOptions(
-        baseUrl: base,
-        headers: {if (token.isNotEmpty) 'Authorization': token},
-        connectTimeout: const Duration(seconds: 30),
-        receiveTimeout: const Duration(minutes: 10),
-      ),
-    );
-    try {
-      if ('${job['type']}' == 'album') {
-        final uploaded = <Map<String, dynamic>>[];
-        final media = (job['media'] as List? ?? const []).whereType<Map>();
-        var i = 0;
-        for (final it in media) {
-          final path = '${it['path'] ?? ''}';
-          if (path.isEmpty || !await File(path).exists()) continue;
-          final uploadedMedia = await _upload(
-            dio,
-            job,
-            id,
-            path,
-            '${it['name']}',
-            (sent, total) {
-              if (total <= 0) return;
-              final pct = (((i + sent / total) / media.length) * 100)
-                  .round()
-                  .clamp(0, 100);
-              _heartbeat(file, job, pct);
-              _showProgress(id, '${media.length} files', pct);
-            },
+      final dir = await _dir();
+      if (!await dir.exists()) return out;
+      await for (final entity in dir.list()) {
+        if (entity is! File || !entity.path.endsWith('.json')) continue;
+        final base = entity.path.substring(0, entity.path.length - 5);
+        final done = File('$base.done');
+        if (await done.exists()) {
+          // Accepted already: finish the cleanup the other engine started.
+          try {
+            await entity.delete();
+            await done.delete();
+          } catch (_) {}
+          continue;
+        }
+        Map<String, dynamic> job;
+        try {
+          job = Map<String, dynamic>.from(
+            jsonDecode(await entity.readAsString()) as Map,
           );
-          uploaded.add({
-            'url': uploadedMedia['url'] ?? '',
-            'thumbnail': uploadedMedia['thumbnail'] ?? '',
-            'kind': '${it['kind']}',
-            'file_name': '${it['name']}',
-          });
-          i++;
+        } catch (_) {
+          continue;
         }
-        if (uploaded.isEmpty) {
-          await file.delete();
-          return true;
+        if ('${job['id'] ?? ''}'.isEmpty ||
+            '${job['link_id'] ?? ''}'.isEmpty) {
+          continue;
         }
-        await dio.post(
-          '/chat/${job['link_id']}/messages',
-          data: {
-            'kind': 'album',
-            if ('${job['side']}'.isNotEmpty) 'side': '${job['side']}',
-            'media': uploaded,
-            if (_text(job) != null) 'text': _text(job),
-            if ('${job['reply_to_id'] ?? ''}'.isNotEmpty)
-              'reply_to_id': '${job['reply_to_id']}',
-            'client_id': id,
-            'client_message_id': id,
-          },
-        );
-      } else {
-        final path = '${job['path'] ?? ''}';
-        if (path.isEmpty || !await File(path).exists()) {
-          await file.delete();
-          return true;
+        final live = File('$base.live');
+        if (await live.exists()) {
+          final age = DateTime.now().difference((await live.stat()).modified);
+          if (age < const Duration(seconds: 20)) {
+            job['sending_elsewhere'] = true;
+          }
         }
-        final uploadedMedia = await _upload(
-          dio,
-          job,
-          id,
-          path,
-          '${job['file_name']}',
-          (sent, total) {
-            if (total <= 0) return;
-            final pct = ((sent / total) * 100).round().clamp(0, 100);
-            _heartbeat(file, job, pct);
-            _showProgress(id, '${job['file_name']}', pct);
-          },
-        );
-        final url = uploadedMedia['url'] ?? '';
-        await dio.post(
-          '/chat/${job['link_id']}/messages',
-          data: {
-            'kind': '${job['kind']}',
-            if ('${job['side']}'.isNotEmpty) 'side': '${job['side']}',
-            'media_path': url,
-            'media': [
-              {
-                'url': url,
-                'thumbnail': uploadedMedia['thumbnail'] ?? '',
-                'kind': '${job['kind']}',
-                'file_name': '${job['file_name']}',
-              },
-            ],
-            if ('${job['kind']}' == 'file') 'file_name': '${job['file_name']}',
-            if (_text(job) != null) 'text': _text(job),
-            if ('${job['reply_to_id'] ?? ''}'.isNotEmpty)
-              'reply_to_id': '${job['reply_to_id']}',
-            if (job['duration_ms'] != null) 'duration_ms': job['duration_ms'],
-            'client_id': id,
-            'client_message_id': id,
-          },
-        );
+        out.add(job);
       }
-      await _cleanupFile(file, job);
-      await _showDone(id);
-      return true;
-    } catch (error) {
-      final attempts = (job['attempts'] as num?)?.toInt() ?? 0;
-      job['attempts'] = attempts + 1;
-      try {
-        await file.writeAsString(jsonEncode(job), flush: true);
-      } catch (_) {}
-      final transient =
-          error is DioException &&
-          !CancelToken.isCancel(error) &&
-          (error.response == null ||
-              error.response!.statusCode == 429 ||
-              (error.response!.statusCode ?? 0) >= 500);
-      if (attempts >= 2 || !transient) {
-        job['failed'] = true;
-        await file.writeAsString(jsonEncode(job), flush: true);
-        await _showFailed(id);
-        return true;
-      }
-      return false;
-    }
-  }
-
-  static Future<void> _cleanupFile(File file, Map job) async {
-    try {
-      for (final m in (job['media'] as List? ?? const [])) {
-        if (m is Map && m['path'] != null) {
-          final p = File('${m['path']}');
-          if (await p.exists()) await p.delete();
+      // Old done tombstones of jobs that no longer exist.
+      await for (final entity in dir.list()) {
+        if (entity is File && entity.path.endsWith('.done')) {
+          final json = File(entity.path.replaceFirst(RegExp(r'\.done$'), '.json'));
+          if (!await json.exists() &&
+              DateTime.now().difference((await entity.stat()).modified) >
+                  const Duration(hours: 1)) {
+            try {
+              await entity.delete();
+            } catch (_) {}
+          }
         }
       }
-      if (job['path'] != null) {
-        final p = File('${job['path']}');
-        if (await p.exists()) await p.delete();
-      }
-      final live = File(file.path.replaceFirst(RegExp(r'\.json$'), '.live'));
-      if (await live.exists()) await live.delete();
-      final done = File(file.path.replaceFirst(RegExp(r'\.json$'), '.done'));
-      if (await done.exists()) await done.delete();
-      if (await file.exists()) await file.delete();
     } catch (_) {}
-  }
-
-  static String? _text(Map job) {
-    final t = '${job['caption'] ?? ''}'.trim();
-    return t.isEmpty ? null : t;
-  }
-
-  static Future<Map<String, String>> _upload(
-    Dio dio,
-    Map job,
-    String id,
-    String path,
-    String name,
-    void Function(int, int) onProgress,
-  ) async {
-    // Same path as the app: encrypted here, straight to Cloudflare R2.
-    final ref = await ChatCloudMedia(DioChatMediaRemote(dio)).upload(
-      '${job['link_id']}',
-      File(path),
-      name,
-      mimeFor(name),
-      onProgress: onProgress,
+    out.sort(
+      (a, b) => '${a['created_at'] ?? ''}'.compareTo('${b['created_at'] ?? ''}'),
     );
-    try {
-      await File(path).copy(await ChatMediaStore.pathFor(ref));
-    } catch (_) {}
-    return {'url': ref, 'thumbnail': ''};
-  }
-
-  static String mimeFor(String name) {
-    final ext = name.contains('.') ? name.split('.').last.toLowerCase() : '';
-    switch (ext) {
-      case 'jpg':
-      case 'jpeg':
-        return 'image/jpeg';
-      case 'png':
-        return 'image/png';
-      case 'gif':
-        return 'image/gif';
-      case 'webp':
-        return 'image/webp';
-      case 'heic':
-        return 'image/heic';
-      case 'mp4':
-        return 'video/mp4';
-      case 'mov':
-        return 'video/quicktime';
-      case 'm4v':
-        return 'video/x-m4v';
-      case 'webm':
-        return 'video/webm';
-      case 'mkv':
-        return 'video/x-matroska';
-      case '3gp':
-        return 'video/3gpp';
-      case 'avi':
-        return 'video/x-msvideo';
-      case 'm4a':
-        return 'audio/mp4';
-      case 'aac':
-        return 'audio/aac';
-      case 'mp3':
-        return 'audio/mpeg';
-      case 'wav':
-        return 'audio/wav';
-      case 'ogg':
-      case 'opus':
-        return 'audio/ogg';
-      case 'pdf':
-        return 'application/pdf';
-      case 'doc':
-        return 'application/msword';
-      case 'docx':
-        return 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
-      case 'xls':
-        return 'application/vnd.ms-excel';
-      case 'xlsx':
-        return 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
-      case 'csv':
-        return 'text/csv';
-      case 'txt':
-        return 'text/plain';
-      case 'ppt':
-        return 'application/vnd.ms-powerpoint';
-      case 'pptx':
-        return 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
-      default:
-        return 'application/octet-stream';
-    }
-  }
-
-  static void _heartbeat(File file, Map job, int pct) {
-    job['pct'] = pct;
-    file.writeAsString(jsonEncode(job)).catchError((_) => file);
-  }
-
-  static Future<void> _readyNotifications() async {
-    if (_notificationsReady) return;
-    final plugin = FlutterLocalNotificationsPlugin();
-    await plugin.initialize(
-      settings: const InitializationSettings(
-        android: AndroidInitializationSettings('ic_launcher'),
-      ),
-    );
-    _notifications = plugin;
-    _notificationsReady = true;
-  }
-
-  static Future<void> _showProgress(String id, String name, int pct) async {
-    try {
-      await _readyNotifications();
-      await _notifications?.show(
-        id: id.hashCode & 0x7fffffff,
-        title: 'رفع الوسائط',
-        body: '$name • $pct%',
-        notificationDetails: NotificationDetails(
-          android: AndroidNotificationDetails(
-            'chat_upload_progress',
-            'Chat uploads',
-            channelDescription: 'Background media upload progress',
-            importance: Importance.low,
-            priority: Priority.low,
-            showProgress: true,
-            maxProgress: 100,
-            progress: pct,
-            ongoing: true,
-            autoCancel: false,
-            onlyAlertOnce: true,
-            icon: 'ic_launcher',
-          ),
-        ),
-      );
-    } catch (_) {}
-  }
-
-  static Future<void> _notificationsCancel(int id) async {
-    try {
-      await _readyNotifications();
-      await _notifications?.cancel(id: id);
-    } catch (_) {}
-  }
-
-  static Future<void> _showDone(String id) async {
-    try {
-      await _notificationsCancel(id.hashCode & 0x7fffffff);
-      await _readyNotifications();
-      await _notifications?.show(
-        id: id.hashCode & 0x7fffffff,
-        title: 'FYONA',
-        body: 'تم رفع الوسائط وإرسالها',
-        notificationDetails: const NotificationDetails(
-          android: AndroidNotificationDetails(
-            'chat_upload_progress',
-            'Chat uploads',
-            importance: Importance.low,
-            priority: Priority.low,
-            onlyAlertOnce: true,
-            icon: 'ic_launcher',
-          ),
-        ),
-      );
-    } catch (_) {}
-  }
-
-  static Future<void> _showFailed(String id) async {
-    try {
-      await _notificationsCancel(id.hashCode & 0x7fffffff);
-    } catch (_) {}
+    return out;
   }
 }

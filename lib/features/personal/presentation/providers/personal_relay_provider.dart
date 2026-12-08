@@ -1,3 +1,4 @@
+import '../../../../core/background/background_sync.dart';
 import 'dart:async';
 
 import 'package:dio/dio.dart';
@@ -130,7 +131,7 @@ final _personalRelayRuntimeProvider = Provider.autoDispose<void>((ref) {
   bool awake() =>
       current() &&
       network.isOnline &&
-      WidgetsBinding.instance.lifecycleState != AppLifecycleState.paused;
+      BackgroundSync.mayRun;
 
   Future<PersonalRelaySync> engine() async {
     final db = await PersonalLedger.active();
@@ -276,9 +277,13 @@ final _personalRelayRuntimeProvider = Provider.autoDispose<void>((ref) {
     if (online) wake();
   });
   final lifecycle = AppLifecycleListener(onResume: wake);
+  // Owner 08-12: a background run (app closed or in the background).
+  void backgroundWake() => wake();
+  BackgroundSync.wake.addListener(backgroundWake);
   final timer = Timer.periodic(const Duration(seconds: 10), (_) => wake());
   scheduleMicrotask(wake);
   ref.onDispose(() {
+    BackgroundSync.wake.removeListener(backgroundWake);
     cancel.cancel();
     writes.cancel();
     connectivity.cancel();
@@ -374,3 +379,7 @@ class PersonalLocalNoticeBar extends StatelessWidget {
     );
   }
 }
+
+/// The same runtime, kept alive by the background sync while the app is
+/// closed (owner 08-12).
+final personalRelayBackgroundRuntime = _personalRelayRuntimeProvider;

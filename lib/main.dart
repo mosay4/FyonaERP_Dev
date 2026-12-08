@@ -16,7 +16,6 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:workmanager/workmanager.dart';
 import 'app.dart';
 import 'core/config/app_config.dart';
 import 'core/config/directory_pilot_build.dart';
@@ -36,7 +35,8 @@ import 'shared/services/alarm_tap_bridge.dart';
 import 'shared/providers/locale_provider.dart';
 import 'shared/providers/platform_controls_provider.dart';
 import 'shared/services/notification_service.dart';
-import 'features/personal/data/chat_background_upload.dart';
+import 'core/background/background_sync.dart';
+import 'core/background/background_sync_runner.dart';
 import 'features/subscription/presentation/providers/subscription_providers.dart';
 import 'features/branches/data/branch_scope.dart';
 import 'features/personal/services/smart_insights/sara_smart_coordinator.dart';
@@ -184,6 +184,9 @@ String _savedLocale = 'ar';
 Future<void> main() async {
   StartupLogger.log('STARTUP_BEGIN');
   WidgetsFlutterBinding.ensureInitialized();
+  // Owner 08-12: this isolate runs the screens; a background run that lands
+  // here wakes the app's own sync runtimes instead of starting new ones.
+  BackgroundSync.appIsolate = true;
   final imagePickerPlatform = ImagePickerPlatform.instance;
   if (imagePickerPlatform is ImagePickerAndroid) {
     imagePickerPlatform.useAndroidPhotoPicker = true;
@@ -322,6 +325,9 @@ Future<void> main() async {
       child: _AppWithSync(initialLocale: _savedLocale),
     ),
   );
+  // What waits on this phone leaves once a network is back, app closed or
+  // not (Android WorkManager; iPhone background tasks). Never blocks startup.
+  unawaited(BackgroundSync.init(fyonaBackgroundDispatcher));
   unawaited(removeRetiredBusinessStorage().catchError((Object error, StackTrace stack) {
     StartupLogger.error('RETIRED_STORAGE_CLEANUP_FAILED', error, stack);
   }));
@@ -359,6 +365,7 @@ class _AppWithSyncState extends ConsumerState<_AppWithSync>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    BackgroundSync.appOnScreen(true);
     // Never blocks first frame; corrects a dead saved address before the
     // user gets a chance to tap Login.
     if (!DirectoryPilotBuild.enabled) _healServerAddress();
@@ -513,7 +520,13 @@ class _AppWithSyncState extends ConsumerState<_AppWithSync>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused) {
+      // Leaving the screen: anything still waiting goes on in the background.
+      BackgroundSync.appOnScreen(false);
+      unawaited(BackgroundSync.leavingApp());
+    }
     if (state == AppLifecycleState.resumed) {
+      BackgroundSync.appOnScreen(true);
       DebtReminderService.rescheduleAll();
       try {
         RecurringReminderService.rescheduleAll();
@@ -544,6 +557,7 @@ class _AppWithSyncState extends ConsumerState<_AppWithSync>
   @override
   void dispose() {
     _controlsTimer?.cancel();
+    BackgroundSync.appOnScreen(false);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }

@@ -129,6 +129,18 @@ class AuthNotifier extends StateNotifier<AuthState> {
     _checkSession();
   }
 
+  /// Background sync (owner 08-12): the account saved on this device, with no
+  /// session check, no sign-out and no screen — the app is closed. The
+  /// server still decides: a session it ended fails the requests here and is
+  /// handled the next time the app opens.
+  AuthNotifier.restored(
+    this._authService,
+    this._localDataSource,
+    this._firebaseAuthService,
+    this._ref,
+    AuthState restored,
+  ) : super(restored);
+
   /// The server ended this session (owner 06-12): kicked from «Sessions &
   /// devices», the password changed elsewhere, «sign out of all devices», an
   /// expired sign-in… The device goes straight to the sign-in screen — never

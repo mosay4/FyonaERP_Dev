@@ -1,3 +1,4 @@
+import '../../../../core/background/background_sync.dart';
 import 'dart:async';
 import 'dart:convert';
 
@@ -13,6 +14,7 @@ import '../../../../shared/providers/current_user_provider.dart';
 
 import '../../data/account_type_store.dart';
 import '../../data/ledger/personal_relay_config.dart';
+import '../../data/chat_upload_manager.dart';
 import '../../data/merchant_api.dart';
 import '../../data/peer_relay_wake.dart';
 import '../../data/peer_store.dart';
@@ -36,6 +38,10 @@ final _peerRelayRuntimeProvider = Provider.autoDispose<void>((ref) {
   final store = PeerStore.of(user.id);
   final sealedBox = ref.read(peerSealedBoxProvider);
   var running = false, alive = true, registered = false;
+  // Owner 08-12: attachments written offline come back on screen at once
+  // after a restart (online or not) and leave when the network is back.
+  final uploads = ChatUploadManager.instance;
+  unawaited(uploads.restore(ref.read(merchantApiProvider)));
 
   Future<void> cycle() async {
     var device = await PeerStore.deviceId(user.id);
@@ -57,6 +63,7 @@ final _peerRelayRuntimeProvider = Provider.autoDispose<void>((ref) {
       registered = true;
     }
     await _relayAccountTypes(client, device);
+    await uploads.restore(ref.read(merchantApiProvider));
     await ref.read(merchantApiProvider).sendQueuedChat();
     final r = await client.post('/peer-relay/pull', data: {'device_id': device});
     final data = r.data is Map ? (r.data as Map)['data'] : null;
@@ -114,7 +121,7 @@ final _peerRelayRuntimeProvider = Provider.autoDispose<void>((ref) {
   var again = false;
   void tick() {
     if (!alive || !network.isOnline ||
-        WidgetsBinding.instance.lifecycleState == AppLifecycleState.paused) {
+        !BackgroundSync.mayRun) {
       return;
     }
     if (running) {
@@ -135,10 +142,14 @@ final _peerRelayRuntimeProvider = Provider.autoDispose<void>((ref) {
     if (online) tick();
   });
   final lifecycle = AppLifecycleListener(onResume: tick);
+  // Owner 08-12: a background run (app closed or in the background).
+  void backgroundWake() => tick();
+  BackgroundSync.wake.addListener(backgroundWake);
   final timer = Timer.periodic(const Duration(seconds: 10), (_) => tick());
   PeerRelayWake.signal.addListener(tick);
   scheduleMicrotask(tick);
   ref.onDispose(() {
+    BackgroundSync.wake.removeListener(backgroundWake);
     alive = false;
     PeerRelayWake.signal.removeListener(tick);
     sub.cancel();
@@ -190,3 +201,7 @@ class PeerRelayRuntime extends ConsumerWidget {
     return child;
   }
 }
+
+/// The same runtime, kept alive by the background sync while the app is
+/// closed (owner 08-12).
+final peerRelayBackgroundRuntime = _peerRelayRuntimeProvider;

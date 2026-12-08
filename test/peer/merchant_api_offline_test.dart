@@ -107,4 +107,20 @@ void main() {
     expect(posted, ['/chat/L1/messages']);
     expect(await api.sendQueuedChat(), 0);
   });
+
+  test('an invoice written offline keeps its number on screen', () async {
+    online = false;
+    await api.sendChat(
+      'L1',
+      kind: 'invoice',
+      invoiceId: 'op-1',
+      fileName: 'INV-15',
+      clientId: 'c2',
+    );
+    final shown = await api.chatMessages('L1', side: 'merchant');
+    expect(shown.single['invoice_number'], 'INV-15');
+    expect(shown.single['status'], 'sending');
+    online = true;
+    expect(await api.sendQueuedChat(), 1);
+  });
 }

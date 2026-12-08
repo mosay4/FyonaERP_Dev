@@ -1,3 +1,4 @@
+import '../../../core/background/background_sync.dart';
 import 'dart:async';
 import 'dart:io';
 import 'package:dio/dio.dart';
@@ -713,6 +714,9 @@ class MerchantApi {
       if (durationMs != null) 'duration_ms': durationMs,
       if (media != null) 'media': media,
       if (invoiceId != null) 'invoice_id': invoiceId,
+      // The bubble of an invoice waiting offline shows its number after a
+      // restart too (owner 08-12: it came back empty).
+      if (kind == 'invoice' && fileName != null) 'invoice_number': fileName,
       if (clientId != null) 'client_id': clientId,
       'created_at': DateTime.now().toUtc().toIso8601String(),
     };
@@ -728,6 +732,8 @@ class MerchantApi {
       // Saved on the device and shown as sending; it leaves the moment the
       // connection is back (see sendQueuedChat).
       await _store.queueChat(request);
+      // Leaves by itself once a network is back, app open or closed.
+      unawaited(BackgroundSync.request());
       return {
         'message': {...request, 'id': clientId, 'status': 'sending', 'mine': true},
         'queued': true,

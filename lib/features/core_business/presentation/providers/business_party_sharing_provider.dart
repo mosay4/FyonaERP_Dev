@@ -1,3 +1,4 @@
+import '../../../../core/background/background_sync.dart';
 import '../../../invoices/presentation/providers/invoice_design_provider.dart';
 import 'dart:async';
 
@@ -67,7 +68,7 @@ final _partyShareRuntimeProvider = Provider.autoDispose<void>((ref) {
   void tick() {
     if (!active ||
         !network.isOnline ||
-        WidgetsBinding.instance.lifecycleState == AppLifecycleState.paused)
+        !BackgroundSync.mayRun)
       return;
     unawaited(
       service.refresh().catchError((Object _) {
@@ -80,6 +81,9 @@ final _partyShareRuntimeProvider = Provider.autoDispose<void>((ref) {
     if (online) tick();
   });
   final lifecycle = AppLifecycleListener(onResume: tick);
+  // Owner 08-12: a background run (app closed or in the background).
+  void backgroundWake() => tick();
+  BackgroundSync.wake.addListener(backgroundWake);
   final poll = Timer.periodic(const Duration(seconds: 30), (_) => tick());
   // A push arrived (e.g. the customer just accepted the link): publish now,
   // so the opening debt reaches them without waiting for the next tick.
@@ -88,6 +92,7 @@ final _partyShareRuntimeProvider = Provider.autoDispose<void>((ref) {
   ref.listen(businessOperationsRevisionProvider, (_, __) => tick());
   scheduleMicrotask(tick);
   ref.onDispose(() {
+    BackgroundSync.wake.removeListener(backgroundWake);
     active = false;
     listener.cancel();
     lifecycle.dispose();
@@ -107,3 +112,7 @@ class BusinessPartyShareRuntime extends ConsumerWidget {
     return child;
   }
 }
+
+/// The same runtime, kept alive by the background sync while the app is
+/// closed (owner 08-12).
+final businessPartyShareBackgroundRuntime = _partyShareRuntimeProvider;

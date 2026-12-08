@@ -1,0 +1,158 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:workmanager/workmanager.dart';
+
+/// Owner 08-12 (WhatsApp-like): what waits on the phone — chat written
+/// offline (text, pictures, videos, invoices), Business operations, shared
+/// debts, employee work — leaves as soon as the internet is back, even with
+/// the app closed.
+///
+/// * Android: a WorkManager job with the «network connected» constraint. The
+///   system starts it the moment a network is available, app closed or not.
+/// * iPhone: Apple gives no such trigger to a closed app. iOS runs the
+///   background refresh / processing task when IT chooses (minutes to hours),
+///   and a short window right after the app goes to the background.
+///
+/// The app's own sync runtimes stop while the app is paused (battery); a
+/// background run opens a [window] in which they work again, and [wake]
+/// pokes all of them at once.
+abstract final class BackgroundSync {
+  static const task = 'fyona.sync';
+  static const iosRefresh = 'fyona.sync.refresh';
+  static const iosProcessing = 'fyona.sync.processing';
+  static const _androidWhenOnline = 'fyona-sync-when-online';
+  static const _androidPeriodic = 'fyona-sync-periodic';
+
+  /// True in the isolate that runs the app's screens (set by main()).
+  static bool appIsolate = false;
+  static bool _ready = false;
+  static DateTime? _windowUntil;
+
+  /// Poked when a background run starts: every runtime ticks at once.
+  static final ValueNotifier<int> wake = ValueNotifier<int>(0);
+
+  static bool get windowOpen {
+    final until = _windowUntil;
+    return until != null && DateTime.now().isBefore(until);
+  }
+
+  /// The sync runtimes may work: the app is on screen, or a background run
+  /// is in progress.
+  static bool get mayRun =>
+      WidgetsBinding.instance.lifecycleState != AppLifecycleState.paused ||
+      windowOpen;
+
+  static void openWindow(Duration length) {
+    _windowUntil = DateTime.now().add(length);
+    wake.value++;
+  }
+
+  static void closeWindow() => _windowUntil = null;
+
+  static Future<void> init(Function dispatcher) async {
+    if (kIsWeb || !(Platform.isAndroid || Platform.isIOS)) return;
+    try {
+      await Workmanager().initialize(dispatcher);
+      _ready = true;
+    } catch (_) {
+      return;
+    }
+    try {
+      if (Platform.isIOS) {
+        await Workmanager().registerPeriodicTask(
+          iosRefresh,
+          iosRefresh,
+          frequency: const Duration(minutes: 15),
+          constraints: Constraints(networkType: NetworkType.connected),
+        );
+      } else {
+        await Workmanager().registerPeriodicTask(
+          _androidPeriodic,
+          task,
+          frequency: const Duration(minutes: 15),
+          constraints: Constraints(networkType: NetworkType.connected),
+          existingWorkPolicy: ExistingPeriodicWorkPolicy.keep,
+        );
+      }
+    } catch (_) {}
+  }
+
+  /// Something is waiting on this phone: send it the moment a network is
+  /// available, whether the app is open, in the background or closed.
+  static Future<void> request() async {
+    if (!_ready) return;
+    try {
+      if (Platform.isIOS) {
+        await Workmanager().registerProcessingTask(
+          iosProcessing,
+          iosProcessing,
+          constraints: Constraints(networkType: NetworkType.connected),
+        );
+      } else {
+        await Workmanager().registerOneOffTask(
+          _androidWhenOnline,
+          task,
+          constraints: Constraints(networkType: NetworkType.connected),
+          // A run already waiting for the network stays; a run in progress
+          // asks for another one itself if work remains (see the runner).
+          existingWorkPolicy: ExistingWorkPolicy.keep,
+          backoffPolicy: BackoffPolicy.linear,
+          backoffPolicyDelay: const Duration(seconds: 30),
+        );
+      }
+    } catch (_) {}
+  }
+
+  /// The app goes to the background: iOS lends a short window right now
+  /// (the in-flight uploads finish), Android keeps its network job.
+  static Future<void> leavingApp() async {
+    if (!_ready) return;
+    await request();
+    if (!Platform.isIOS) return;
+    try {
+      await Workmanager().registerOneOffTask('fyona-sync-leaving', task);
+    } catch (_) {}
+  }
+
+  // ── The app on screen ────────────────────────────────────────────────────
+  // A background run in another engine leaves the work to the app while it
+  // is on screen (it is already doing it).
+
+  static Timer? _beat;
+
+  static Future<File> _beatFile() async {
+    final dir = await getApplicationSupportDirectory();
+    return File('${dir.path}/app_on_screen.beat');
+  }
+
+  static void appOnScreen(bool onScreen) {
+    _beat?.cancel();
+    _beat = null;
+    if (!onScreen) {
+      unawaited(_beatFile().then((f) async {
+        if (await f.exists()) await f.delete();
+      }).catchError((Object _) {}));
+      return;
+    }
+    Future<void> beat() => _beatFile()
+        .then((f) => f.writeAsString('1', flush: true))
+        .then((_) {}, onError: (Object _) {});
+    unawaited(beat());
+    _beat = Timer.periodic(const Duration(seconds: 10), (_) => beat());
+  }
+
+  static Future<bool> appIsOnScreen() async {
+    try {
+      final f = await _beatFile();
+      if (!await f.exists()) return false;
+      final age = DateTime.now().difference((await f.stat()).modified);
+      return age < const Duration(seconds: 30);
+    } catch (_) {
+      return false;
+    }
+  }
+}

@@ -1,3 +1,4 @@
+import '../../../../core/background/background_sync.dart';
 import 'dart:async';
 
 import 'package:dio/dio.dart';
@@ -49,7 +50,7 @@ final _cashRelayRuntimeProvider = Provider.autoDispose<void>((ref) {
     if (running ||
         !current() ||
         !network.isOnline ||
-        WidgetsBinding.instance.lifecycleState == AppLifecycleState.paused)
+        !BackgroundSync.mayRun)
       return;
     running = true;
     unawaited(() async {
@@ -158,10 +159,14 @@ final _cashRelayRuntimeProvider = Provider.autoDispose<void>((ref) {
     if (online) tick();
   });
   final lifecycle = AppLifecycleListener(onResume: tick);
+  // Owner 08-12: a background run (app closed or in the background).
+  void backgroundWake() => tick();
+  BackgroundSync.wake.addListener(backgroundWake);
   final timer = Timer.periodic(const Duration(seconds: 30), (_) => tick());
   ref.listen(businessBankRevisionProvider, (_, __) => tick());
   scheduleMicrotask(tick);
   ref.onDispose(() {
+    BackgroundSync.wake.removeListener(backgroundWake);
     cancel.cancel();
     subscription.cancel();
     lifecycle.dispose();
@@ -181,3 +186,7 @@ class BusinessCashRelayRuntime extends ConsumerWidget {
     return child;
   }
 }
+
+/// The same runtime, kept alive by the background sync while the app is
+/// closed (owner 08-12).
+final businessCashRelayBackgroundRuntime = _cashRelayRuntimeProvider;

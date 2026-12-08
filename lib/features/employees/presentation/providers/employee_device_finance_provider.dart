@@ -1,3 +1,4 @@
+import '../../../../core/background/background_sync.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -227,12 +228,16 @@ final _runtime = Provider.autoDispose<void>((ref) {
     if (online) unawaited(tick());
   });
   final lifecycle = AppLifecycleListener(onResume: () => unawaited(tick()));
+  // Owner 08-12: a background run (app closed or in the background).
+  void backgroundWake() => unawaited(tick());
+  BackgroundSync.wake.addListener(backgroundWake);
   final poll = Timer.periodic(const Duration(seconds: 15), (_) {
-    if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.paused)
+    if (BackgroundSync.mayRun)
       unawaited(tick());
   });
   scheduleMicrotask(tick);
   ref.onDispose(() {
+    BackgroundSync.wake.removeListener(backgroundWake);
     http.dispose();
     unawaited(changes.cancel());
     lifecycle.dispose();
@@ -249,3 +254,7 @@ class EmployeeDeviceFinanceRuntime extends ConsumerWidget {
     return child;
   }
 }
+
+/// The same runtime, kept alive by the background sync while the app is
+/// closed (owner 08-12).
+final employeeFinanceBackgroundRuntime = _runtime;

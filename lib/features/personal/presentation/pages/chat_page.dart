@@ -148,6 +148,9 @@ class _ChatPageState extends ConsumerState<ChatPage>
     _api = ref.read(merchantApiProvider);
     _sounds = widget.sounds ?? ChatSounds();
     unawaited(_restoreBlock());
+    // Owner 08-12: what was sent offline before the app closed is back as
+    // «جارٍ الإرسال» (never gone) and leaves by itself.
+    unawaited(_uploads.restore(_api));
     _acceptedSub = _uploads.accepted.listen((event) {
       if (mounted && event.linkId == widget.linkId && event.side == _side) {
         _accept(event.result);

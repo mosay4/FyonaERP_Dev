@@ -6,6 +6,7 @@ import Flutter
 import Security
 import Speech
 import UIKit
+import workmanager_apple
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
@@ -28,6 +29,17 @@ import UIKit
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
+    // Owner 08-12: what waits on the iPhone (chat written offline, Business
+    // operations, shared debts) is sent by iOS background tasks too. The
+    // background engine gets the same plugins; the task handlers must be
+    // registered before launch finishes (UIScene app).
+    WorkmanagerPlugin.setPluginRegistrantCallback { registry in
+      GeneratedPluginRegistrant.register(with: registry)
+    }
+    WorkmanagerPlugin.registerPeriodicTask(
+      withIdentifier: "fyona.sync.refresh", earliestBeginInSeconds: NSNumber(value: 15 * 60))
+    WorkmanagerPlugin.registerBGProcessingTask(withIdentifier: "fyona.sync.processing")
+    WorkmanagerPlugin.registerLaunchHandlers()
     let ok = super.application(application, didFinishLaunchingWithOptions: launchOptions)
     // Allowed without notification permission: the token is only an
     // address; showing alerts still needs the user's permission.

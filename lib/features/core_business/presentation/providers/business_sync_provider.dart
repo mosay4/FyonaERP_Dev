@@ -1,3 +1,4 @@
+import '../../../../core/background/background_sync.dart';
 import 'dart:async';
 
 import '../../../../core/utils/currency_formatter.dart';
@@ -80,7 +81,7 @@ final _businessSyncRuntimeProvider = Provider.autoDispose<void>((ref) {
   bool awake() =>
       current() &&
       network.isOnline &&
-      WidgetsBinding.instance.lifecycleState != AppLifecycleState.paused;
+      BackgroundSync.mayRun;
 
   Future<Map<String, dynamic>> send(
     String path,
@@ -458,9 +459,13 @@ final _businessSyncRuntimeProvider = Provider.autoDispose<void>((ref) {
     if (online) wake();
   });
   final lifecycle = AppLifecycleListener(onResume: wake);
+  // Owner 08-12: a background run (app closed or in the background).
+  void backgroundWake() => wake();
+  BackgroundSync.wake.addListener(backgroundWake);
   final timer = Timer.periodic(const Duration(seconds: 30), (_) => wake());
   scheduleMicrotask(wake);
   ref.onDispose(() {
+    BackgroundSync.wake.removeListener(backgroundWake);
     cancel.cancel();
     writes.cancel();
     subscription.cancel();
@@ -503,3 +508,7 @@ Map<String, Object?>? employeeFinanceNotice(Map<String, Object?> n) {
     'route': '/employee-profile',
   };
 }
+
+/// The same runtime, kept alive by the background sync while the app is
+/// closed (owner 08-12).
+final businessSyncBackgroundRuntime = _businessSyncRuntimeProvider;

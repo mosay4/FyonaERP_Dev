@@ -133,6 +133,126 @@ class ChatUploadManager {
     _drain();
   }
 
+  /// Something is still on its way (sending, or waiting for the internet).
+  bool get hasWork => _jobs.values.any((job) => job.item['busy'] == true);
+
+  bool _restoring = false;
+
+  /// Owner 08-12: pictures, videos and files written offline vanished from
+  /// the conversation once the app was closed — their bubbles lived only in
+  /// memory. Every attachment still saved on the device comes back here as
+  /// «جارٍ الإرسال» (or red, if it had failed for good) and leaves by itself
+  /// with the SAME client id, so the other side receives it exactly once.
+  Future<int> restore(MerchantApi api) async {
+    if (!_persist || _restoring) return 0;
+    _restoring = true;
+    var restored = 0;
+    try {
+      for (final job in await ChatBackgroundUpload.saved()) {
+        final id = '${job['id']}';
+        if (_jobs.containsKey(id) || job['sending_elsewhere'] == true) {
+          continue;
+        }
+        final linkId = '${job['link_id']}';
+        final side = '${job['side'] ?? ''}';
+        final caption = job['caption'] as String?;
+        final replyToId = job['reply_to_id'] as String?;
+        final _UploadJob upload;
+        if ('${job['type']}' == 'album') {
+          final items = <Map<String, dynamic>>[];
+          for (final m in (job['media'] as List? ?? const []).whereType<Map>()) {
+            final path = '${m['path'] ?? ''}';
+            if (path.isEmpty || !await File(path).exists()) continue;
+            items.add({
+              'kind': '${m['kind']}',
+              'name': '${m['name']}',
+              'path': path,
+              'bytes': await _preview('${m['kind']}', path),
+            });
+          }
+          if (items.isEmpty) {
+            await ChatBackgroundUpload.remove(id);
+            continue;
+          }
+          final item = <String, dynamic>{
+            'id': id,
+            'kind': 'album',
+            'media': items,
+            'caption': caption,
+            'progress': 0.0,
+            'compressing': false,
+          };
+          upload = _UploadJob(
+            linkId,
+            side,
+            item,
+            0,
+            Future<void>.value(),
+            (token) => _runAlbum(
+              api, linkId, side, id, item, items, caption, replyToId, token,
+            ),
+          );
+        } else {
+          final path = '${job['path'] ?? ''}';
+          if (path.isEmpty || !await File(path).exists()) {
+            await ChatBackgroundUpload.remove(id);
+            continue;
+          }
+          final kind = '${job['kind']}';
+          final fileName = '${job['file_name']}';
+          final durationMs = (job['duration_ms'] as num?)?.toInt();
+          final item = <String, dynamic>{
+            'id': id,
+            'kind': kind,
+            'bytes': await _preview(kind, path),
+            'path': path,
+            'name': fileName,
+            'caption': caption,
+            'progress': 0.0,
+            'compressing': false,
+          };
+          upload = _UploadJob(
+            linkId,
+            side,
+            item,
+            0,
+            Future<void>.value(),
+            (token) => _runSingle(
+              api, linkId, side, id, item, null, path, fileName, caption,
+              replyToId, durationMs, token,
+            ),
+          );
+        }
+        restored++;
+        if (job['failed'] == true) {
+          // Kept red with its retry button, never sent without the user.
+          _jobs[id] = upload;
+          upload.item['busy'] = false;
+          upload.item['failed'] = true;
+          _add(linkId, upload.item);
+        } else {
+          _schedule(id, upload);
+        }
+      }
+    } finally {
+      _restoring = false;
+    }
+    return restored;
+  }
+
+  /// The picture itself for the pending bubble (as when it was picked);
+  /// videos and files show their placeholder.
+  static Future<Uint8List?> _preview(String kind, String path) async {
+    if (kind != 'image') return null;
+    try {
+      final f = File(path);
+      if (await f.length() > 8 * 1024 * 1024) return null;
+      return await f.readAsBytes();
+    } catch (_) {
+      return null;
+    }
+  }
+
   bool _canEnqueue(String linkId, int bytes) {
     final retained = _jobs.values.fold<int>(0, (sum, job) => sum + job.bytes);
     if (_jobs.length < maxPending && retained + bytes <= 32 * 1024 * 1024)
@@ -205,10 +325,13 @@ class ChatUploadManager {
           // the attachment waits on the device and leaves by itself, in
           // order, once the internet is back (the same client id, so it is
           // never sent twice).
+          // (The offline gate and a server that is down both report a
+          // connection error — the latter keeps its response.)
           final offline =
               (error is DioException &&
-                  error.type == DioExceptionType.connectionError &&
-                  error.response == null) ||
+                  (error.type == DioExceptionType.connectionError ||
+                      (error.type == DioExceptionType.unknown &&
+                          error.error is SocketException))) ||
               error is SocketException;
           if (offline) {
             attempt--;
@@ -346,7 +469,6 @@ class ChatUploadManager {
       'compressing': false,
     };
     _progressNotification(id, fileName, 0);
-    final tokenHeader = api.client.dio.options.headers['Authorization'];
     final persisted = _persist
         ? ChatBackgroundUpload.enqueueSingle(
             linkId: linkId,
@@ -359,8 +481,6 @@ class ChatUploadManager {
             caption: caption,
             replyToId: replyToId,
             durationMs: durationMs,
-            baseUrl: api.client.dio.options.baseUrl,
-            token: tokenHeader is String ? tokenHeader : null,
           )
         : Future<void>.value();
     _schedule(
@@ -471,7 +591,6 @@ class ChatUploadManager {
       'compressing': false,
     };
     _progressNotification(id, '${items.length} files', 0);
-    final tokenHeader = api.client.dio.options.headers['Authorization'];
     final persisted = _persist
         ? ChatBackgroundUpload.enqueueAlbum(
             linkId: linkId,
@@ -480,8 +599,6 @@ class ChatUploadManager {
             items: items,
             caption: caption,
             replyToId: replyToId,
-            baseUrl: api.client.dio.options.baseUrl,
-            token: tokenHeader is String ? tokenHeader : null,
           )
         : Future<void>.value();
     _schedule(
