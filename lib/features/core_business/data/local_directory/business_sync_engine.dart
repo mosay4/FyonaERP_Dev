@@ -141,22 +141,66 @@ final List<_SyncFloor> _syncFloors = [
     column: 'paid_minor',
     reason: BusinessSyncConflict.debtOverpaid,
     crossed: (_, row) async =>
+        _syncInt(row['paid_minor']) < 0 ||
         row['cancelled_us'] == null &&
-        _syncInt(row['paid_minor']) > _syncInt(row['total_minor']),
+            _syncInt(row['paid_minor']) > _syncInt(row['total_minor']),
   ),
   (
     table: 'business_commerce_invoices',
     column: 'balance_minor',
     reason: BusinessSyncConflict.debtOverpaid,
-    crossed: (_, row) async => _syncInt(row['balance_minor']) < 0,
+    crossed: (_, row) async =>
+        _syncInt(row['balance_minor']) < 0 || _syncInt(row['paid_minor']) < 0,
+  ),
+  (
+    table: 'business_commerce_party_balances',
+    column: 'paid_minor',
+    reason: BusinessSyncConflict.debtOverpaid,
+    crossed: (_, row) async => _syncInt(row['paid_minor']) < 0,
   ),
   (
     table: 'business_employee_debts',
     column: 'remaining_minor',
     reason: BusinessSyncConflict.debtOverpaid,
-    crossed: (_, row) async => _syncInt(row['remaining_minor']) < 0,
+    crossed: (_, row) async =>
+        _syncInt(row['remaining_minor']) < 0 ||
+        _syncInt(row['remaining_minor']) > _syncInt(row['amount_minor']),
+  ),
+  (
+    table: 'business_commerce_lots',
+    column: 'remaining_micro',
+    reason: BusinessSyncConflict.stockShort,
+    crossed: (_, row) async =>
+        _syncInt(row['remaining_micro']) > _syncInt(row['received_micro']),
+  ),
+  (
+    table: 'business_commerce_lot_consumptions',
+    column: 'restored_micro',
+    reason: BusinessSyncConflict.stockShort,
+    crossed: (_, row) async =>
+        _syncInt(row['restored_micro']) < 0 ||
+        _syncInt(row['restored_micro']) > _syncInt(row['quantity_micro']),
   ),
 ];
+
+/// Owner 08-12 (consistency audit): every database limit on a counter has a
+/// floor above, so an operation that only crosses such a limit is applied
+/// and the ordered replay cancels the same operation on every device —
+/// instead of this device alone guessing which operation to drop.
+Future<T> _syncCountersUnchecked<T>(
+  Transaction txn,
+  Future<T> Function() run,
+) async {
+  await txn.execute('PRAGMA ignore_check_constraints = ON');
+  try {
+    return await run();
+  } finally {
+    await txn.execute('PRAGMA ignore_check_constraints = OFF');
+  }
+}
+
+bool _syncIsCheck(DatabaseException error) =>
+    '$error'.contains('CHECK constraint failed');
 
 /// One operation as stored/sent: the row changes of one local transaction.
 typedef BusinessSyncOperation = ({
@@ -568,7 +612,10 @@ extension BusinessSyncEngine on DirectoryDatabase {
     if (drained && head > through) through = head;
     await _transactionRaw((txn) async {
       await _syncPut(txn, 'confirmed_through', '$through');
-      await _syncResolve(txn, through, complete: drained);
+      await _syncCountersUnchecked(
+        txn,
+        () => _syncResolve(txn, through, complete: drained),
+      );
     }, exclusive: true);
     return stored;
   }
@@ -579,7 +626,10 @@ extension BusinessSyncEngine on DirectoryDatabase {
     final known = int.tryParse(await _syncGet(txn, 'confirmed_through') ?? '') ?? 0;
     final through = head > known ? head : known;
     await _syncPut(txn, 'confirmed_through', '$through');
-    await _syncResolve(txn, through, complete: true);
+    await _syncCountersUnchecked(
+      txn,
+      () => _syncResolve(txn, through, complete: true),
+    );
   }, exclusive: true);
 
   Future<void> _syncApplyOne(Transaction txn, BusinessSyncDelivery item) async {
@@ -618,18 +668,46 @@ extension BusinessSyncEngine on DirectoryDatabase {
       'client_us': p['client_us'],
       'applied_us': now,
     });
+    // Owner 08-12 (consistency audit): one command (same id) recorded by two
+    // devices — a retried request from a restored copy — counts once: the
+    // one first in server order stays, on every device.
+    for (final c in changes) {
+      if (c['t'] != 'business_ledger_commands' || c['k'] != 'insert') continue;
+      final creator = await _syncCreator(txn, 'business_ledger_commands', jsonEncode(c['pk']));
+      if (creator == null || creator.$1 == item.id) continue;
+      if (creator.$2 < (item.seq ?? _syncNever)) {
+        await _syncDiscardRemote(txn, item.id);
+        await _syncNoteRejected(txn, item.id, BusinessSyncConflict.duplicate, winner: creator.$1);
+        return;
+      }
+      await _syncReject(txn, creator.$1, BusinessSyncConflict.duplicate, winner: item.id);
+    }
     await txn.execute('PRAGMA defer_foreign_keys = ON');
     var attempt = 0;
+    var unchecked = false;
     while (true) {
       await txn.execute('SAVEPOINT business_sync_apply');
       try {
-        await _syncApplyChanges(txn, item.id, item.seq, changes);
+        if (unchecked) {
+          await _syncCountersUnchecked(
+            txn,
+            () => _syncApplyChanges(txn, item.id, item.seq, changes),
+          );
+        } else {
+          await _syncApplyChanges(txn, item.id, item.seq, changes);
+        }
         await txn.execute('RELEASE business_sync_apply');
         return;
       } on DatabaseException catch (error) {
         // Nothing of a failed attempt may remain.
         await txn.execute('ROLLBACK TO business_sync_apply');
         await txn.execute('RELEASE business_sync_apply');
+        // A counter past a limit (two collections on one invoice...): the
+        // ordered replay decides it, identically on every device.
+        if (!unchecked && _syncIsCheck(error)) {
+          unchecked = true;
+          continue;
+        }
         // Two operations that cannot both exist (e.g. the same unique row made
         // on two devices). The one sequenced later loses. Our unsent
         // operations are always later than anything already sequenced.
@@ -652,6 +730,41 @@ extension BusinessSyncEngine on DirectoryDatabase {
         await _syncReject(txn, later.$1, later.$2, winner: item.id);
       }
     }
+  }
+
+  /// Columns of [table]/[pk] changed by applied operations ordered after
+  /// [seq] (unsent ones included).
+  Future<Set<String>> _syncLaterColumns(
+    Transaction txn,
+    String table,
+    String pk,
+    int? seq,
+    String opId,
+  ) async {
+    final rows = await txn.rawQuery(
+      '''
+      SELECT c.kind, c.old_row, c.new_row FROM $_syncChanges c
+      JOIN $_syncLog l ON l.op_id = c.op_id
+      WHERE c.tbl = ? AND c.pk = ? AND l.status = 'applied' AND c.op_id != ?
+        AND COALESCE(l.seq, $_syncNever) > ?
+      ''',
+      [table, pk, opId, seq ?? _syncNever - 1],
+    );
+    final out = <String>{};
+    for (final r in rows) {
+      final made = r['new_row'] == null
+          ? const {}
+          : jsonDecode(r['new_row'] as String) as Map;
+      final was = r['old_row'] == null
+          ? null
+          : jsonDecode(r['old_row'] as String) as Map;
+      for (final MapEntry(:key, :value) in made.entries) {
+        if (r['kind'] != 'update' || was == null || was[key] != value) {
+          out.add(key as String);
+        }
+      }
+    }
+    return out;
   }
 
   Future<void> _syncApplyChanges(
@@ -684,6 +797,7 @@ extension BusinessSyncEngine on DirectoryDatabase {
       final columns = (await _syncColumns(txn, table)).toSet();
       String? recorded;
       Map<String, int>? delta;
+      Map<String, Object?>? written;
       if (kind == 'delete') {
         if (current == null || stale) continue;
         await _syncDeleteRow(txn, table, keys, current);
@@ -705,12 +819,24 @@ extension BusinessSyncEngine on DirectoryDatabase {
               if (wireNew!.containsKey(col))
                 col: _syncInt(wireNew[col]) - _syncInt(wireOld?[col]),
         }..removeWhere((_, v) => v == 0);
+        // Owner 08-12 (consistency audit): an update carries the whole row,
+        // but only what it CHANGED is applied — a collection on a debt no
+        // longer puts back the amount the owner lowered meanwhile.
+        // A later change of this row (ours not yet sent, or one sequenced
+        // after this) keeps the columns IT changed; the rest still apply.
+        final kept = stale
+            ? await _syncLaterColumns(txn, table, pk, seq, opId)
+            : const <String>{};
         final updates = <String, Object?>{
-          if (!stale)
-            for (final MapEntry(:key, :value) in wireNew!.entries)
-              if (columns.contains(key) &&
+          for (final MapEntry(:key, :value) in wireNew!.entries)
+              if (!kept.contains(key) &&
+                  columns.contains(key) &&
                   !keys.contains(key) &&
-                  !counters.contains(key))
+                  !counters.contains(key) &&
+                  (kind != 'update' ||
+                      wireOld == null ||
+                      !wireOld.containsKey(key) ||
+                      wireOld[key] != value))
                 key: value,
         };
         if (kind == 'insert' && updates.isEmpty && delta.isEmpty) continue;
@@ -724,6 +850,14 @@ extension BusinessSyncEngine on DirectoryDatabase {
           [...updates.values, ...delta.values, for (final k in keys) current[k]],
         );
         recorded = 'update';
+        // The row as this operation left it HERE: its changes are then
+        // exactly what differs from the row before (never other devices').
+        written = {
+          ...current,
+          ...updates,
+          for (final MapEntry(:key, :value) in delta.entries)
+            key: _syncInt(current[key]) + value,
+        };
       }
       await txn.insert(_syncChanges, {
         'op_id': opId,
@@ -731,8 +865,25 @@ extension BusinessSyncEngine on DirectoryDatabase {
         'pk': pk,
         'kind': recorded,
         'old_row': current == null ? null : jsonEncode(current),
-        'new_row': wireNew == null ? null : jsonEncode(wireNew),
-        'delta': delta == null || delta.isEmpty ? null : jsonEncode(delta),
+        'new_row': written != null
+            ? jsonEncode(written)
+            : wireNew == null
+            ? null
+            : jsonEncode(wireNew),
+        // '@old': the counters as the AUTHOR saw them (this device's row may
+        // already hold its own later, unsent work).
+        'delta': recorded == 'update'
+            ? jsonEncode({
+                ...?delta,
+                if (wireOld != null)
+                  '@old': {
+                    for (final col in counters)
+                      if (wireOld.containsKey(col)) col: wireOld[col],
+                  },
+              })
+            : delta == null || delta.isEmpty
+            ? null
+            : jsonEncode(delta),
       });
       await txn.rawInsert(
         '''
@@ -800,8 +951,50 @@ extension BusinessSyncEngine on DirectoryDatabase {
           await _syncResolvePermissions(txn, through, complete: complete) |
           await _syncResolveDuplicates(txn, through, complete: complete) |
           await _syncResolveFloors(txn, through, complete: complete);
-      if (!changed) return;
+      if (!changed) break;
     }
+    await _syncRederive(txn);
+  }
+
+  /// Owner 08-12 (consistency audit): a status that follows from amounts
+  /// (paid / partly paid, a closed employee debt) is worked out again from
+  /// the merged amounts — two collections that together pay an invoice made
+  /// it «partly paid» with nothing left to pay. Same rule as the screens
+  /// that write them; only rows that differ are touched.
+  Future<void> _syncRederive(Transaction txn) async {
+    await txn.rawUpdate('''
+      UPDATE business_commerce_invoices SET status = CASE
+        WHEN deleted_us IS NOT NULL OR cancelled_us IS NOT NULL THEN 'cancelled'
+        WHEN balance_minor = 0 THEN 'paid'
+        WHEN paid_minor > 0 THEN 'partially_paid'
+        ELSE 'confirmed' END
+      WHERE status IN ('confirmed', 'paid', 'partially_paid')
+        AND status != CASE
+        WHEN deleted_us IS NOT NULL OR cancelled_us IS NOT NULL THEN 'cancelled'
+        WHEN balance_minor = 0 THEN 'paid'
+        WHEN paid_minor > 0 THEN 'partially_paid'
+        ELSE 'confirmed' END
+    ''');
+    await txn.rawUpdate('''
+      UPDATE business_commerce_party_balances SET status = CASE
+        WHEN amount_minor - paid_minor <= 0 THEN 'paid'
+        WHEN paid_minor > 0 THEN 'partial'
+        ELSE 'open' END
+      WHERE status IN ('open', 'partial', 'paid')
+        AND status != CASE
+        WHEN amount_minor - paid_minor <= 0 THEN 'paid'
+        WHEN paid_minor > 0 THEN 'partial'
+        ELSE 'open' END
+    ''');
+    await txn.rawUpdate(
+      '''
+      UPDATE business_employee_debts SET closed_us = CASE
+        WHEN remaining_minor = 0 THEN ? ELSE NULL END
+      WHERE (remaining_minor = 0 AND closed_us IS NULL)
+         OR (remaining_minor > 0 AND closed_us IS NOT NULL)
+      ''',
+      [DateTime.now().toUtc().microsecondsSinceEpoch],
+    );
   }
 
   bool _syncDecidable(int? seq, int through, bool complete) =>
@@ -993,15 +1186,33 @@ extension BusinessSyncEngine on DirectoryDatabase {
     required bool complete,
   }) async {
     var changed = false;
+    // Owner 08-12 (consistency audit): a limit is decided by replaying the
+    // row in server order — never by its value today. A later deposit made
+    // the till look fine on one device while another had cancelled the
+    // withdrawal that broke it, and the two kept different balances.
+    // Rows touched by work not yet decided are replayed; the decided past
+    // stays as it was (a device that started before this rule keeps it).
+    final saved = await _syncGet(txn, 'floors_checked_through');
+    final checked = int.tryParse(saved ?? '') ?? through;
     for (final floor in _syncFloors) {
       final keys = _syncTables[floor.table]!;
       final columns = await _syncColumns(txn, floor.table);
+      final touched = {
+        for (final r in await txn.rawQuery(
+          '''
+          SELECT DISTINCT c.pk FROM $_syncChanges c JOIN $_syncLog l ON l.op_id = c.op_id
+          WHERE c.tbl = ? AND l.status = 'applied' AND (l.seq IS NULL OR l.seq > ?)
+          ''',
+          [floor.table, checked],
+        ))
+          r['pk'] as String,
+      };
       for (final row in await txn.query(
         floor.table,
         columns: columns.map((c) => '"$c"').toList(),
       )) {
-        if (!await floor.crossed(txn, row)) continue;
         final pk = jsonEncode([for (final k in keys) row[k]]);
+        if (!touched.contains(pk) && !await floor.crossed(txn, row)) continue;
         final events = await txn.rawQuery(
           '''
           SELECT c.op_id, c.kind, c.old_row, c.new_row, c.delta, l.seq
@@ -1012,34 +1223,77 @@ extension BusinessSyncEngine on DirectoryDatabase {
           [floor.table, pk],
         );
         if (events.isEmpty) continue;
-        // Rebuild the row as it stood before the first known operation.
+        // Rebuild the row as it stood before the first known operation: its
+        // counter is today's value less every recorded move (an old image
+        // may already hold this device's own later, unsent work).
         final first = events.first;
-        final state = <String, Object?>{
-          ...row,
-          if (first['kind'] == 'insert') floor.column: 0,
-          if (first['kind'] != 'insert' && first['old_row'] != null)
-            floor.column: _syncInt(
-              (jsonDecode(first['old_row'] as String) as Map)[floor.column],
-            ),
-        };
+        final state = <String, Object?>{...row};
+        if (first['kind'] != 'insert' && first['old_row'] != null) {
+          for (final MapEntry(:key, :value)
+              in (jsonDecode(first['old_row'] as String) as Map).entries) {
+            if (key != floor.column) state[key as String] = value;
+          }
+        }
+        state[floor.column] = first['kind'] == 'insert'
+            ? 0
+            : _syncInt(row[floor.column]) -
+                  events.fold<int>(0, (sum, e) => sum + _syncEventDelta(e, floor.column));
         String? previous;
+        var wasCrossed = await floor.crossed(txn, state);
+        // A debt or invoice deleted/cancelled (owner 08-12 audit): money
+        // collected on it after the deletion, or a deletion that did not know
+        // a collection made before it, cannot both stand.
+        final closable = floor.table == 'business_local_debts' ||
+            floor.table == 'business_commerce_invoices';
+        bool closed(Map row) =>
+            row['cancelled_us'] != null ||
+            row['deleted_us'] != null ||
+            row['status'] == 'cancelled';
         for (final e in events) {
           final move = _syncEventDelta(e, floor.column);
           final newRow = e['new_row'] == null
               ? const {}
               : jsonDecode(e['new_row'] as String) as Map;
+          final oldRow = e['old_row'] == null
+              ? null
+              : jsonDecode(e['old_row'] as String) as Map;
+          final closedBefore = e['kind'] != 'insert' && closed(state);
+          final before = _syncInt(state[floor.column]);
           for (final MapEntry(:key, :value) in newRow.entries) {
-            if (key != floor.column && !(_syncCounters[floor.table]?.contains(key) ?? false)) {
+            if (key != floor.column &&
+                !(_syncCounters[floor.table]?.contains(key) ?? false) &&
+                (e['kind'] != 'update' ||
+                    oldRow == null ||
+                    !oldRow.containsKey(key) ||
+                    oldRow[key] != value)) {
               state[key as String] = value;
             }
           }
-          final before = _syncInt(state[floor.column]);
           state[floor.column] = before + move;
           final op = e['op_id'] as String;
           final seq = e['seq'] as int?;
+          final undecidedHere = seq == null || seq == _syncNever || seq > checked;
+          if (closable &&
+              undecidedHere &&
+              _syncDecidable(seq == _syncNever ? null : seq, through, complete) &&
+              (closedBefore && move != 0 ||
+                  !closedBefore &&
+                      closed(state) &&
+                      _syncAuthorSaw(e, floor.column) != null &&
+                      _syncAuthorSaw(e, floor.column) != before)) {
+            await _syncReject(txn, op, BusinessSyncConflict.dependent, winner: previous);
+            changed = true;
+            break;
+          }
+          final crossed = await floor.crossed(txn, state);
+          // The operation that takes the row past its limit, or deeper past
+          // it (an approved overdraft stays; a further withdrawal does not).
           final worse = floor.column == 'paid_minor' ? move > 0 : move < 0;
-          if (worse &&
-              await floor.crossed(txn, state) &&
+          final breaks = crossed && (!wasCrossed || worse);
+          wasCrossed = crossed;
+          final undecided = seq == null || seq == _syncNever || seq > checked;
+          if (breaks &&
+              undecided &&
               !(floor.column == 'balance_minor' && await _syncOverdraftAuthorized(txn, op)) &&
               _syncDecidable(seq == _syncNever ? null : seq, through, complete)) {
             await _syncReject(txn, op, floor.reason, winner: previous);
@@ -1049,6 +1303,10 @@ extension BusinessSyncEngine on DirectoryDatabase {
           if (move != 0) previous = op;
         }
       }
+    }
+    // Everything up to [through] is decided now, the same on every device.
+    if (!changed && (saved == null || through > checked)) {
+      await _syncPut(txn, 'floors_checked_through', '$through');
     }
     return changed;
   }
@@ -1078,8 +1336,12 @@ extension BusinessSyncEngine on DirectoryDatabase {
     int? seq,
     List<Map<String, Object?>> changes,
   ) async {
+    // A row this operation only moves a counter on (the shared till) is not
+    // what refuses it: limits are the floors' job.
     final rows = {
-      for (final c in changes) (c['t'] as String, jsonEncode(c['pk'])),
+      for (final c in changes)
+        if (!(c['k'] == 'update' && _syncCounters.containsKey(c['t'])))
+          (c['t'] as String, jsonEncode(c['pk'])),
     };
     if (rows.isEmpty) return null;
     final found = (await txn.rawQuery(
@@ -1167,9 +1429,16 @@ extension BusinessSyncEngine on DirectoryDatabase {
           final moves = {
             for (final col in counters) col: _syncEventDelta(c, col),
           }..removeWhere((_, v) => v == 0);
+          // Only what this operation changed goes back.
+          final made = c['new_row'] == null
+              ? const <String, Object?>{}
+              : Map<String, Object?>.from(jsonDecode(c['new_row'] as String) as Map);
           final restore = <String, Object?>{
             for (final MapEntry(:key, :value) in old.entries)
-              if (!keys.contains(key) && !counters.contains(key)) key: value,
+              if (!keys.contains(key) &&
+                  !counters.contains(key) &&
+                  (!made.containsKey(key) || made[key] != value))
+                key: value,
           };
           final set = [
             for (final col in restore.keys) '"$col" = ?',
@@ -1500,6 +1769,17 @@ int _syncInt(Object? value) => value is num ? value.toInt() : 0;
 
 /// What an operation moved a counter by (local: after − before; remote: the
 /// delta it applied here).
+/// The value of counter [column] as the operation's author saw it.
+int? _syncAuthorSaw(Map<String, Object?> change, String column) {
+  if (change['delta'] != null) {
+    final seen = (jsonDecode(change['delta'] as String) as Map)['@old'];
+    if (seen is Map && seen.containsKey(column)) return _syncInt(seen[column]);
+  }
+  if (change['old_row'] == null) return null;
+  final old = jsonDecode(change['old_row'] as String) as Map;
+  return old.containsKey(column) ? _syncInt(old[column]) : null;
+}
+
 int _syncEventDelta(Map<String, Object?> change, String column) {
   if (change['delta'] != null) {
     return _syncInt((jsonDecode(change['delta'] as String) as Map)[column]);
