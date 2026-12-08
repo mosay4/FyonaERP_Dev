@@ -12,6 +12,7 @@ import '../../core_business/data/local_ledger/business_money.dart';
 import '../../core_business/data/local_ledger/business_relay_identity.dart';
 import '../../core_business/presentation/providers/business_ledger_session.dart';
 import '../../employees/presentation/providers/employee_providers.dart';
+import '../../workspace/presentation/workspace_providers.dart';
 
 final localBankReconciliationAllowedProvider = Provider<bool>((ref) {
   final bank = ref.watch(employeeCanProvider('reconciliation.bank'));
@@ -24,6 +25,25 @@ final localInventoryReconciliationAllowedProvider = Provider<bool>((ref) {
   final counting = ref.watch(employeeCanProvider('inventory.count'));
   return recon && counting;
 });
+
+/// Owner 07-12h: reconciliation follows its two sections. Bank/cash only
+/// with the banks (balances) right, inventory only with the inventory
+/// (counting) right; neither → the whole entry and its history are hidden.
+final reconBankSectionProvider = Provider<bool>(
+  (ref) =>
+      ref.watch(businessVisibleProvider('reconciliation.bank')) &&
+      ref.watch(localBankReconciliationAllowedProvider),
+);
+final reconInventorySectionProvider = Provider<bool>(
+  (ref) =>
+      ref.watch(businessVisibleProvider('reconciliation.inventory')) &&
+      ref.watch(localInventoryReconciliationAllowedProvider),
+);
+final reconAnySectionProvider = Provider<bool>(
+  (ref) =>
+      ref.watch(reconBankSectionProvider) ||
+      ref.watch(reconInventorySectionProvider),
+);
 
 final reconciliationApiProvider = Provider<ReconciliationApi>((ref) {
   ref.watch(branchEpochProvider);

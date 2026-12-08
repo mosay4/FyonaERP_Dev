@@ -1,3 +1,4 @@
+import '../../../../core/utils/document_number.dart';
 import '../../../../core/security/peer_sealed_box.dart';
 import 'dart:convert';
 
@@ -28,8 +29,13 @@ final class BusinessPartySharing {
     this._can,
     this._online,
     this._changed,
-    this._identity,
-  );
+    this._identity, {
+    bool Function()? qrSearch,
+  }) : _qrSearch = qrSearch;
+
+  /// The merchant's invoice QR is on (the printed QR): his customer may
+  /// search their invoices with it too (owner 07-12h).
+  final bool Function()? _qrSearch;
 
   final Dio _http;
   final DirectoryPilotStore _store;
@@ -230,6 +236,73 @@ final class BusinessPartySharing {
 
   var _again = false;
 
+  /// The linked party of the chat [linkId] and its shared operations as the
+  /// other side sees them (opaque id, short number) — owner 07-12h: the chat
+  /// invoice picker listed numbers the other side never saw, and an invoice
+  /// sent in the chat opened the invoices list instead of that invoice.
+  /// Null when [linkId] is not a party of this branch.
+  Future<({DirectoryPartyReference party, List<Map<String, dynamic>> operations})?>
+      chatOperations(String linkId) async {
+    if (!_current || linkId.isEmpty) return null;
+    final targets = await _db(
+      _access,
+      (db, grant) => db.trackedShares(grant),
+    );
+    Map<String, Object?>? target;
+    for (final t in targets) {
+      if ('${_cached(t['status_json'])['id'] ?? ''}' == linkId &&
+          t['deleted_us'] == null) {
+        target = t;
+        break;
+      }
+    }
+    if (target == null) return null;
+    final kind = DirectoryPartyKind.values.byName(target['kind'] as String);
+    final party = DirectoryPartyReference(
+      scope: scope,
+      kind: kind,
+      id: target['party_id'] as String,
+    );
+    final key = target['party_key'] as String;
+    final rows = await _db(
+      {BusinessLedgerAction.readDebt},
+      (db, grant) => db.debts(grant, party),
+    );
+    final serials = await _db(
+      {BusinessLedgerAction.readDebt},
+      (db, grant) => db.documentSerials(grant),
+    );
+    String display(Object? number) {
+      final full = '${number ?? ''}'.trim();
+      final n = serials[full.toUpperCase()];
+      if (n != null && full.contains('-')) {
+        return '${full.split('-').first.toUpperCase()}-$n';
+      }
+      return shortDocumentNumber(full);
+    }
+    String money(Object? minor) {
+      final v = (minor as num?)?.toInt() ?? 0;
+      final a = v.abs();
+      return '${v < 0 ? '-' : ''}${a ~/ 100}.${(a % 100).toString().padLeft(2, '0')}';
+    }
+    return (
+      party: party,
+      operations: [
+        for (final r in rows.take(200))
+          {
+            'id': const Uuid().v5(key, 'fyona.shared-operation.v1:${r['id']}'),
+            'local_id': r['id'],
+            'number': display(r['number']),
+            'full_number': r['number'],
+            'date': r['invoice_date'],
+            'currency': r['currency'],
+            'total': money(r['total_minor']),
+            'remaining': money(r['remaining_minor']),
+          },
+      ],
+    );
+  }
+
   Future<void> _refreshTarget(Map<String, Object?> target) async {
     final kind = DirectoryPartyKind.values.byName(target['kind'] as String);
     final party = DirectoryPartyReference(
@@ -272,6 +345,21 @@ final class BusinessPartySharing {
     );
     final lines = details['lines'] as Map;
     final paidParts = details['payments'] as Map;
+    // Owner 07-12h: the customer sees the same short number as the merchant
+    // (OPEN-208, INV-15), never the long unique one.
+    final serials = await _db(
+      {BusinessLedgerAction.readDebt},
+      (db, grant) => db.documentSerials(grant),
+      stillAllowed: canPublish,
+    );
+    String display(Object? number) {
+      final full = '${number ?? ''}'.trim();
+      final n = serials[full.toUpperCase()];
+      if (n != null && full.contains('-')) {
+        return '${full.split('-').first.toUpperCase()}-$n';
+      }
+      return shortDocumentNumber(full);
+    }
     // Local ids never leave the phone: the customer sees stable opaque ids.
     String opaqueGroup(Object? id) =>
         const Uuid().v5(key, 'fyona.shared-group.v1:$id');
@@ -298,6 +386,7 @@ final class BusinessPartySharing {
           {
             'id': const Uuid().v5(key, 'fyona.shared-operation.v1:${r['id']}'),
             'number': r['number'],
+            'display_number': display(r['number']),
             'date': r['invoice_date'],
             for (final field in [
               'currency',
@@ -315,8 +404,18 @@ final class BusinessPartySharing {
         for (final g in (details['groups'] as List).cast<Map>())
           {'id': opaqueGroup(g['id']), 'name': g['name']},
       ],
+      'features': {'qr': _qrSearch?.call() ?? false},
     };
     final hash = sha256.convert(utf8.encode(jsonEncode(snapshot))).toString();
+    // Each shared operation's total and paid: a notice names the very
+    // operation that is new or was paid (its tap opens it, owner 07-12h).
+    final opsNow = <String, List<int>>{
+      for (final op in (snapshot['operations'] as List).cast<Map>())
+        '${op['id']}': [
+          (op['total_minor'] as num? ?? 0).toInt(),
+          (op['paid_minor'] as num? ?? 0).toInt(),
+        ],
+    };
     if (cached['generation'] == status['generation'] &&
         target['snapshot_hash'] == hash)
       return;
@@ -334,7 +433,14 @@ final class BusinessPartySharing {
         'published_at': now.toIso8601String(),
         'published_us': now.microsecondsSinceEpoch,
       },
-      notify: _debtNotice(cached['shared_totals'], totals, linkId, hash),
+      notify: _debtNotice(
+        cached['shared_totals'],
+        totals,
+        linkId,
+        hash,
+        beforeOps: cached['shared_ops'],
+        ops: opsNow,
+      ),
       allowed: canPublish,
     );
     // No device of the customer can open a sealed copy yet (older build):
@@ -347,6 +453,7 @@ final class BusinessPartySharing {
         'shared_totals': {
           for (final e in totals.entries) e.key: [e.value.$1, e.value.$2],
         },
+        'shared_ops': opsNow,
       },
       hash,
       canPublish,
@@ -359,14 +466,31 @@ final class BusinessPartySharing {
     Object? before,
     Map<String, (int, int)> after,
     String linkId,
-    String hash,
-  ) {
+    String hash, {
+    Object? beforeOps,
+    Map<String, List<int>> ops = const {},
+  }) {
     final previous = before is Map ? before : const {};
+    final oldOps = beforeOps is Map ? beforeOps : const {};
+    // The operation this notice is about: a new one, else one more paid.
+    String? newOp, paidOp;
+    for (final MapEntry(key: id, value: now) in ops.entries) {
+      final was = oldOps[id];
+      if (was is! List) {
+        newOp ??= id;
+      } else if (now[1] > ((was.length > 1 ? was[1] : 0) as num).toInt()) {
+        paidOp ??= id;
+      }
+    }
     for (final MapEntry(key: currency, value: (remaining, paid)) in after.entries) {
       final old = previous[currency] is List ? previous[currency] as List : const [0, 0];
       final addedDebt = (remaining + paid) - ((old[0] as num).toInt() + (old[1] as num).toInt());
       final addedPaid = paid - (old[1] as num).toInt();
-      final route = '/personal/merchants?link=$linkId';
+      // Owner 07-12h: the tap opens the operation itself (the old
+      // «/personal/merchants» route did not exist: the app restarted to its
+      // lock screen and home).
+      String route(String? op) => '/personal/merchant-partner?link=$linkId'
+          '${op == null ? '' : '&op=$op'}';
       // Owner 07-12: «450.00 YER_OLD» → «450 ريال يمني قديم»: the currency's
       // name in the app language and the user's own amount format
       // (thousands separators / decimals), never the raw code in Arabic.
@@ -378,7 +502,7 @@ final class BusinessPartySharing {
           'message': ar
               ? 'سُجّل دين جديد بقيمة ${money(addedDebt)}'
               : 'A new debt of ${money(addedDebt)} was recorded',
-          'route': route,
+          'route': route(newOp),
           'event_id': 'debt-copy:$hash',
         };
       }
@@ -386,7 +510,7 @@ final class BusinessPartySharing {
         return {
           'title': ar ? 'تحديث السداد' : 'Payment update',
           'message': ar ? 'دفعة ${money(addedPaid)}' : 'Payment ${money(addedPaid)}',
-          'route': route,
+          'route': route(paidOp),
           'event_id': 'debt-copy:$hash',
         };
       }

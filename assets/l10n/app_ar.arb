@@ -5924,6 +5924,7 @@
   "chatPlay": "تشغيل",
   "chatSendFailed": "تعذّر إرسال الرسالة",
   "chatPickInvoiceFailed": "تعذّر جلب الفواتير",
+  "chatInvoiceGone": "هذه الفاتورة لم تعد موجودة لديك",
   "chatMicDenied": "لم يُسمح باستخدام الميكروفون",
   "chatCameraDenied": "لم يُسمح باستخدام الكاميرا",
   "chatOpenInvoice": "عرض الفاتورة",

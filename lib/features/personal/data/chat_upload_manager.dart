@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
@@ -184,6 +185,7 @@ class ChatUploadManager {
         await ChatBackgroundUpload.setFailed(id, false);
         await ChatBackgroundUpload.touch(id);
       }
+      var offlineWait = 0;
       for (var attempt = 0; attempt < 3 && !job.cancelled; attempt++) {
         try {
           final result = await job.operation(token);
@@ -199,6 +201,24 @@ class ChatUploadManager {
           return;
         } catch (error) {
           if (job.cancelled) return;
+          // Owner 07-12h (WhatsApp-like): no connection is not a failure —
+          // the attachment waits on the device and leaves by itself, in
+          // order, once the internet is back (the same client id, so it is
+          // never sent twice).
+          final offline =
+              (error is DioException &&
+                  error.type == DioExceptionType.connectionError &&
+                  error.response == null) ||
+              error is SocketException;
+          if (offline) {
+            attempt--;
+            job.item['waiting'] = true;
+            _notify(job.linkId);
+            offlineWait = (offlineWait + 1).clamp(1, 6);
+            await _wait(Duration(seconds: 5 * offlineWait));
+            continue;
+          }
+          job.item.remove('waiting');
           final transient =
               error is DioException &&
               !CancelToken.isCancel(error) &&

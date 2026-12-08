@@ -916,7 +916,13 @@ class NotificationService {
               : <dynamic>[]);
       if (raw is List && raw.isNotEmpty && _initialized) {
         final item = raw.first as Map;
-        final actionPayload = item['action_payload']?.toString() ?? '';
+        // Owner 07-12h: debt/chat rows keep their screen in `route` (their
+        // action_payload is a JSON detail) — the tap opens that screen,
+        // exactly like the push itself, never just the inbox.
+        final rowRoute = item['route']?.toString() ?? '';
+        final actionPayload = rowRoute.startsWith('/')
+            ? rowRoute
+            : item['action_payload']?.toString() ?? '';
         // Single-FEATURE maintenance rows are IN-APP only: they must never
         // buzz the device (only section/application rows surface there).
         if (actionPayload.startsWith('maintenance-feature')) {

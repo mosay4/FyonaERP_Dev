@@ -12,7 +12,7 @@ import re
 from typing import Any, Dict, List, Optional
 from uuid import UUID
 
-from sqlalchemy import func, select, update, tuple_
+from sqlalchemy import func, or_, select, update, tuple_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -303,6 +303,7 @@ async def list_messages(
     side: Optional[str] = None, after_id: Optional[UUID] = None,
     limit: int = 40, before_id: Optional[UUID] = None,
     around_id: Optional[UUID] = None,
+    changes_since: Optional[datetime] = None,
 ) -> Dict[str, Any]:
     link = await _link_for_participant(db, user_id, link_id)
     if side is None:
@@ -323,10 +324,18 @@ async def list_messages(
             )
         ).one_or_none()
         if anchor is None:
-            raise ValueError("مؤشر الرسائل غير صالح")
-        position = tuple_(ChatMessage.created_at, ChatMessage.id)
-        stmt = stmt.where(position > tuple_(*anchor) if after_id else (
-            position <= tuple_(*anchor) if around_id else position < tuple_(*anchor)))
+            # Owner 07-12h: the server forgets delivered messages, so the
+            # device's newest message is often gone from here. A forward
+            # read then returns what the server still holds (the device
+            # merges by id) — it used to fail and silently stop the live
+            # chat until the conversation was opened again.
+            if not after_id:
+                return {"messages": [], "has_more": False,
+                        "changed": [], "now": _now().isoformat()}
+        else:
+            position = tuple_(ChatMessage.created_at, ChatMessage.id)
+            stmt = stmt.where(position > tuple_(*anchor) if after_id else (
+                position <= tuple_(*anchor) if around_id else position < tuple_(*anchor)))
     order = (ChatMessage.created_at.asc(), ChatMessage.id.asc()) if after_id else (
         ChatMessage.created_at.desc(), ChatMessage.id.desc())
     rows = (
@@ -360,10 +369,25 @@ async def list_messages(
         rnumbers = await _numbers(db, rrows)
         for rm in rrows:
             replies[str(rm.id)] = _reply_summary(rm, side, rnumbers)
+    changed: List[Dict[str, Any]] = []
+    if changes_since is not None:
+        # Edits and deletions of messages the device already shows (they
+        # sit before the forward cursor) — owner 07-12h: an edit appears on
+        # the other side at once.
+        since = _aware(changes_since)
+        shown = {m.id for m in rows}
+        crows = (await db.execute(select(ChatMessage).where(
+            ChatMessage.link_id == link.id,
+            or_(ChatMessage.edited_at > since, ChatMessage.deleted_at > since),
+        ).order_by(ChatMessage.created_at.asc()).limit(100))).scalars().all()
+        crows = [m for m in crows if m.id not in shown]
+        if crows:
+            cnumbers = await _numbers(db, crows)
+            changed = [_msg_dict(m, side, cnumbers) for m in crows]
     await db.flush()
     result = {"messages": [
         _msg_dict(m, side, numbers, replies) for m in rows],
-        "has_more": has_more}
+        "has_more": has_more, "changed": changed, "now": _now().isoformat()}
     await purge_delivered(db, link.id)
     return result
 
@@ -411,14 +435,21 @@ async def purge_delivered(db: AsyncSession, link_id: UUID) -> None:
     attachments are removed from Cloudflare R2 at the same time."""
     import asyncio
     from datetime import timedelta
-    from sqlalchemy import delete, or_
+    from sqlalchemy import and_, delete, or_
     now = _now()
-    gone = or_(ChatMessage.read_at < now - timedelta(minutes=10),
+    # A read message stays until its edit window is over (plus a margin), so
+    # an edit or a deletion by its sender still reaches the other side.
+    grace = EDIT_WINDOW + timedelta(minutes=10)
+    gone = or_(and_(ChatMessage.read_at < now - timedelta(minutes=10),
+                    ChatMessage.created_at < now - grace,
+                    or_(ChatMessage.edited_at.is_(None), ChatMessage.edited_at < now - timedelta(minutes=10)),
+                    or_(ChatMessage.deleted_at.is_(None), ChatMessage.deleted_at < now - timedelta(minutes=10))),
                ChatMessage.created_at < now - timedelta(days=90))
     rows = (await db.execute(select(ChatMessage.media_path, ChatMessage.media).where(
         ChatMessage.link_id == link_id, gone))).all()
     keys = [k for path, media in rows for k in cloud_media_keys(link_id, path, media)]
-    await db.execute(delete(ChatMessage).where(ChatMessage.link_id == link_id, gone))
+    await db.execute(delete(ChatMessage).where(ChatMessage.link_id == link_id, gone)
+                     .execution_options(synchronize_session="fetch"))
     if keys:
         task = asyncio.get_running_loop().create_task(_drop_cloud_media(keys))
         _CLOUD_DROPS.add(task)

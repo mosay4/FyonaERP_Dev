@@ -113,8 +113,8 @@ async def recipient_keys(conn: AsyncConnection, *, user: UUID, device: UUID,
     owner = await conn.scalar(select(devices.c.user_id).where(devices.c.device_id == device))
     if owner != user:
         raise PeerDenied
-    merchants, party, _ = await _sides(conn, link_id)
-    if user not in merchants:
+    merchants, party, link = await _sides(conn, link_id)
+    if user not in merchants and not await _active_employee(conn, link, user):
         raise PeerDenied
     rows = (await conn.execute(select(devices.c.device_id, devices.c.public_key).where(
         devices.c.user_id.in_(party), devices.c.public_key.is_not(None),
@@ -164,6 +164,16 @@ async def _sides(conn: AsyncConnection, link_id: UUID) -> tuple[list[UUID], list
     return merchants, [link["external_user_id"]], dict(link)
 
 
+async def _active_employee(conn: AsyncConnection, link: dict, user: UUID) -> bool:
+    """An active employee of the link's merchant (owner 07-12h: he may link
+    a customer, so his phone publishes that customer's sealed debt copy)."""
+    return bool(await conn.scalar(text("""
+        SELECT 1 FROM public.branch_members
+        WHERE organization_id = :org AND user_id = :user AND status = 'active'
+        LIMIT 1
+    """), {"org": link["merchant_org_id"], "user": user}))
+
+
 async def push(conn: AsyncConnection, *, user: UUID, device: UUID, link_id: UUID,
                kind: str, op_id: UUID, payload) -> dict:
     if kind not in KINDS:
@@ -173,9 +183,15 @@ async def push(conn: AsyncConnection, *, user: UUID, device: UUID, link_id: UUID
     if not data or len(data) > MAX_PAYLOAD:
         raise ValueError("Invalid payload")
     merchants, party, link = await _sides(conn, link_id)
-    if user not in merchants and user not in party:
+    # Owner 07-12h: a customer linked from an employee's phone gets his debts
+    # from that phone — an ACTIVE employee of the merchant may publish debt
+    # copies (sealed for the customer only). Employees never join the chat
+    # audience: the conversation stays the merchant's and the customer's.
+    employee = (kind == "debt_snapshot" and user not in merchants
+                and await _active_employee(conn, link, user))
+    if user not in merchants and user not in party and not employee:
         raise PeerDenied
-    if kind == "debt_snapshot" and user not in merchants:
+    if kind == "debt_snapshot" and user not in merchants and not employee:
         raise PeerDenied  # only the merchant publishes debts
     if await conn.scalar(select(transit.c.id).where(transit.c.id == op_id)):
         return {"id": str(op_id), "duplicate": True, "link": link}
@@ -196,7 +212,7 @@ async def push(conn: AsyncConnection, *, user: UUID, device: UUID, link_id: UUID
             payload=data, destinations=sorted(audience), acked=[],
             created_us=_now_us(),
         ))
-    recipients = party if user in merchants else merchants
+    recipients = party if (user in merchants or employee) else merchants
     return {"id": str(op_id), "duplicate": False, "link": link,
             "recipients": [str(r) for r in recipients]}
 

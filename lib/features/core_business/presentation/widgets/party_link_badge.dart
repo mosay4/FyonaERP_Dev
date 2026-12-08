@@ -5,6 +5,7 @@ import '../../../../core/theme/app_colors.dart';
 import '../../data/local_directory/directory_party.dart';
 import '../../data/local_directory/directory_scope.dart' show DirectoryPartyKind;
 import '../providers/business_party_sharing_provider.dart';
+import '../providers/business_sync_provider.dart';
 
 enum PartyLinkState { none, pending, rejected, linked }
 
@@ -40,14 +41,22 @@ class PartyLinkChip extends StatelessWidget {
       PartyLinkState.none => (Icons.link_off_rounded, 'غير مرتبط', 'Not linked', Colors.blueGrey),
     };
     if (state == PartyLinkState.none && !showNone) return const SizedBox.shrink();
+    // Owner 07-12h: «مرتبط» is green everywhere, on the red card too.
+    final green = state == PartyLinkState.linked;
     final fg = onDark ? Colors.white : color;
     return Container(
       key: Key('party-link-${state.name}'),
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
       decoration: BoxDecoration(
-        color: onDark ? Colors.white.withAlpha(36) : color.withAlpha(24),
+        color: onDark
+            ? (green ? color : Colors.white.withAlpha(36))
+            : color.withAlpha(24),
         borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: onDark ? Colors.white54 : color.withAlpha(70)),
+        border: Border.all(
+          color: onDark
+              ? (green ? Colors.white.withAlpha(150) : Colors.white54)
+              : color.withAlpha(70),
+        ),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -102,7 +111,10 @@ class _PartyLinkBadgeState extends ConsumerState<PartyLinkBadge> {
   Widget build(BuildContext context) {
     final p = widget.party;
     if (p == null) return const SizedBox.shrink();
-    final revision = ref.watch(businessPartyShareRevisionProvider);
+    // A link state that arrives by sync (the owner linked it on his phone)
+    // shows at once on the employee's device too.
+    final int revision = ref.watch(businessPartyShareRevisionProvider) * 100003 +
+        ref.watch(businessSyncRevisionProvider);
     final key = '${p.kind.name}/${p.id}';
     if (key != _key || revision != _revision) {
       if (key != _key) _status = null;

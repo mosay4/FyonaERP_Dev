@@ -8,6 +8,7 @@ import '../../../../core/router/route_names.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../widgets/recon_art.dart';
 import '../widgets/recon_widgets.dart';
+import '../../data/reconciliation_api.dart';
 import '../../../employees/presentation/providers/employee_providers.dart';
 
 /// Reconciliation home — exactly TWO main luxury cards (bank/cash +
@@ -49,8 +50,7 @@ class ReconciliationHomePage extends ConsumerWidget {
                     fontSize: R.fontSize(context, 13),
                     color: AppColors.textSecondary)),
             const SizedBox(height: 26),
-            if (ref.watch(businessVisibleProvider('reconciliation.bank')) &&
-                ref.watch(employeeCanProvider('banks.balances'))) _MainCard(
+            if (ref.watch(reconBankSectionProvider)) _MainCard(
               title: l10n.translate('reconBankTitle'),
               subtitle: l10n.translate('reconBankSubtitle'),
               art: ReconArtKind.bank,
@@ -58,7 +58,7 @@ class ReconciliationHomePage extends ConsumerWidget {
               onTap: () => context.push(RouteNames.reconciliationBank),
             ),
             const SizedBox(height: 18),
-            if (ref.watch(businessVisibleProvider('reconciliation.inventory')) && ref.watch(employeeCanProvider('inventory.count'))) _MainCard(
+            if (ref.watch(reconInventorySectionProvider)) _MainCard(
               title: l10n.translate('reconInventoryTitle'),
               subtitle: l10n.translate('reconInventorySubtitle'),
               art: ReconArtKind.inventory,
@@ -66,8 +66,17 @@ class ReconciliationHomePage extends ConsumerWidget {
               onTap: () => context.push(RouteNames.reconciliationInventory),
             ),
             const SizedBox(height: 18),
+            if (!ref.watch(reconAnySectionProvider))
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 40),
+                child: Text(
+                  'المطابقة غير متاحة لك في هذا الفرع',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontFamily: 'Cairo', color: AppColors.textSecondary),
+                ),
+              ),
             // Third SUB button — past matches (secondary style, full width).
-            SizedBox(
+            if (ref.watch(reconAnySectionProvider)) SizedBox(
               width: double.infinity,
               child: OutlinedButton.icon(
                 style: OutlinedButton.styleFrom(

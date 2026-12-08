@@ -21,6 +21,7 @@ import '../../../../shared/widgets/chat_unread_icon.dart';
 import '../../../core_business/presentation/widgets/debt_widgets.dart';
 import '../../../core_business/presentation/widgets/debt_settlement.dart';
 import '../../../core_business/presentation/providers/business_debt_operation_source.dart';
+import '../../../core_business/presentation/providers/business_ledger_session.dart';
 import '../../../core_business/data/local_directory/directory_pilot.dart';
 import '../../../core_business/data/local_directory/directory_scope.dart';
 import '../../../core_business/presentation/providers/business_cash_alerts.dart';
@@ -1385,6 +1386,16 @@ class _DebtOperationDetailPageState
     ref.listenManual(peerRevisionProvider, (_, __) {
       if (mounted) _load(quiet: true);
     });
+    if (widget.localBusiness != null) {
+      // A payment or edit saved on another screen (or arrived by sync)
+      // refreshes this invoice at once — its numbers and its revision.
+      ref.listenManual(businessBankRevisionProvider, (_, __) {
+        if (mounted) _load(quiet: true);
+      });
+      ref.listenManual(businessOperationsRevisionProvider, (_, __) {
+        if (mounted) _load(quiet: true);
+      });
+    }
   }
 
   Future<void> _load({bool quiet = false}) async {
@@ -1806,8 +1817,13 @@ class _DebtOperationDetailPageState
   }
 
   Future<void> _editInvoice() async {
-    final d = _d;
     final local = widget.localBusiness;
+    // Owner 07-12h: a payment (here, on another screen or another device)
+    // moves the invoice's revision — the sheet always opens on the newest
+    // copy, never a stale one that the ledger then refuses («حدث خطأ»).
+    if (local != null) await _load(quiet: true);
+    if (!mounted) return;
+    final d = _d;
     if (d == null || (local != null && !local.canEdit(ref))) return;
     final l10n = AppLocalizations.of(context);
     final items =
@@ -1992,15 +2008,19 @@ class _DebtOperationDetailPageState
       },
     );
     final changes = <Map<String, dynamic>>[];
+    // The exact typed text of every line that really changed (local ledger).
+    final typed = <(String, String, String)>[];
     for (final it in editable) {
       final id = '${it['id']}';
       final q = double.tryParse(qty[id]!.text.trim()) ?? 0;
       final p = parseFormattedAmount(price[id]!.text) ?? 0;
       if (q <= 0 || p < 0) continue;
       changes.add({'item_id': id, 'quantity': q, 'unit_price': p});
+      if ((q - _n(it['qty'])).abs() > 1e-9 ||
+          (p - _n(it['price'])).abs() > 1e-9) {
+        typed.add((id, qty[id]!.text.trim(), '$p'));
+      }
     }
-    final typedQuantity = qty.values.first.text.trim();
-    final typedPrice = price.values.first.text.trim();
     // The dismiss animation still holds the input widgets after pop.
     void disposeInputs() {
       for (final c in [...qty.values, ...price.values]) {
@@ -2015,13 +2035,16 @@ class _DebtOperationDetailPageState
     if (ok != true || changes.isEmpty || !mounted) return;
     try {
       if (local != null) {
-        await local.edit(
-          ref,
-          revision: d['revision'] as int,
-          itemId: '${editable.single['id']}',
-          quantity: typedQuantity,
-          unitPrice: typedPrice,
-        );
+        var revision = (d['revision'] as num?)?.toInt() ?? 0;
+        for (final (id, quantity, unitPrice) in typed) {
+          revision = await local.edit(
+            ref,
+            revision: revision,
+            itemId: id,
+            quantity: quantity,
+            unitPrice: unitPrice,
+          );
+        }
       } else {
         await ref.read(merchantApiProvider).businessAdjustInvoice(
             partyKind: widget.partyKind ?? 'customer',
@@ -2037,6 +2060,7 @@ class _DebtOperationDetailPageState
       }
     } catch (e) {
       if (mounted) showFyonaSnack(context, local?.error(e, l10n) ?? '$e', success: false);
+      if (mounted && local != null) await _load(quiet: true);
     }
   }
 

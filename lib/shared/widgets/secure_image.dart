@@ -304,7 +304,11 @@ class _SecureImageState extends ConsumerState<SecureImage> {
   /// kept device copy, else downloaded, verified and decrypted once.
   Future<void> _loadCloud(String ref) async {
     final cached = _cache[ref];
-    if (cached == null) setState(() => _loading = true);
+    if (cached == null) {
+      _loading = true; // never setState while initState is still running
+      await Future<void>.value();
+      if (!mounted) return;
+    }
     Uint8List? bytes = cached;
     if (bytes == null) {
       try {
@@ -514,6 +518,26 @@ class _SecureImageState extends ConsumerState<SecureImage> {
       if (_loading) return _placeholder(context);
     }
     if (url == null || url.isEmpty) return _err(context, Exception('empty'), null);
+
+    // Owner 07-12h: a chat picture (encrypted cloud reference) is shown from
+    // the bytes [_loadCloud] fetched. It was read as a FILE path — never
+    // found — so every camera/gallery picture showed the broken tile.
+    if (ChatCloudMedia.isRef(url.trim())) {
+      final bytes = _bytes;
+      if (bytes != null) {
+        return Image.memory(
+          bytes,
+          gaplessPlayback: true,
+          width: widget.width,
+          height: widget.height,
+          fit: widget.fit,
+          alignment: widget.alignment,
+          errorBuilder: _err,
+        );
+      }
+      if (_error != null) return _err(context, _error!, null);
+      return _placeholder(context);
+    }
 
     final secureUrl = _secureUrl();
     if (secureUrl == null) {

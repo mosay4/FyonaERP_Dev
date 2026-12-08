@@ -243,6 +243,10 @@ String directorySaveError(
   }
   if (error is DirectoryAccessDenied) return l10n.translate('unauthorized');
   if (error is FormatException) return l10n.translate('coreInvalidData');
+  if (error is BusinessLedgerError &&
+      error.problem == BusinessLedgerProblem.invoiceChanged) {
+    return 'تغيّرت هذه الفاتورة للتو، تم تحديثها — أعد التعديل';
+  }
   if (error is BusinessLedgerError) {
     return l10n.translate(switch (error.problem) {
       BusinessLedgerProblem.invalidAmount => 'pleaseEnterAmount',

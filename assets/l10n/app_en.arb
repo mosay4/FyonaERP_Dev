@@ -5835,6 +5835,7 @@
   "chatPlay": "Play",
   "chatSendFailed": "Could not send the message",
   "chatPickInvoiceFailed": "Could not load invoices",
+  "chatInvoiceGone": "This invoice is no longer in your records",
   "chatMicDenied": "Microphone permission denied",
   "chatCameraDenied": "Camera permission denied",
   "chatOpenInvoice": "View invoice",

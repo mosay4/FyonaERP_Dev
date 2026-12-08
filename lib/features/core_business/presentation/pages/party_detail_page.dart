@@ -33,6 +33,7 @@ import '../providers/business_ledger_session.dart';
 import '../widgets/debt_widgets.dart';
 import '../widgets/party_tracking.dart';
 import '../providers/business_party_sharing_provider.dart';
+import '../providers/business_sync_provider.dart';
 import '../widgets/local_directory_actions.dart';
 import 'package:fyona_flutter/shared/widgets/fyona_text_field.dart';
 import 'package:fyona_flutter/shared/widgets/fyona_refresh.dart';
@@ -1645,6 +1646,8 @@ class _PartyDetailPageState extends ConsumerState<PartyDetailPage> {
   Widget build(BuildContext context) {
     if (widget.localParty != null) {
       ref.listen(businessPartyShareRevisionProvider, (_, __) => _loadDirectory());
+      // The owner's link, phone or debts arriving by sync show at once.
+      ref.listen(businessSyncRevisionProvider, (_, __) => _loadDirectory());
     }
     final l10n = AppLocalizations.of(context);
     var canSeeDirectoryParty = true;

@@ -1,5 +1,8 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../../core/services/connectivity_service.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/utils/currency_formatter.dart';
 import '../../../../shared/widgets/styled_snack.dart';
@@ -18,8 +21,42 @@ class EmploymentInvitationPage extends ConsumerStatefulWidget {
 }
 
 class _EmploymentInvitationPageState
-    extends ConsumerState<EmploymentInvitationPage> {
+    extends ConsumerState<EmploymentInvitationPage>
+    with WidgetsBindingObserver {
   bool _busy = false;
+  Timer? _refresh;
+
+  /// Owner 07-12h: the merchant may change this employee's branches while
+  /// the page is open — the store page follows them (on return to the app
+  /// and every half minute while it is on screen, online only).
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _refresh = Timer.periodic(const Duration(seconds: 30), (_) => _reload());
+  }
+
+  void _reload() {
+    if (!mounted || _busy) return;
+    if (WidgetsBinding.instance.lifecycleState != null &&
+        WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+      return;
+    }
+    if (!ref.read(connectivityServiceProvider).isOnline) return;
+    ref.invalidate(employeeInvitationProvider(widget.inviteId));
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _reload();
+  }
+
+  @override
+  void dispose() {
+    _refresh?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
 
   Future<void> _respond(bool accept) async {
     setState(() => _busy = true);
@@ -47,7 +84,9 @@ class _EmploymentInvitationPageState
   Widget build(BuildContext context) {
     final invitation = ref.watch(employeeInvitationProvider(widget.inviteId));
     return invitation.when(
-      skipLoadingOnRefresh: false,
+      // A background refresh keeps the page; only an answer shows loading.
+      skipLoadingOnRefresh: !_busy,
+      skipError: true,
       loading: () => Scaffold(
         appBar: AppBar(),
         body: const Center(child: CircularProgressIndicator()),

@@ -164,3 +164,50 @@ async def test_debt_copies_are_sealed_for_the_customer_only_and_expire(engine):
         assert await peer.purge_expired(conn, now=later) >= 1
         assert await conn.scalar(text(
             "SELECT COUNT(*) FROM business_peer_transit WHERE id = :i"), {"i": op}) == 0
+
+
+@pytest.mark.asyncio
+async def test_an_active_employee_publishes_the_debts_of_a_customer_he_linked(engine):
+    """Owner 07-12h: an employee (his own personal account, a branch member of
+    the merchant) linked a customer — his phone fetches the customer's keys
+    and publishes the sealed copy; the customer is notified. A former
+    employee cannot, and employees still never join the conversation."""
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+    from app.domain.entities.branch_entities import BranchMember
+    from app.domain.entities.merchant_entities import MerchantLink
+
+    org, merchant, branch, _ = await _seed(engine, f"m-{uuid4().hex[:20]}@example.test")
+    _, customer, _, _ = await _seed(engine, f"c-{uuid4().hex[:20]}@example.test")
+    _, worker, _, _ = await _seed(engine, f"w-{uuid4().hex[:20]}@example.test")
+    _, former, _, _ = await _seed(engine, f"f-{uuid4().hex[:20]}@example.test")
+    link = uuid4()
+    async with async_sessionmaker(engine, expire_on_commit=False).begin() as db:
+        db.add(MerchantLink(id=link, merchant_org_id=org, party_kind="customer",
+                            party_id=uuid4(), external_user_id=customer, status="accepted"))
+        db.add(BranchMember(organization_id=org, user_id=worker, branch_ids=f'["{branch}"]'))
+        db.add(BranchMember(organization_id=org, user_id=former, status="removed",
+                            branch_ids=f'["{branch}"]'))
+    staff, gone, phone = uuid4(), uuid4(), uuid4()
+    key = X25519PrivateKey.generate()
+    async with engine.begin() as conn:
+        await peer.install(conn)
+        await peer.register(conn, user=worker, device=staff)
+        await peer.register(conn, user=former, device=gone)
+        await peer.register(conn, user=customer, device=phone, public_key=b64(raw_public(key)))
+        found = await peer.recipient_keys(conn, user=worker, device=staff, link_id=link)
+        assert [f["device_id"] for f in found] == [str(phone)]
+        op = uuid4()
+        envelope = seal(b"{}", {str(phone): raw_public(key)}, str(link), str(op))
+        sent = await peer.push(conn, user=worker, device=staff, link_id=link,
+                               kind="debt_snapshot", op_id=op, payload=envelope)
+        assert sent["recipients"] == [str(customer)]
+        assert [i["id"] for i in await peer.pull(conn, user=customer, device=phone)] == [str(op)]
+        with pytest.raises(peer.PeerDenied):
+            await peer.recipient_keys(conn, user=former, device=gone, link_id=link)
+        with pytest.raises(peer.PeerDenied):
+            await peer.push(conn, user=former, device=gone, link_id=link, kind="debt_snapshot",
+                            op_id=uuid4(), payload=seal(b"{}", {str(phone): raw_public(key)},
+                                                        str(link), str(uuid4())))
+        with pytest.raises(peer.PeerDenied):
+            await peer.push(conn, user=worker, device=staff, link_id=link,
+                            kind="chat", op_id=uuid4(), payload={"text": "x"})

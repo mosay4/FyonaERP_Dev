@@ -76,7 +76,8 @@ class ChatLiveHub:
 chat_live_hub = ChatLiveHub()
 
 
-async def wait_messages(db, user_id, link_id, *, side, after_id=None, limit=40, timeout=15):
+async def wait_messages(db, user_id, link_id, *, side, after_id=None, limit=40, timeout=15,
+                        changes_since=None):
     from fastapi import HTTPException
     await chat_service._link_for_participant(db, user_id, link_id)
     event = chat_live_hub.register(link_id, user_id)
@@ -88,16 +89,18 @@ async def wait_messages(db, user_id, link_id, *, side, after_id=None, limit=40, 
         # once — every live answer carries the current block state.
         async def state():
             return await chat_service._block_state(db, link_id, user_id)
-        page = await chat_service.list_messages(db, user_id, link_id, side=side, after_id=after_id, limit=limit)
+        page = await chat_service.list_messages(db, user_id, link_id, side=side, after_id=after_id,
+                                                limit=limit, changes_since=changes_since)
         page = {**page, **await state()}
         await db.commit()  # Release the DB connection BEFORE waiting for Redis.
-        if page['messages']: return page
+        if page['messages'] or page.get('changed'): return page
         try: await asyncio.wait_for(chat_live_hub.ready.wait(), timeout=.5)
         except asyncio.TimeoutError: return {**page, 'realtime': False}
         try: await asyncio.wait_for(event.wait(), timeout=timeout)
         except asyncio.TimeoutError: pass
         db.expire_all()
-        page = await chat_service.list_messages(db, user_id, link_id, side=side, after_id=after_id, limit=limit)
+        page = await chat_service.list_messages(db, user_id, link_id, side=side, after_id=after_id,
+                                                limit=limit, changes_since=changes_since)
         return {**page, **await state(), 'realtime': chat_live_hub.ready.is_set()}
     finally:
         chat_live_hub.unregister(link_id, user_id, event)

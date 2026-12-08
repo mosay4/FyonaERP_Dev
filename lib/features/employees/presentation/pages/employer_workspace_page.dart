@@ -20,35 +20,48 @@ class EmployerWorkspacePage extends ConsumerWidget {
   const EmployerWorkspacePage({super.key, required this.invitation});
   final Map<String, dynamic> invitation;
 
-  Future<void> _enter(BuildContext context) async {
+  /// The branches this employee works in NOW (the server's live answer —
+  /// the invitation's first proposal never decides it).
+  List<(String, String)> get _branches {
+    final rows = [
+      for (final b in (invitation['branches'] as List? ?? const []).whereType<Map>())
+        if ('${b['id'] ?? ''}'.isNotEmpty) ('${b['id']}', '${b['name'] ?? 'فرع'}'),
+    ];
+    if (rows.isNotEmpty) return rows;
+    return [
+      for (final id in invitation['branch_ids'] as List? ?? const [])
+        if ('$id'.isNotEmpty) ('$id', 'فرع'),
+    ];
+  }
+
+  Future<void> _enter(BuildContext context, {String? branch}) async {
     final org = invitation['organization'] as Map? ?? const {};
     final id = '${org['id'] ?? ''}';
     if (id.isEmpty) return;
     final router = GoRouter.of(context);
     final container = ProviderScope.containerOf(context, listen: false);
+    final branches = _branches;
+    final target = branches.where((b) => b.$1 == branch).firstOrNull ??
+        // The branch last opened in this store, if he still works there.
+        branches
+            .where((b) =>
+                BranchScope.organizationId == id && b.$1 == BranchScope.branchId)
+            .firstOrNull ??
+        branches.firstOrNull;
     try {
       await PremiumSwitch.run(
         kind: PremiumSwitchKind.branch,
         from: 'الشخصي',
-        to: '${org['name'] ?? 'مساحة العمل'}',
+        to: target != null && branches.length > 1
+            ? target.$2
+            : '${org['name'] ?? 'مساحة العمل'}',
         arabic: true,
         arrived: () =>
             router.routerDelegate.currentConfiguration.uri.path.startsWith('/dashboard'),
         action: () async {
           final api = container.read(branchApiProvider);
-          final ids = invitation['branch_ids'] as List?;
           {
-            final branches = (invitation['branches'] as List? ?? const [])
-                .whereType<Map>();
-            final branchId =
-                branches
-                    .map((b) => '${b['id'] ?? ''}')
-                    .where((b) => ids == null || ids.any((id) => '$id' == b))
-                    .firstOrNull ??
-                ids
-                    ?.map((id) => '$id')
-                    .where((id) => id.isNotEmpty)
-                    .firstOrNull;
+            final branchId = target?.$1;
             if (branchId == null) throw StateError('لا توجد فروع متاحة');
             // Owner 07-12: offline the store opens from the access saved on
             // this phone (the same path as the drawer), never a bare
@@ -258,6 +271,58 @@ class EmployerWorkspacePage extends ConsumerWidget {
               ),
             ],
           ),
+          if (_branches.any((b) => b.$2 != 'فرع')) ...[
+            const SizedBox(height: 18),
+            Text(
+              _branches.length == 1 ? 'الفرع الذي تعمل فيه' : 'الفروع التي تعمل فيها',
+              style: TextStyle(
+                fontFamily: 'Cairo',
+                fontSize: 14,
+                fontWeight: FontWeight.w800,
+                color: ink,
+              ),
+            ),
+            const SizedBox(height: 8),
+            for (final b in _branches)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Material(
+                  color: card,
+                  borderRadius: BorderRadius.circular(16),
+                  child: InkWell(
+                    key: Key('workspace-branch-${b.$1}'),
+                    borderRadius: BorderRadius.circular(16),
+                    onTap: () => _enter(context, branch: b.$1),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(color: line),
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.storefront_rounded,
+                              color: AppColors.primary, size: 20),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              b.$2,
+                              style: TextStyle(
+                                fontFamily: 'Cairo',
+                                fontSize: 14,
+                                fontWeight: FontWeight.w700,
+                                color: ink,
+                              ),
+                            ),
+                          ),
+                          Icon(Icons.chevron_left_rounded, color: soft),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ],
           const SizedBox(height: 20),
           SizedBox(
             width: double.infinity,

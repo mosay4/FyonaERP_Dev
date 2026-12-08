@@ -57,9 +57,23 @@ async def writer(
     from app.core import business_local_mode
     if not user or not branch or not (
             await qa_business_ledger.registered_owner(db, user, branch)
-            or await business_local_mode.whole_organization(db, user, branch)):
+            or await business_local_mode.whole_organization(db, user, branch)
+            or await _working_employee(db, UUID(org_id), user_id, branch)):
         raise HTTPException(403, "المشاركة تتطلب الفرع والجهاز المصرّح لهما")
     return UUID(org_id), scope.branch_id, user_id, session_id
+
+
+async def _working_employee(db: AsyncSession, org: UUID, user_id: UUID, branch: Branch) -> bool:
+    """Owner 07-12h: an employee who works in this branch (active member,
+    branch among his current ones) links its customers/suppliers like the
+    owner — each route still checks his customers/suppliers grant."""
+    from app.domain.services import branch_access_service as access
+    if branch.organization_id != org:
+        return False
+    member = await access.get_member(db, org, user_id)
+    if member is None:
+        return False
+    return branch.id in set(await access.effective_branch_ids(db, org, user_id))
 
 
 @router.post("/lookup")

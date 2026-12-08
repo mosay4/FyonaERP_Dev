@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -476,11 +477,25 @@ class MerchantApi {
   );
 
   Future<Map<String, dynamic>> chatInfo(String linkId, {String? side}) async {
-    final r = await _client.get(
-      '/chat/$linkId',
-      queryParameters: {if (side != null) 'side': side},
-    );
-    return Map<String, dynamic>.from(_data(r) as Map? ?? {});
+    try {
+      final r = await _client.get(
+        '/chat/$linkId',
+        queryParameters: {if (side != null) 'side': side},
+      );
+      final info = Map<String, dynamic>.from(_data(r) as Map? ?? {});
+      unawaited(_store?.saveChatInfo(linkId, side, info));
+      return info;
+    } on DioException catch (e) {
+      // Owner 07-12h: offline, the conversation opens like WhatsApp — its
+      // header from the device copy; it used to fail and show nothing.
+      final store = _store;
+      if (store == null || e.response != null || e.type == DioExceptionType.cancel) {
+        rethrow;
+      }
+      final kept = await store.chatInfo(linkId, side);
+      if (kept == null) rethrow;
+      return {...kept, 'offline': true};
+    }
   }
 
   Future<List<Map<String, dynamic>>> chatMessages(
@@ -574,6 +589,11 @@ class MerchantApi {
     bool waitForChanges = false,
     CancelToken? cancelToken,
   }) async {
+    // Edits/deletions since the last live answer (owner 07-12h).
+    final since = waitForChanges
+        ? (_liveSince[linkId] ??=
+            DateTime.now().toUtc().subtract(const Duration(minutes: 2)).toIso8601String())
+        : null;
     final r = await _client.get(
       '/chat/$linkId/${waitForChanges ? 'updates' : 'messages'}',
       queryParameters: {
@@ -582,6 +602,7 @@ class MerchantApi {
         if (around != null) 'around': around,
         'limit': limit,
         if (side != null) 'side': side,
+        if (since != null) 'since': since,
       },
       cancelToken: cancelToken,
       options: waitForChanges
@@ -598,6 +619,18 @@ class MerchantApi {
         'blocked_by_me': d['blocked_by_me'] == true,
       };
     }
+    if (waitForChanges && d is Map) {
+      final now = d['now'];
+      if (now is String && now.isNotEmpty) _liveSince[linkId] = now;
+      final changed = [
+        for (final m in (d['changed'] as List? ?? const []).whereType<Map>())
+          Map<String, dynamic>.from(m),
+      ];
+      if (changed.isNotEmpty) {
+        await _store?.mergeChat(linkId, changed);
+        (_liveChanged[linkId] ??= []).addAll(changed);
+      }
+    }
     // The endpoint returns {messages: [...]}, not a bare list.
     final raw = (d is Map) ? d['messages'] : d;
     return (raw as List? ?? [])
@@ -607,6 +640,13 @@ class MerchantApi {
   }
 
   bool realtimeAvailable = true;
+
+  final Map<String, String> _liveSince = {};
+  final Map<String, List<Map<String, dynamic>>> _liveChanged = {};
+
+  /// Edited/deleted messages the live channel brought for [linkId] (once).
+  List<Map<String, dynamic>> takeChatChanges(String linkId) =>
+      _liveChanged.remove(linkId) ?? const [];
 
   /// Latest block state per conversation, from the live channel.
   final Map<String, Map<String, bool>> liveBlock = {};
@@ -747,6 +787,14 @@ class MerchantApi {
     return d is Map ? Map<String, dynamic>.from(d) : const {};
   }
 
+  /// The linked merchant turned the invoice QR on (it travels in the debt
+  /// copy): the customer's chat invoice picker offers QR search too.
+  Future<bool> merchantQrSearch(String linkId) async {
+    final shared = await _shared(linkId);
+    final f = shared?['features'];
+    return f is Map && f['qr'] == true;
+  }
+
   Future<List<Map<String, dynamic>>> chatInvoices(String linkId, {String? q}) async {
     // Device-ledger merchant: the invoices both sides hold in the shared debt
     // copy (works offline; ids match on both devices).
@@ -755,7 +803,8 @@ class MerchantApi {
       final query = (q ?? '').trim();
       return [
         for (final op in PeerDebtViews.operations(shared, '${shared['kind'] ?? 'customer'}'))
-          if (query.isEmpty || '${op['number']}'.contains(query)) op,
+          if (query.isEmpty || '${op['number']}'.contains(query) ||
+              '${op['full_number']}'.contains(query)) op,
       ];
     }
     return _list(_client.get('/chat/$linkId/invoices', queryParameters: {

@@ -59,7 +59,9 @@ final class BusinessLocalDebtOperation {
     );
   }
 
-  Future<void> edit(
+  /// Returns the invoice revision after the edit (several lines of one
+  /// invoice are edited one after the other, each on the newest revision).
+  Future<int> edit(
     WidgetRef ref, {
     required String itemId,
     required int revision,
@@ -68,13 +70,17 @@ final class BusinessLocalDebtOperation {
   }) async {
     final command = const Uuid().v4();
     final price = unitPrice.replaceAll(',', '').trim();
-    final line = BusinessOpeningDebtLine(quantity, price.isEmpty ? '0' : price);
-    await withBusinessLedger(
+    final line = BusinessOpeningDebtLine(
+      quantity.replaceAll(',', '').trim(),
+      price.isEmpty ? '0' : price,
+    );
+    final result = await withBusinessLedger(
       ref, target.party.scope, BusinessLedgerAction.editDebtInvoice, _edit,
       (ledger, access) => ledger.editOpeningDebt(
         access, target, commandId: command, itemId: itemId, revision: revision, line: line,
       ),
     );
+    return (result['revision'] as int?) ?? revision + 1;
   }
 
   Future<void> delete(WidgetRef ref, int revision) async {

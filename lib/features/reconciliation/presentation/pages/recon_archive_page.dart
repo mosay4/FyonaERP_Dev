@@ -33,7 +33,11 @@ class _ReconArchivePageState extends ConsumerState<ReconArchivePage> {
   @override
   void initState() {
     super.initState();
-    _rtype = 'bank';
+    // Owner 07-12h: open on a section this account may use.
+    _rtype = !ref.read(reconBankSectionProvider) &&
+            ref.read(reconInventorySectionProvider)
+        ? 'inventory'
+        : 'bank';
     _load();
   }
 
@@ -150,11 +154,23 @@ class _ReconArchivePageState extends ConsumerState<ReconArchivePage> {
         if (mounted) _load();
       });
     });
+    final bankTab = ref.watch(reconBankSectionProvider);
+    final inventoryTab = ref.watch(reconInventorySectionProvider);
+    // A right taken away while the page is open moves to the other section.
+    if ((_rtype == 'bank' && !bankTab && inventoryTab) ||
+        (_rtype == 'inventory' && !inventoryTab && bankTab)) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        setState(() => _rtype = _rtype == 'bank' ? 'inventory' : 'bank');
+        _load();
+      });
+    }
     final allowed =
-        !api.isDeviceLedger ||
+        (_rtype == 'inventory' ? inventoryTab : bankTab) &&
+        (!api.isDeviceLedger ||
         (_rtype == 'inventory'
             ? ref.watch(localInventoryReconciliationAllowedProvider)
-            : ref.watch(localBankReconciliationAllowedProvider));
+            : ref.watch(localBankReconciliationAllowedProvider)));
     final items = identical(_shown, api)
         ? _items
         : const <Map<String, dynamic>>[];
@@ -188,7 +204,7 @@ class _ReconArchivePageState extends ConsumerState<ReconArchivePage> {
               padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
               child: Row(
                 children: [
-                  Expanded(
+                  if (bankTab) Expanded(
                     child: _SectionButton(
                       label: l10n.translate('reconBankCashTab'),
                       icon: Icons.account_balance_rounded,
@@ -199,8 +215,8 @@ class _ReconArchivePageState extends ConsumerState<ReconArchivePage> {
                       },
                     ),
                   ),
-                  const SizedBox(width: 10),
-                  Expanded(
+                  if (bankTab && inventoryTab) const SizedBox(width: 10),
+                  if (inventoryTab) Expanded(
                     child: _SectionButton(
                       label: l10n.translate('reconInventoryTab'),
                       icon: Icons.inventory_2_rounded,

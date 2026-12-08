@@ -119,6 +119,16 @@ class PeerStore {
     return kept;
   });
 
+  /// The conversation header (other side's name, block state…) last seen
+  /// online, so the chat opens offline too.
+  Future<Map<String, dynamic>?> chatInfo(String linkId, String? side) async {
+    final raw = await _readJson('chatinfo_${side ?? 'any'}_$linkId');
+    return raw is Map ? Map<String, dynamic>.from(raw) : null;
+  }
+
+  Future<void> saveChatInfo(String linkId, String? side, Map<String, dynamic> info) =>
+      _lock.synchronized(() => _writeJson('chatinfo_${side ?? 'any'}_$linkId', info));
+
   Future<List<Map<String, dynamic>>> chatOutbox() async {
     final raw = await _readJson('chat_outbox');
     return [
@@ -175,7 +185,9 @@ abstract final class PeerDebtViews {
           (!individual || op['group_id'] == null))
         {
           'id': op['id'],
-          'number': op['number'],
+          // The merchant's short number (OPEN-208) when the copy carries it.
+          'number': op['display_number'] ?? op['number'],
+          'full_number': op['number'],
           'date': op['date'],
           'currency': op['currency'],
           'type': kind == 'customer' ? 'sale' : 'purchase',

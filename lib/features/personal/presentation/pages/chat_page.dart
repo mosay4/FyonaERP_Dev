@@ -39,6 +39,11 @@ import '../widgets/chat_style.dart';
 import '../widgets/chat_video_surface.dart';
 import 'package:fyona_flutter/shared/widgets/fyona_text_field.dart';
 import '../../../../core/utils/time_format.dart';
+import '../../../../core/utils/document_number.dart';
+import '../../../core_business/data/local_directory/directory_party.dart';
+import '../../../core_business/presentation/providers/business_party_sharing_provider.dart';
+import '../../../invoices/presentation/providers/invoice_design_provider.dart';
+import '../../../invoices/presentation/widgets/invoice_qr_scan.dart';
 
 /// Isolated chat between a merchant and one LINKED customer/supplier.
 /// Direction is SIDE-based (merchant/personal), so the same account can be
@@ -357,6 +362,9 @@ class _ChatPageState extends ConsumerState<ChatPage>
       final info = _withBlock(fetched, seq);
       if (msgs.isNotEmpty) _after = '${msgs.last['id']}';
       var changed = _mergeMessages(msgs, live: !initial && !_catchingUp);
+      // Owner 07-12h: an edit or deletion by the other side shows at once.
+      final edits = api.takeChatChanges(widget.linkId);
+      if (edits.isNotEmpty) changed = _mergeMessages(edits) || changed;
       // Render immediately. Receipt/presence/metadata requests must not delay
       // displaying the message on a slow connection.
       if (changed || _loading || _error != null)
@@ -391,7 +399,17 @@ class _ChatPageState extends ConsumerState<ChatPage>
           _error = null;
         });
       _pruneCaches();
-      if ((initial || (changed && _atBottom)) && _scroll.hasClients) {
+      final focus = widget.focusMessageId;
+      if (initial && focus != null && focus.isNotEmpty) {
+        // Owner 07-12h: a chat notification opens AT its message, marked.
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          final id = _messages.any((m) => '${m['id']}' == focus)
+              ? focus
+              : '${_messages.lastWhere((m) => ChatTimeline.clientId(m) == focus, orElse: () => const {})['id'] ?? ''}';
+          if (id.isNotEmpty) _scrollToMessage(id);
+        });
+      } else if ((initial || (changed && _atBottom)) && _scroll.hasClients) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (_scroll.hasClients) {
             _scroll.animateTo(
@@ -1456,11 +1474,35 @@ class _ChatPageState extends ConsumerState<ChatPage>
     );
   }
 
+  /// Device-ledger merchant: the linked party's own invoices, by the ids
+  /// and short numbers the other side holds (owner 07-12h).
+  Future<({DirectoryPartyReference party, List<Map<String, dynamic>> operations})?>
+      _localChatOperations() async {
+    if (!widget.isMerchant) return null;
+    try {
+      return await ref
+          .read(localBusinessPartySharingProvider)
+          ?.chatOperations(widget.linkId);
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<void> _pickInvoice() async {
     final l10n = AppLocalizations.of(context);
     List<Map<String, dynamic>> rows;
+    var qr = false;
     try {
-      rows = await ref.read(merchantApiProvider).chatInvoices(widget.linkId);
+      final local = await _localChatOperations();
+      if (local != null) {
+        rows = local.operations;
+        qr = ref.read(invoiceQrPrintedProvider);
+      } else {
+        rows = await ref.read(merchantApiProvider).chatInvoices(widget.linkId);
+        qr = widget.isMerchant
+            ? ref.read(invoiceQrPrintedProvider)
+            : await ref.read(merchantApiProvider).merchantQrSearch(widget.linkId);
+      }
     } catch (_) {
       _snack(l10n.translate('chatPickInvoiceFailed'));
       return;
@@ -1470,7 +1512,7 @@ class _ChatPageState extends ConsumerState<ChatPage>
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (ctx) => _InvoicePickerSheet(rows: rows),
+      builder: (ctx) => _InvoicePickerSheet(rows: rows, qr: qr),
     );
     if (picked == null) return;
     if (!mounted) return;
@@ -1480,7 +1522,7 @@ class _ChatPageState extends ConsumerState<ChatPage>
       'client_id': const Uuid().v4(),
       'kind': 'invoice',
       'invoice_id': '${picked['id']}',
-      'invoice_number': picked['number'],
+      'invoice_number': shortDocumentNumber(picked['number']),
       'text': caption.trim().isEmpty ? null : caption.trim(),
       'reply_to_id': _replyTo?['id'],
       'busy': false,
@@ -1566,10 +1608,31 @@ class _ChatPageState extends ConsumerState<ChatPage>
     return res;
   }
 
-  void _openInvoice(Map m) {
+  Future<void> _openInvoice(Map m) async {
     final id = '${m['invoice_id'] ?? ''}';
     if (id.isEmpty) return;
     if (widget.isMerchant) {
+      // Owner 07-12h: the merchant opens THAT invoice (a device-ledger
+      // invoice is known in the chat by its shared id).
+      final local = await _localChatOperations();
+      if (!mounted) return;
+      if (local != null) {
+        final op = local.operations
+            .where((o) => o['id'] == id || o['local_id'] == id)
+            .firstOrNull;
+        if (op == null) {
+          _snack(AppLocalizations.of(context).translate('chatInvoiceGone'));
+          return;
+        }
+        unawaited(context.push(
+          '/debts/operation',
+          extra: DirectoryDebtInvoiceReference(
+            party: local.party,
+            id: '${op['local_id']}',
+          ),
+        ));
+        return;
+      }
       final type = '${_info['party_kind'] ?? 'customer'}' == 'supplier'
           ? 'purchase'
           : 'sale';
@@ -1577,7 +1640,7 @@ class _ChatPageState extends ConsumerState<ChatPage>
     } else {
       context.push(
         '/personal/debt-operation?link=${widget.linkId}&inv=$id'
-        '&name=${Uri.encodeComponent('${m['invoice_number'] ?? ''}')}',
+        '&name=${Uri.encodeComponent(shortDocumentNumber(m['invoice_number']))}',
       );
     }
   }
@@ -3530,7 +3593,7 @@ class _ChatBubbleState extends State<_ChatBubble>
                                     Flexible(
                                       child: Text(
                                         '${l10n.translate('debtInvoiceWord')} '
-                                        '${m['invoice_number'] ?? ''}',
+                                        '${shortDocumentNumber(m['invoice_number'])}',
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
                                         textDirection: TextDirection.ltr,
@@ -4383,23 +4446,40 @@ class _MediaViewerPageState extends State<_MediaViewerPage> {
 
 class _InvoicePickerSheet extends StatefulWidget {
   final List<Map<String, dynamic>> rows;
-  const _InvoicePickerSheet({required this.rows});
+  /// The merchant's invoice QR is on: a QR/barcode search shows.
+  final bool qr;
+  const _InvoicePickerSheet({required this.rows, this.qr = false});
   @override
   State<_InvoicePickerSheet> createState() => _InvoicePickerSheetState();
 }
 
 class _InvoicePickerSheetState extends State<_InvoicePickerSheet> {
   String _q = '';
+  String? _scanned;
+  final _search = TextEditingController();
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  bool _matches(Map r) {
+    final scanned = _scanned;
+    if (scanned != null) {
+      return sameInvoiceNumber(r['full_number'] ?? r['number'], scanned) ||
+          sameInvoiceNumber(r['number'], scanned);
+    }
+    if (_q.isEmpty) return true;
+    final q = _q.toLowerCase();
+    return shortDocumentNumber(r['number']).toLowerCase().contains(q) ||
+        '${r['full_number'] ?? r['number'] ?? ''}'.toLowerCase().contains(q);
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
-    final rows = widget.rows
-        .where(
-          (r) =>
-              _q.isEmpty ||
-              '${r['number'] ?? ''}'.toLowerCase().contains(_q.toLowerCase()),
-        )
-        .toList();
+    final rows = widget.rows.where(_matches).toList();
     return Container(
       decoration: BoxDecoration(
         color: AppColors.background,
@@ -4424,11 +4504,35 @@ class _InvoicePickerSheetState extends State<_InvoicePickerSheet> {
           ),
           const SizedBox(height: 10),
           FyonaTextField(
-            onChanged: (v) => setState(() => _q = v),
+            controller: _search,
+            onChanged: (v) => setState(() {
+              _q = v;
+              _scanned = null;
+            }),
             decoration: InputDecoration(
               hintText: l10n.translate('chatSearchInvoice'),
               hintStyle: const TextStyle(fontFamily: 'Cairo', fontSize: 12),
               prefixIcon: const Icon(Icons.search, size: 20),
+              suffixIcon: widget.qr
+                  ? IconButton(
+                      key: const Key('chat-invoice-qr'),
+                      tooltip: l10n.translate('invQrScan'),
+                      icon: const Icon(Icons.qr_code_scanner_rounded),
+                      onPressed: () async {
+                        final n = await scanInvoiceQr(context);
+                        if (n == null || !mounted) return;
+                        _search.text = n;
+                        setState(() {
+                          _q = n;
+                          _scanned = n;
+                        });
+                        final hits = widget.rows.where(_matches).toList();
+                        if (hits.length == 1 && context.mounted) {
+                          Navigator.pop(context, hits.single);
+                        }
+                      },
+                    )
+                  : null,
               isDense: true,
             ),
             style: const TextStyle(fontFamily: 'Cairo', fontSize: 13),
@@ -4459,7 +4563,7 @@ class _InvoicePickerSheetState extends State<_InvoicePickerSheet> {
                             color: DebtStyle.red,
                           ),
                           title: Text(
-                            '${r['number'] ?? ''}',
+                            shortDocumentNumber(r['number']),
                             textDirection: TextDirection.ltr,
                             style: const TextStyle(
                               fontFamily: 'Cairo',

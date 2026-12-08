@@ -1,3 +1,4 @@
+import '../../../../reconciliation/data/reconciliation_api.dart';
 import '../../../../workspace/presentation/workspace_providers.dart';
 import '../../../../core_business/presentation/providers/business_all_branches_provider.dart';
 import 'package:flutter/material.dart';
@@ -176,6 +177,10 @@ class BusinessServicesGrid extends ConsumerWidget {
           // features leave no gap: the rows are rebuilt below).
           (k) => k == 'bizReturns'
               ? ref.watch(businessVisibleProvider('returns')) && (ref.watch(businessVisibleProvider('sales.returns')) || ref.watch(businessVisibleProvider('purchases.returns')))
+              : k == 'bizReconcile'
+              // Owner 07-12h: hidden with both of its sections.
+              ? ref.watch(businessVisibleProvider('reconciliation')) &&
+                  ref.watch(reconAnySectionProvider)
               : k == 'bizExpenses'
               ? ref.watch(businessVisibleProvider('income')) ||
                   ref.watch(businessVisibleProvider('expenses'))

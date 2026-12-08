@@ -6,6 +6,7 @@ read/write. Conversations are fully isolated per link.
 """
 
 import uuid as _uuid
+from datetime import datetime
 from typing import List, Optional
 from uuid import UUID
 
@@ -176,10 +177,12 @@ async def send(
 @router.get('/chat/{link_id}/updates', summary='Wait briefly for new authorized messages')
 async def live_messages(link_id: UUID, request: Request, after: Optional[UUID] = None,
                         side: Optional[str] = None, limit: int = Query(40, ge=1, le=100),
+                        since: Optional[datetime] = None,
                         user_id: UUID = Depends(get_current_user_uuid), db: AsyncSession = Depends(get_db)):
     from ...domain.services.chat_live_service import wait_messages
     try:
-        result = await wait_messages(db, user_id, link_id, side=side, after_id=after, limit=limit)
+        result = await wait_messages(db, user_id, link_id, side=side, after_id=after, limit=limit,
+                                     changes_since=since)
         supplied = request.headers.get('Authorization', '')
         if not supplied.startswith('Bearer '): raise HTTPException(401, detail='Not authenticated')
         await get_current_user_uuid(credentials=HTTPAuthorizationCredentials(scheme='Bearer', credentials=supplied[7:]),
@@ -203,6 +206,9 @@ async def edit_message(
         res = await svc.edit_message(
             db, user_id, link_id, message_id, data.text or "")
         await db.commit()
+        # The other side's open chat shows the edit at once (owner 07-12h).
+        from ...domain.services.chat_live_service import chat_live_hub
+        await chat_live_hub.publish(link_id)
         return ok(res)
     except ValueError as e:
         raise HTTPException(status_code=403, detail=str(e))
@@ -219,6 +225,8 @@ async def delete_message(
     try:
         res = await svc.delete_message(db, user_id, link_id, message_id)
         await db.commit()
+        from ...domain.services.chat_live_service import chat_live_hub
+        await chat_live_hub.publish(link_id)
         return ok(res)
     except ValueError as e:
         raise HTTPException(status_code=403, detail=str(e))

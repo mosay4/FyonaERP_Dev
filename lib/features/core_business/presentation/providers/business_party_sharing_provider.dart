@@ -1,3 +1,4 @@
+import '../../../invoices/presentation/providers/invoice_design_provider.dart';
 import 'dart:async';
 
 import 'package:flutter/widgets.dart';
@@ -47,6 +48,7 @@ final localBusinessPartySharingProvider = Provider<BusinessPartySharing?>((
     () => active
         ? readBusinessRelayIdentity(secure, scope.workspace.accountId)
         : Future.value(null),
+    qrSearch: () => active && container.read(invoiceQrPrintedProvider),
   );
   ref.onDispose(() {
     active = false;

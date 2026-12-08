@@ -597,7 +597,12 @@ async def _invitation_view(db: AsyncSession, inv: EmployeeInvitation,
         allowed_ids = set(await access.effective_branch_ids(db, org.id, inv.invited_user_id))
         allowed = [{'id': str(b.id), 'name': b.name, 'image': b.image}
                    for b in active_branches if b.id in allowed_ids]
-    return {**_invite_dict(inv), 'employee': (
+    view = _invite_dict(inv)
+    if inv.status == 'accepted':
+        # Owner 07-12h: a working employee's store page follows the branches
+        # he works in NOW (the merchant may have moved him since the invite).
+        view['branch_ids'] = [b['id'] for b in allowed]
+    return {**view, 'employee': (
             _employee_dict(emp, ws) if inv.status == 'accepted'
             else {'id': str(emp.id), 'full_name': emp.full_name}),
         'organization': {'id': str(org.id), 'name': identity['name'],

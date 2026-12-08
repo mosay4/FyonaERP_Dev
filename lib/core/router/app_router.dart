@@ -1443,6 +1443,21 @@ final goRouterProvider = Provider<GoRouter>((ref) {
             name: 'personalMerchantAccounts',
             builder: (_, _) => const MerchantAccountsPage(),
           ),
+          // Owner 07-12h: debt notices sent before this build carried
+          // «/personal/merchants?link=…», which never existed — the app fell
+          // back to its splash/lock screen. They now open the merchant page.
+          GoRoute(
+            path: '/personal/merchants',
+            redirect: (_, state) {
+              final q = state.uri.queryParameters;
+              final link = q['link'] ?? '';
+              if (link.isEmpty) return RouteNames.personalMerchantAccounts;
+              return Uri(
+                path: RouteNames.personalMerchantPartner,
+                queryParameters: {...q},
+              ).toString();
+            },
+          ),
           GoRoute(
             path: RouteNames.personalMerchantPartner,
             name: 'personalMerchantPartner',
@@ -1484,6 +1499,8 @@ final goRouterProvider = Provider<GoRouter>((ref) {
             path: '/personal/chat',
             name: 'personalChat',
             builder: (_, state) => ChatPage(
+              // A new notification for another message re-opens at it.
+              key: ValueKey('chat-false-${state.uri.query}'),
               linkId: state.uri.queryParameters['link'] ?? '',
               isMerchant: false,
               focusMessageId: state.uri.queryParameters['msg'],
@@ -1493,6 +1510,8 @@ final goRouterProvider = Provider<GoRouter>((ref) {
             path: '/debts/chat',
             name: 'debtsChat',
             builder: (_, state) => ChatPage(
+              // A new notification for another message re-opens at it.
+              key: ValueKey('chat-true-${state.uri.query}'),
               linkId: state.uri.queryParameters['link'] ?? '',
               isMerchant: true,
               focusMessageId: state.uri.queryParameters['msg'],
