@@ -189,6 +189,30 @@ void main() {
     expect(await balance(till), 2000);
   });
 
+  test('owner 09-12: invoices offered for a return are listed newest first, '
+      'also within one day', () async {
+    final buyer = await party(_customer, 'Buyer');
+    final made = <String>[];
+    for (var i = 0; i < 6; i++) {
+      final doc = await ledger().issueCommerceDocument(
+        access,
+        kind: BusinessInvoiceKind.sale,
+        commandId: _id(),
+        currency: 'SAR',
+        partyId: buyer.id,
+        lines: [service('Work $i', '1', 1000 + i)],
+        payments: const [],
+      );
+      made.add(doc['id'] as String);
+    }
+    final listed = await ledger().commerceDocuments(
+      access,
+      kind: BusinessInvoiceKind.sale,
+      returnableOnly: true,
+    );
+    expect([for (final d in listed) d['id']], made.reversed.toList());
+  });
+
   test('documents, payments and balances survive a database reopen', () async {
     final till = await bank('Cash', 'SAR', 700);
     final buyer = await party(_customer, 'Buyer');

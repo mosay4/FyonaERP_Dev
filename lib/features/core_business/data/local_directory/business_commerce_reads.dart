@@ -742,8 +742,12 @@ extension BusinessCommerceReads on BusinessLedger {
             },
       ];
       documents.sort((a, b) {
+        // Newest first. Invoices of one day follow the moment they were
+        // made (owner 09-12: they were ordered by their random id).
         final byDate = '${b['invoice_date']}'.compareTo('${a['invoice_date']}');
-        return byDate != 0 ? byDate : '${b['id']}'.compareTo('${a['id']}');
+        if (byDate != 0) return byDate;
+        final byTime = '${b['created_at'] ?? ''}'.compareTo('${a['created_at'] ?? ''}');
+        return byTime != 0 ? byTime : '${b['id']}'.compareTo('${a['id']}');
       });
       return documents.take(limit).toList();
     });

@@ -1,3 +1,4 @@
+import '../../../../core/diagnostics/client_diagnostics.dart';
 import '../../../../core/background/background_sync.dart';
 import 'dart:async';
 
@@ -73,6 +74,7 @@ final _businessSyncRuntimeProvider = Provider.autoDispose<void>((ref) {
   String? replica;
   Future<void>? registering;
   var pushing = false, pushAgain = false, listening = false;
+  int? heldReported;
 
   bool current() =>
       !cancel.isCancelled &&
@@ -411,6 +413,15 @@ final _businessSyncRuntimeProvider = Provider.autoDispose<void>((ref) {
         ),
       );
       stored = stored || ops.isNotEmpty;
+      // Owner 09-12: operations waiting for rows this phone never received
+      // are reported (count only), so a gap is seen and not guessed.
+      try {
+        final held = await local((db) => db.syncHeldCount());
+        if (held != heldReported) {
+          heldReported = held;
+          ClientDiagnostics.record('biz_sync_held', '$held');
+        }
+      } catch (_) {}
     }
     if (ack.isNotEmpty) {
       await send('/ack', {'replica_id': id, 'ids': ack});

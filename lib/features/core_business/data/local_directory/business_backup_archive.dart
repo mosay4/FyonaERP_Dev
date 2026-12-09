@@ -516,6 +516,7 @@ Future<void> _requireMainSchema(DatabaseExecutor db) async {
     // Device-to-device sync bookkeeping: local to this install, never archived.
     _syncOutbox,
     _syncLog,
+    _syncHeld,
     _syncChanges,
     _syncRows,
     _syncState,

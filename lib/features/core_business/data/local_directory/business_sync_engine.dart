@@ -26,6 +26,7 @@ part of 'directory_database.dart';
 
 const _syncOutbox = 'business_sync_outbox';
 const _syncLog = 'business_sync_log';
+const _syncHeld = 'business_sync_held';
 const _syncChanges = 'business_sync_changes';
 const _syncRows = 'business_sync_rows';
 const _syncState = 'business_sync_state';
@@ -289,6 +290,19 @@ Future<void> _createBusinessSync(DatabaseExecutor db) async {
   await db.execute(
     'CREATE INDEX IF NOT EXISTS business_sync_log_seq ON $_syncLog (seq)',
   );
+  // Owner 09-12: an operation whose rows point at something this device has
+  // not received yet (it missed an earlier operation) waits here, on the
+  // device, until what it needs arrives. It is never dropped and it never
+  // stops the operations after it.
+  await db.execute('''
+    CREATE TABLE IF NOT EXISTS $_syncHeld (
+      op_id TEXT PRIMARY KEY NOT NULL,
+      seq INTEGER,
+      branch_id TEXT,
+      payload TEXT NOT NULL,
+      held_us INTEGER NOT NULL
+    )
+  ''');
   await db.execute('''
     CREATE TABLE IF NOT EXISTS $_syncRows (
       tbl TEXT NOT NULL,
@@ -603,12 +617,17 @@ extension BusinessSyncEngine on DirectoryDatabase {
     final ordered = [...items]
       ..sort((a, b) => (a.seq ?? _syncNever).compareTo(b.seq ?? _syncNever));
     var through = await syncConfirmedThrough();
+    var applied = 0;
     for (final item in ordered) {
       if (item.kind != 'ops') continue;
-      await _transactionRaw((txn) => _syncApplyOne(txn, item), exclusive: true);
+      if (await _transactionRaw((txn) => _syncApplyOrHold(txn, item), exclusive: true)) {
+        applied++;
+      }
+      // Held operations are kept on this device: the relay may forget them.
       stored.add(item.id);
       if (item.seq != null && item.seq! > through) through = item.seq!;
     }
+    if (applied > 0) await _syncRetryHeld();
     if (drained && head > through) through = head;
     await _transactionRaw((txn) async {
       await _syncPut(txn, 'confirmed_through', '$through');
@@ -618,6 +637,80 @@ extension BusinessSyncEngine on DirectoryDatabase {
       );
     }, exclusive: true);
     return stored;
+  }
+
+  /// How many received operations wait for rows this device does not hold.
+  Future<int> syncHeldCount() => _read((db) async =>
+      ((await db.rawQuery('SELECT COUNT(*) AS n FROM $_syncHeld')).single['n'] as int?) ?? 0);
+
+  /// Applies one received operation, or keeps it waiting when its rows point
+  /// at something missing here. Returns whether it was applied.
+  Future<bool> _syncApplyOrHold(Transaction txn, BusinessSyncDelivery item) async {
+    if ((await txn.query(_syncHeld, columns: ['op_id'], where: 'op_id = ?', whereArgs: [item.id]))
+        .isNotEmpty) {
+      return false; // already waiting here
+    }
+    final tables = <String>{};
+    var whole = false;
+    for (final c in item.payload['changes'] as List? ?? const []) {
+      final table = (c as Map)['t'];
+      if (table is! String || !_syncTables.containsKey(table)) continue;
+      tables.add(table);
+      // Removing a row can orphan rows of any table.
+      if (c['k'] == 'delete') whole = true;
+    }
+    Future<Set<String>> broken() async => {
+      for (final table in whole ? const <String?>[null] : tables.toList())
+        for (final row in await txn.rawQuery(
+          table == null ? 'PRAGMA foreign_key_check' : 'PRAGMA foreign_key_check("$table")',
+        ))
+          row.values.join('|'),
+    };
+    for (var again = false; ; again = true) {
+      await txn.execute('SAVEPOINT business_sync_hold');
+      await _syncApplyOne(txn, item);
+      final after = await broken();
+      if (after.isEmpty || again) {
+        await txn.execute('RELEASE business_sync_hold');
+        return true;
+      }
+      await txn.execute('ROLLBACK TO business_sync_hold');
+      await txn.execute('RELEASE business_sync_hold');
+      // Only what this operation itself would break counts.
+      if ((await broken()).containsAll(after)) continue;
+      await txn.insert(_syncHeld, {
+        'op_id': item.id,
+        'seq': item.seq,
+        'branch_id': item.branchId,
+        'payload': jsonEncode(item.payload),
+        'held_us': DateTime.now().toUtc().microsecondsSinceEpoch,
+      }, conflictAlgorithm: ConflictAlgorithm.replace);
+      return false;
+    }
+  }
+
+  /// Waiting operations whose missing rows have arrived are applied now, in
+  /// server order, until a whole pass changes nothing.
+  Future<void> _syncRetryHeld() async {
+    while (true) {
+      final held = await _read((db) => db.query(_syncHeld, orderBy: 'COALESCE(seq, $_syncNever), held_us'));
+      var progress = false;
+      for (final row in held) {
+        final item = (
+          id: row['op_id'] as String,
+          seq: row['seq'] as int?,
+          kind: 'ops',
+          branchId: row['branch_id'] as String?,
+          payload: Map<String, Object?>.from(jsonDecode(row['payload'] as String) as Map),
+        );
+        final done = await _transactionRaw((txn) async {
+          await txn.delete(_syncHeld, where: 'op_id = ?', whereArgs: [item.id]);
+          return _syncApplyOrHold(txn, item);
+        }, exclusive: true);
+        progress = progress || done;
+      }
+      if (!progress) return;
+    }
   }
 
   /// Decide conflicts with what is already stored (e.g. right after this
@@ -1782,6 +1875,10 @@ extension BusinessSyncEngine on DirectoryDatabase {
         await txn.delete(_syncRows);
         await txn.delete(_syncChanges);
         await txn.delete(_syncLog, where: "origin != 'local' OR status = 'rejected'");
+        // What the copy already contains no longer waits.
+        for (final id in contained) {
+          await txn.delete(_syncHeld, where: 'op_id = ?', whereArgs: [id]);
+        }
         for (final o in operations) {
           await txn.insert(_syncLog, {
             'op_id': o['op_id'],

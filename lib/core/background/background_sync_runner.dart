@@ -69,6 +69,12 @@ abstract final class BackgroundSyncRunner {
           unawaited(ClientDiagnostics.record(
                   'bgrun', '$task $where ${ok ? 'done' : 'more'} $at')
               .catchError((Object _) {}));
+          // Work remains: ask for a new job instead of «retry» (whose wait
+          // grows with every try). The job itself always ends as done.
+          if (!ok && !BackgroundSync.appIsolate && Platform.isAndroid) {
+            await BackgroundSync.again();
+            if (!done.isCompleted) done.complete(true);
+          }
           if (!done.isCompleted) done.complete(ok);
         },
         (error, stack) {
@@ -76,6 +82,12 @@ abstract final class BackgroundSyncRunner {
           unawaited(ClientDiagnostics.record(
                   'bgrun', '$task error ${error.runtimeType}')
               .catchError((Object _) {}));
+          if (!BackgroundSync.appIsolate && Platform.isAndroid) {
+            unawaited(BackgroundSync.again().whenComplete(() {
+              if (!done.isCompleted) done.complete(true);
+            }));
+            return;
+          }
           if (!done.isCompleted) done.complete(false);
         },
       );

@@ -502,6 +502,20 @@ async def update_employee(employee_id: uuid.UUID, data: EmployeeUpdateBody,
             if after is not None and (before is None or not before <= after):
                 from datetime import datetime, timezone
                 member.scope_valid_after = datetime.now(timezone.utc)
+            # Owner 09-12: a branch given (again) — what was recorded there
+            # meanwhile reaches the employee's devices now.
+            added = (None if before is not None else set()) if after is None else (
+                after - before if before is not None else set())
+            if added is None or added:
+                try:
+                    from ...domain.services import business_relay as relay
+                    async with db.begin_nested():
+                        await relay.branches_granted(
+                            await db.connection(), org=org,
+                            user=ws.linked_user_id, branches=added)
+                except Exception:  # the relay tables may not exist yet
+                    import logging
+                    logging.getLogger(__name__).warning('relay_branches_granted_failed', exc_info=True)
     await db.commit()
     target = (await db.execute(select(User).where(User.id == ws.linked_user_id))).scalar_one_or_none() if ws.linked_user_id else None
     return ok(_employee_dict(employee, ws, target), 'تم تحديث الموظف')

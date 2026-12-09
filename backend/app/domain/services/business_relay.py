@@ -425,6 +425,18 @@ async def request_snapshot(conn: AsyncConnection, *, org: UUID, user: UUID,
         await conn.execute(update(replicas).where(replicas.c.id == source["id"])
                            .values(resync_required=False))
         return {"requested": False, "resync_required": False}
+    # Already asked and nobody has answered yet: one waiting request is
+    # enough (owner 09-12: a phone waiting for its copy asked again after
+    # every sync — hundreds of rows for devices that never came back).
+    asked = set((await conn.execute(
+        select(inbox.c.replica_id).join(ops, ops.c.id == inbox.c.op_id)
+        .where(ops.c.organization_id == org, ops.c.kind == "snapshot_request",
+               ops.c.replica_id == source["id"],
+               inbox.c.replica_id.in_(audience)))).scalars().all())
+    # A device that appeared since then is asked too.
+    audience = [r for r in audience if r not in asked]
+    if not audience:
+        return {"requested": True, "resync_required": True}
     from uuid import uuid4
     op_id = uuid4()
     # An employee's copy holds only the branches they may work in.
@@ -454,6 +466,66 @@ async def request_snapshot(conn: AsyncConnection, *, org: UUID, user: UUID,
     return {"requested": True, "resync_required": True}
 
 
+async def branches_granted(conn: AsyncConnection, *, org: UUID, user: UUID,
+                           branches: set[str] | None,
+                           now: datetime | None = None) -> dict:
+    """An employee was given branches (again). Whatever was recorded there
+    while they had no access never reached their devices (owner 09-12: stock
+    974 on the merchant's phone, 980 on the employee's — four sales made
+    between taking a branch away and giving it back).
+
+    1. Every operation of those branches the server still holds is queued
+       for their devices again: a device stores an operation once (by id),
+       so only the missed ones are applied, in their original order.
+    2. What the server no longer holds comes as a full copy from a live
+       owner-side device that is itself complete. A device still waiting
+       for its own copy is never the source.
+
+    ``branches`` None: every branch."""
+    targets = (await conn.execute(select(replicas.c.id).where(
+        replicas.c.organization_id == org, replicas.c.user_id == user,
+        replicas.c.retired.is_(False)).with_for_update())).scalars().all()
+    if not targets:
+        return {"replicas": 0, "queued": 0, "resync": False}
+    wanted = [ops.c.organization_id == org, ops.c.kind == "ops",
+              ops.c.seq.is_not(None)]
+    if branches is not None:
+        ids = []
+        for b in branches:
+            try:
+                ids.append(UUID(str(b)))
+            except ValueError:
+                continue
+        if not ids:
+            return {"replicas": len(targets), "queued": 0, "resync": False}
+        wanted.append(ops.c.branch_id.in_(ids))
+    queued = 0
+    for rid in targets:
+        missing = (await conn.execute(select(ops.c.id).where(
+            *wanted, ops.c.replica_id != rid,
+            ~select(inbox.c.op_id).where(inbox.c.op_id == ops.c.id,
+                                         inbox.c.replica_id == rid).exists(),
+        ))).scalars().all()
+        if missing:
+            await conn.execute(insert(inbox), [
+                {"op_id": op_id, "replica_id": rid} for op_id in missing])
+            queued += len(missing)
+    alive = _now_us(now) - 3 * 86400 * 1_000_000
+    sources = (await conn.execute(select(replicas.c.user_id).where(
+        replicas.c.organization_id == org, replicas.c.retired.is_(False),
+        replicas.c.resync_required.is_(False), replicas.c.user_id != user,
+        replicas.c.last_seen_us >= alive).distinct())).scalars().all()
+    resync = False
+    for owner in sources:
+        if await _owner_side(conn, org, owner):
+            resync = True
+            break
+    if resync:
+        await conn.execute(update(replicas).where(replicas.c.id.in_(targets))
+                           .values(resync_required=True))
+    return {"replicas": len(targets), "queued": queued, "resync": resync}
+
+
 async def serve_snapshot(conn: AsyncConnection, *, org: UUID, user: UUID,
                          replica_id: UUID, target: UUID, payload,
                          now: datetime | None = None) -> bool:
@@ -467,6 +539,10 @@ async def serve_snapshot(conn: AsyncConnection, *, org: UUID, user: UUID,
         return False
     if not await _may_serve(conn, org, user, waiting["user_id"]):
         raise RelayAccessDenied
+    # A device still waiting for its own full copy holds an incomplete one:
+    # it is never handed on as somebody else's data (owner 09-12).
+    if source["resync_required"]:
+        return False
     # One snapshot per waiting replica: a second answer is not needed.
     pending = await conn.scalar(
         select(func.count()).select_from(ops).join(inbox, inbox.c.op_id == ops.c.id)

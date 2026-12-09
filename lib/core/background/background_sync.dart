@@ -93,12 +93,45 @@ abstract final class BackgroundSync {
       await Workmanager().initialize(dispatcher);
       _ready = true;
     } catch (_) {}
-    await request();
+    await request(fresh: true);
+  }
+
+  /// Work remains after a background run (Android): a new job of its own,
+  /// so the wait never grows with the number of tries.
+  static Future<void> again() async {
+    if (kIsWeb || !Platform.isAndroid) return;
+    try {
+      await Workmanager().registerOneOffTask(
+        'fyona-sync-again',
+        task,
+        initialDelay: const Duration(seconds: 20),
+        constraints: Constraints(networkType: NetworkType.connected),
+        existingWorkPolicy: ExistingWorkPolicy.replace,
+      );
+    } catch (_) {}
+  }
+
+  /// A background run is working right now (its beat is fresh).
+  static Future<bool> runAlive() async {
+    try {
+      final f = await _runFile();
+      if (!await f.exists()) return false;
+      return DateTime.now().difference((await f.stat()).modified) <
+          const Duration(seconds: 25);
+    } catch (_) {
+      return false;
+    }
   }
 
   /// Something is waiting on this phone: send it the moment a network is
   /// available, whether the app is open, in the background or closed.
-  static Future<void> request() async {
+  ///
+  /// [fresh] (the app is leaving the screen, or a push arrived): start a new
+  /// job instead of keeping the old one. A kept job that had been asked to
+  /// «try again» several times waits longer after every try (30 s, 60 s,
+  /// 90 s … up to hours) — the phone was online and nothing left until the
+  /// app was opened (owner 09-12). A run in progress is never replaced.
+  static Future<void> request({bool fresh = false}) async {
     // A background engine exists only because the app initialised the
     // work manager earlier: it may ask too.
     if (kIsWeb || !(Platform.isAndroid || Platform.isIOS)) return;
@@ -117,7 +150,9 @@ abstract final class BackgroundSync {
           constraints: Constraints(networkType: NetworkType.connected),
           // A run already waiting for the network stays; a run in progress
           // asks for another one itself if work remains (see the runner).
-          existingWorkPolicy: ExistingWorkPolicy.keep,
+          existingWorkPolicy: fresh && !await runAlive()
+              ? ExistingWorkPolicy.replace
+              : ExistingWorkPolicy.keep,
           backoffPolicy: BackoffPolicy.linear,
           backoffPolicyDelay: const Duration(seconds: 30),
         );
@@ -129,7 +164,7 @@ abstract final class BackgroundSync {
   /// (the in-flight uploads finish), Android keeps its network job.
   static Future<void> leavingApp() async {
     if (!_ready) return;
-    await request();
+    await request(fresh: true);
     if (!Platform.isIOS) return;
     try {
       await Workmanager().registerOneOffTask('fyona-sync-leaving', task);

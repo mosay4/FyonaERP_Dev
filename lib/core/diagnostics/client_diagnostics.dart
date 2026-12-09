@@ -26,6 +26,8 @@ abstract final class ClientDiagnostics {
     if (!_sentThisRun.add(entry)) return;
     try {
       final sp = await SharedPreferences.getInstance();
+      // Background engines write here too: read what is on disk.
+      await sp.reload();
       final list = sp.getStringList(_key) ?? <String>[];
       if (list.length >= 20) list.removeAt(0);
       list.add(jsonEncode({'stage': stage, 'detail': detail}));
@@ -37,6 +39,7 @@ abstract final class ClientDiagnostics {
   static Future<void> flush(Dio dio, String path) async {
     try {
       final sp = await SharedPreferences.getInstance();
+      await sp.reload();
       final list = sp.getStringList(_key) ?? const <String>[];
       if (list.isEmpty) return;
       var version = '';
