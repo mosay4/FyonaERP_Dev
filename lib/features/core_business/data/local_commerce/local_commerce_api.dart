@@ -39,12 +39,14 @@ final class LocalCommerceBridge {
     void Function()? bankChanged,
     void Function()? operationsChanged,
     bool Function()? fullAccess,
+    bool Function()? employee,
     double? Function(String from, String to)? rate,
     String? Function()? cashierName,
   }) : _selected = _scope(),
        _bankChanged = bankChanged,
        _operationsChanged = operationsChanged,
        _fullAccess = fullAccess ?? _notAllowed,
+       _employee = employee ?? _notAllowed,
        _falconRate = rate,
        _cashierName = cashierName;
 
@@ -55,6 +57,7 @@ final class LocalCommerceBridge {
   final void Function()? _bankChanged;
   final void Function()? _operationsChanged;
   final bool Function() _fullAccess;
+  final bool Function() _employee;
   final double? Function(String from, String to)? _falconRate;
   /// Display name of the person executing a document right now (the
   /// merchant or the employee), snapshotted on every invoice and return.
@@ -159,10 +162,12 @@ final class LocalCommerceBridge {
     }
     return (items: items, category: category);
   }
-  /// Owner 07-12: an employee allowed to see bank balances approves a
-  /// refund beyond the balance just like the owner (this time only); making
-  /// it the branch's rule («always») stays with full access.
-  bool get canAuthorizeReturnOverdraft => _current(['banks.balances']);
+  /// Owner 09-12 (replaces 07-12): an employee never approves a refund
+  /// beyond the balance. It goes through only when the merchant turned
+  /// «الدفع بالسالب» on; otherwise the employee is told the balance is not
+  /// enough. The merchant keeps the «this time / always» question.
+  bool get canAuthorizeReturnOverdraft =>
+      _current(['banks.balances']) && !_employee();
   bool get canRememberReturnOverdraft =>
       canAuthorizeReturnOverdraft && _fullAccess() && _current(['banks']);
 
@@ -1262,6 +1267,8 @@ final localCommerceBridgeProvider = Provider<LocalCommerceBridge>((ref) {
     operationsChanged: () {
       if (slot.alive) container.read(businessOperationsRevisionProvider.notifier).state++;
     },
+    employee: () =>
+        slot.alive && container.read(employeeWorkspaceCompanyProvider) != null,
     fullAccess: () =>
         slot.alive &&
         (container.read(employeeWorkspaceCompanyProvider) == null ||

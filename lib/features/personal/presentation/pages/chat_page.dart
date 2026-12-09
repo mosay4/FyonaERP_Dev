@@ -93,7 +93,12 @@ class _ChatPageState extends ConsumerState<ChatPage>
   Timer? _heartbeat;
   Future<void> _presenceQueue = Future.value();
   bool _closed = false;
-  bool _foreground = true;
+  // The real state, not «true»: iOS can start the app in the background
+  // (a silent push, a background task) and reopen this page; it then told
+  // the server «the conversation is open» and the server held back the
+  // message notifications (owner 09-12: iPhone alerts stopped).
+  bool _foreground = WidgetsBinding.instance.lifecycleState == null ||
+      WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
   bool _routeVisible = true;
   ProviderContainer? _presenceContainer;
   bool _loadBusy = false;

@@ -1,3 +1,4 @@
+import 'dart:ui' show ImageFilter;
 import 'package:flutter/material.dart';
 import '../../../../core/utils/currency_formatter.dart';
 import '../../../employees/presentation/providers/employee_providers.dart';
@@ -276,6 +277,10 @@ class _ReturnCreatePageState extends ConsumerState<ReturnCreatePage> {
     if (accountAmount <= _accountBalance + 0.0001 || pref.allowNegative) {
       return 'normal';
     }
+    if (ref.read(employeeWorkspaceCompanyProvider) != null) {
+      await _showNoFunds();
+      return null;
+    }
     if (pref.promptShown) {
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
@@ -293,6 +298,90 @@ class _ReturnCreatePageState extends ConsumerState<ReturnCreatePage> {
     await prefs.markPromptShown();
     if (choice == 'always' && _current) await prefs.setAllowNegative(true);
     return choice == 'always' || choice == 'once' ? choice : null;
+  }
+
+  /// Owner 09-12: the employee picked an account that cannot cover the
+  /// refund and the merchant has not allowed «الدفع بالسالب».
+  Future<void> _showNoFunds() {
+    final l10n = AppLocalizations.of(context);
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return showDialog<void>(
+      context: context,
+      barrierColor: Colors.black.withAlpha(dark ? 120 : 70),
+      builder: (ctx) => Dialog(
+        key: const ValueKey('return-no-funds'),
+        backgroundColor: Colors.transparent,
+        elevation: 0,
+        insetPadding: const EdgeInsets.symmetric(horizontal: 30, vertical: 24),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(26),
+          child: BackdropFilter(
+            filter: ImageFilter.blur(sigmaX: 22, sigmaY: 22),
+            child: Container(
+              padding: const EdgeInsets.fromLTRB(22, 24, 22, 18),
+              decoration: BoxDecoration(
+                color: (dark ? const Color(0xFF1B1D22) : Colors.white)
+                    .withAlpha(dark ? 190 : 205),
+                borderRadius: BorderRadius.circular(26),
+                border: Border.all(
+                    color: Colors.white.withAlpha(dark ? 36 : 150), width: 1),
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 66,
+                    height: 66,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: AppColors.danger.withAlpha(dark ? 50 : 28),
+                      border: Border.all(
+                          color: AppColors.danger.withAlpha(90), width: 1),
+                    ),
+                    child: Icon(Icons.account_balance_wallet_outlined,
+                        color: AppColors.danger, size: 32),
+                  ),
+                  const SizedBox(height: 14),
+                  Text(l10n.translate('retNoFundsTitle'),
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                          fontFamily: 'Cairo',
+                          fontSize: 17,
+                          fontWeight: FontWeight.w800,
+                          color: AppColors.textPrimary)),
+                  const SizedBox(height: 6),
+                  Text(l10n.translate('retNoFundsBody'),
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                          fontFamily: 'Cairo',
+                          fontSize: 13.5,
+                          height: 1.6,
+                          color: AppColors.textSecondary)),
+                  const SizedBox(height: 18),
+                  SizedBox(
+                    width: double.infinity,
+                    height: 48,
+                    child: FilledButton(
+                      onPressed: () => Navigator.pop(ctx),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: AppColors.primary,
+                        shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(15)),
+                      ),
+                      child: Text(l10n.translate('retNoFundsOk'),
+                          style: const TextStyle(
+                              fontFamily: 'Cairo',
+                              fontWeight: FontWeight.w700,
+                              color: Colors.white)),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   Future<String?> _askOverdraft({bool canRemember = true}) {
@@ -533,6 +622,11 @@ class _ReturnCreatePageState extends ConsumerState<ReturnCreatePage> {
         if (_current) _msg(l10n.translate('retReviewUpdatedInvoice'));
         return;
       }
+      if (e is BusinessLedgerError &&
+          e.problem == BusinessLedgerProblem.insufficientBalance) {
+        await _showNoFunds();
+        return;
+      }
       _msg(businessOperationError(l10n, e, fallback: 'txOperationFailed'));
     } finally {
       if (mounted) setState(() => _saving = false);
@@ -617,6 +711,37 @@ class _ReturnCreatePageState extends ConsumerState<ReturnCreatePage> {
                 child: _returnedSummary(l10n),
               ),
               const SizedBox(height: 12),
+              if (_returnTotal > 0 && _cashRefund == 0)
+                Container(
+                  key: const ValueKey('return-debt-only'),
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: AppColors.info.withAlpha(22),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: AppColors.info.withAlpha(70)),
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Icon(Icons.info_outline_rounded,
+                          color: AppColors.info, size: 20),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          l10n.translate(_isSale
+                              ? 'retDebtOnlySale'
+                              : 'retDebtOnlyPurchase'),
+                          style: TextStyle(
+                              fontFamily: 'Cairo',
+                              fontSize: R.fontSize(context, 13),
+                              height: 1.6,
+                              color: AppColors.textPrimary),
+                        ),
+                      ),
+                    ],
+                  ),
+                )
+              else
               _Card(
                 title: l10n.translate('retAccount'),
                 child: _PickerField(

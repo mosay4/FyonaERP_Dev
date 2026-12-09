@@ -1,6 +1,8 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fyona_flutter/features/core_business/presentation/widgets/business_number_field.dart';
 import 'package:fyona_flutter/shared/widgets/fyona_text_field.dart';
 
 void main() {
@@ -13,6 +15,63 @@ void main() {
     ));
     await tester.pumpAndSettle();
   }
+
+  testWidgets(
+      'iPhone number keyboard: plain left-to-right entry, delete always works '
+      '(owner 09-12)', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    try {
+      final c = TextEditingController();
+      await pump(
+        tester,
+        Column(children: [
+          FyonaTextField(
+              controller: c, keyboardType: TextInputType.number),
+          BusinessNumberField(key: const ValueKey('biz')),
+        ]),
+      );
+      final plain = find.descendant(
+          of: find.byType(FyonaTextField), matching: find.byType(EditableText));
+      await tester.tap(plain);
+      await tester.pump();
+      await tester.enterText(plain, '1250');
+      await tester.pump();
+      final field = tester.widget<EditableText>(plain);
+      expect(field.textDirection, TextDirection.ltr);
+      expect(field.textAlign, TextAlign.right);
+      // The caret follows the last digit; delete removes it at once.
+      expect(field.controller.selection.baseOffset, 4);
+      // The iPhone keyboard's delete (the system edits the text itself).
+      tester.testTextInput.updateEditingValue(const TextEditingValue(
+          text: '125', selection: TextSelection.collapsed(offset: 3)));
+      await tester.pump();
+      expect(c.text, '125');
+      expect(tester.widget<EditableText>(plain).controller.selection.baseOffset,
+          3);
+
+      final biz = find.descendant(
+          of: find.byKey(const ValueKey('biz')),
+          matching: find.byType(EditableText));
+      await tester.tap(biz);
+      await tester.pump();
+      await tester.enterText(biz, '77');
+      await tester.pump();
+      final bizField = tester.widget<EditableText>(biz);
+      expect(bizField.textDirection, TextDirection.ltr);
+      expect(bizField.textAlign, TextAlign.right);
+      // No invisible direction mark on iPhone.
+      expect(bizField.controller.text, '77');
+      expect(bizField.controller.selection.baseOffset, 2);
+      tester.testTextInput.updateEditingValue(const TextEditingValue(
+          text: '7', selection: TextSelection.collapsed(offset: 1)));
+      await tester.pump();
+      expect(bizField.controller.text, '7');
+      await tester.pumpWidget(const SizedBox.shrink());
+      c.dispose();
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
 
   testWidgets('Arabic field: caret is visually left, Backspace deletes text',
       (tester) async {

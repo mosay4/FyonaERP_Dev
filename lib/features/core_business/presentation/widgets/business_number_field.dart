@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../../../shared/widgets/fyona_text_field.dart'
+    show fyonaPlainNumberAlign, fyonaPlainNumberEntry;
+
 // Presentation-only RTL boundary. It is never exposed to application
 // controllers, callbacks, validation, persistence or API payloads.
 const _rtlBoundary = '\u200f';
@@ -140,6 +143,8 @@ class _BusinessNumberFieldState extends State<BusinessNumberField> {
   late FocusNode _focus;
   bool _syncing = false;
   bool _arabic = false;
+  bool _ambientRtl = false;
+  bool get _plainEntry => _numeric && fyonaPlainNumberEntry(widget.keyboardType);
   bool get _numeric => widget.keyboardType?.index == TextInputType.number.index;
 
   @override
@@ -155,7 +160,9 @@ class _BusinessNumberFieldState extends State<BusinessNumberField> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final rtl = _numeric && Directionality.of(context) == TextDirection.rtl;
+    _ambientRtl = Directionality.of(context) == TextDirection.rtl;
+    // iPhone: plain left-to-right number entry (see fyonaPlainNumberEntry).
+    final rtl = _numeric && _ambientRtl && !_plainEntry;
     if (_arabic != rtl) {
       _arabic = rtl;
       _fromPublic();
@@ -190,7 +197,7 @@ class _BusinessNumberFieldState extends State<BusinessNumberField> {
       _focus = widget.focusNode ?? FocusNode();
     }
     if (widget.keyboardType != oldWidget.keyboardType) {
-      _arabic = _numeric && Directionality.of(context) == TextDirection.rtl;
+      _arabic = _numeric && _ambientRtl && !_plainEntry;
       _fromPublic();
     }
   }
@@ -251,6 +258,9 @@ class _BusinessNumberFieldState extends State<BusinessNumberField> {
         ? <TextInputFormatter>[BusinessNumberFormatter(
             arabic: _arabic, formatters: widget.inputFormatters ?? const [])]
         : widget.inputFormatters;
+    final align = _plainEntry
+        ? fyonaPlainNumberAlign(widget.textAlign, _ambientRtl)
+        : widget.textAlign;
     void changed(String text) => widget.onChanged?.call(
         _numeric ? _plain(controller.value).text : text);
     String clean(String text) => _numeric
@@ -259,7 +269,7 @@ class _BusinessNumberFieldState extends State<BusinessNumberField> {
       return TextFormField(
         controller: controller, focusNode: _focus,
         keyboardType: widget.keyboardType, decoration: widget.decoration,
-        style: widget.style, textAlign: widget.textAlign, textDirection: direction,
+        style: widget.style, textAlign: align, textDirection: direction,
         autofocus: widget.autofocus, enabled: widget.enabled,
         readOnly: widget.readOnly, obscureText: widget.obscureText,
         onChanged: changed,
@@ -278,7 +288,7 @@ class _BusinessNumberFieldState extends State<BusinessNumberField> {
     return TextField(
       controller: controller, focusNode: _focus,
       keyboardType: widget.keyboardType, decoration: widget.decoration,
-      style: widget.style, textAlign: widget.textAlign, textDirection: direction,
+      style: widget.style, textAlign: align, textDirection: direction,
       autofocus: widget.autofocus, enabled: widget.enabled,
       readOnly: widget.readOnly, obscureText: widget.obscureText,
       onChanged: changed,

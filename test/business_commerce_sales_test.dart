@@ -253,6 +253,14 @@ void main() {
     expect(returned['refunded_minor'], 1000);
     expect(await balance(refund), 1000);
     expect(await balance(till), 6000);
+    // The return document says where the money went (owner 09-12).
+    final receipt = await ledger().commerceReturnById(
+      access,
+      returned['id'] as String,
+    );
+    expect(receipt!['refund_amount'], 10);
+    expect(receipt['refund_currency'], 'SAR');
+    expect(receipt['refund_account'], contains('Refund'));
     final document = await ledger().commerceInvoice(
       access,
       BusinessInvoiceKind.sale,

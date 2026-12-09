@@ -1578,6 +1578,13 @@ const List<HelpEntry> kHelpBusiness = [
     en: 'Pick the account the return money comes from or goes to.',
   ),
   HelpEntry(
+    id: 'b.ret.noFundsOk',
+    keys: ['retNoFundsOk'],
+    icon: Icons.account_balance_wallet_rounded,
+    ar: 'يقفل تنبيه «الرصيد غير كافٍ»؛ اختر حساب ثاني أو اطلب من التاجر يفعّل الدفع بالسالب.',
+    en: 'Closes the insufficient-balance notice; pick another account or ask the merchant to allow negative payments.',
+  ),
+  HelpEntry(
     id: 'b.ret.confirm',
     keys: ['retConfirm'],
     icon: Icons.task_alt_rounded,

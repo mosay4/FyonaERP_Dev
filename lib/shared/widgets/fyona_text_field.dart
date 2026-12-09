@@ -1,11 +1,36 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/foundation.dart';
+
+/// iPhone, number keyboards (owner 09-12): in a right-to-left field the caret
+/// of a number has two places that look the same, and on one of them the
+/// delete key does nothing — the typed amount could not be erased until the
+/// caret was dragged. On iPhone a number is entered as plain left-to-right
+/// text, kept on the same side of the field: the caret always follows the
+/// last digit and delete always removes it.
+bool fyonaPlainNumberEntry(TextInputType? type) =>
+    defaultTargetPlatform == TargetPlatform.iOS &&
+    type != null &&
+    (type.index == TextInputType.number.index ||
+        type.index == TextInputType.phone.index);
+
+/// The side the field used while it was right-to-left.
+TextAlign fyonaPlainNumberAlign(TextAlign align, bool ambientRtl) {
+  if (!ambientRtl) return align;
+  return switch (align) {
+    TextAlign.start => TextAlign.right,
+    TextAlign.end => TextAlign.left,
+    _ => align,
+  };
+}
 
 mixin _FyonaSelectionBehavior<T extends StatefulWidget> on State<T> {
   TextEditingController get _controller;
   FocusNode get _focusNode;
   TextDirection? get _explicitDirection;
   bool _rtl = false;
+  bool _plainNumber = false;
+  bool _ambientRtl = false;
   bool _syncing = false;
 
   void _initSelectionBehavior(TextEditingController controller,
@@ -16,8 +41,11 @@ mixin _FyonaSelectionBehavior<T extends StatefulWidget> on State<T> {
   }
 
   void _updateDirection() {
-    final next = (_explicitDirection ?? Directionality.of(context)) ==
+    _ambientRtl = (_explicitDirection ?? Directionality.of(context)) ==
         TextDirection.rtl;
+    _plainNumber =
+        fyonaPlainNumberEntry((widget as dynamic).keyboardType as TextInputType?);
+    final next = _ambientRtl && !_plainNumber;
     if (_rtl != next) {
       _rtl = next;
       _normalizeSelection();
@@ -196,9 +224,13 @@ class _FyonaTextFieldState extends State<FyonaTextField>
       textInputAction: widget.textInputAction,
       style: widget.style,
       decoration: widget.decoration,
-      textAlign: widget.textAlign,
-      textDirection: widget.textDirection ??
-          (_rtl ? TextDirection.rtl : TextDirection.ltr),
+      textAlign: _plainNumber
+          ? fyonaPlainNumberAlign(widget.textAlign, _ambientRtl)
+          : widget.textAlign,
+      textDirection: _plainNumber
+          ? TextDirection.ltr
+          : widget.textDirection ??
+              (_rtl ? TextDirection.rtl : TextDirection.ltr),
       textAlignVertical: widget.textAlignVertical,
       autofocus: widget.autofocus,
       enabled: widget.enabled,
@@ -363,9 +395,13 @@ class _FyonaTextFormFieldState extends State<FyonaTextFormField>
       textInputAction: widget.textInputAction,
       style: widget.style,
       decoration: widget.decoration,
-      textAlign: widget.textAlign,
-      textDirection: widget.textDirection ??
-          (_rtl ? TextDirection.rtl : TextDirection.ltr),
+      textAlign: _plainNumber
+          ? fyonaPlainNumberAlign(widget.textAlign, _ambientRtl)
+          : widget.textAlign,
+      textDirection: _plainNumber
+          ? TextDirection.ltr
+          : widget.textDirection ??
+              (_rtl ? TextDirection.rtl : TextDirection.ltr),
       textAlignVertical: widget.textAlignVertical,
       autofocus: widget.autofocus,
       enabled: widget.enabled,

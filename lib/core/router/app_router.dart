@@ -2595,7 +2595,10 @@ class _MainShellState extends ConsumerState<MainShell>
           children: [
             // Same top bar for personal and business (identical widget).
             HomeHeader(),
+            // Business only (owner 09-12): the notice followed the employee
+            // into the shared screens of the Personal section (notifications).
             if (BranchScope.readOnly &&
+                !isPersonal &&
                 !GoRouterState.of(context).uri.path.startsWith('/personal'))
               Container(
                 width: double.infinity,

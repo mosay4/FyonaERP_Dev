@@ -15,6 +15,7 @@ import '../../features/core_business/presentation/providers/business_cash_relay_
 import '../../features/core_business/presentation/providers/business_party_sharing_provider.dart';
 import '../../features/core_business/presentation/providers/business_sync_provider.dart';
 import '../../features/employees/presentation/providers/employee_device_finance_provider.dart';
+import '../diagnostics/client_diagnostics.dart';
 import '../../features/personal/data/chat_background_upload.dart';
 import '../../features/personal/data/chat_upload_manager.dart';
 import '../../features/personal/data/merchant_api.dart';
@@ -59,11 +60,22 @@ abstract final class BackgroundSyncRunner {
       final done = Completer<bool>();
       runZonedGuarded(
         () async {
+          final where = BackgroundSync.appIsolate ? 'app' : 'closed';
+          final at = DateTime.now().toUtc().toIso8601String().substring(11, 19);
+          // Trace for support (no user data): did a background run happen?
+          unawaited(ClientDiagnostics.record('bgrun', '$task $where start $at')
+              .catchError((Object _) {}));
           final ok = await (BackgroundSync.appIsolate ? _inApp() : _headless());
+          unawaited(ClientDiagnostics.record(
+                  'bgrun', '$task $where ${ok ? 'done' : 'more'} $at')
+              .catchError((Object _) {}));
           if (!done.isCompleted) done.complete(ok);
         },
         (error, stack) {
           // A background run never crashes the app; the next one retries.
+          unawaited(ClientDiagnostics.record(
+                  'bgrun', '$task error ${error.runtimeType}')
+              .catchError((Object _) {}));
           if (!done.isCompleted) done.complete(false);
         },
       );
@@ -192,7 +204,16 @@ abstract final class BackgroundSyncRunner {
     final deadline = started.add(_budget);
     while (DateTime.now().isBefore(deadline)) {
       await Future<void>.delayed(const Duration(seconds: 2));
-      if (!online()) return true; // retried when the network is back
+      // The job starts the instant a network appears; the phone's own
+      // «connected» signal can lag a few seconds behind it. Giving up at
+      // once sent the run to the retry queue (owner 09-12: nothing left
+      // until the app was opened).
+      if (!online()) {
+        if (DateTime.now().difference(started) < const Duration(seconds: 15)) {
+          continue;
+        }
+        return true; // retried when the network is back
+      }
       final settled =
           DateTime.now().difference(started) >= _settle ||
           DateTime.now().add(_settle).isAfter(deadline);

@@ -203,7 +203,33 @@ extension BusinessCommerceReads on BusinessLedger {
           'return_id',
           row['id'] as String,
         );
+        // Where the money of this return went (owner 09-12: the document
+        // says it): the bank movement posted with the return, if any.
+        Map<String, Object?>? refund;
+        if (returnId != null) {
+          refund = (await txn.rawQuery(
+            '''
+            SELECT l.delta_minor, l.currency, l.fx_rate, a.bank_name, a.account_name
+            FROM ${BusinessLedger._legs} l
+            LEFT JOIN ${BusinessLedger._accounts} a
+              ON a.branch_id = l.branch_id AND a.id = l.account_id
+            WHERE l.branch_id = ? AND l.reference = ?
+              AND l.kind IN ('deposit', 'withdrawal')
+            LIMIT 1
+            ''',
+            [branch, row['number']],
+          )).firstOrNull;
+        }
         result.add({
+          if (refund != null) ...{
+            'refund_amount': ((refund['delta_minor'] as int).abs()) / 100,
+            'refund_currency': refund['currency'],
+            'refund_rate': refund['fx_rate'],
+            'refund_account': [
+              '${refund['bank_name'] ?? ''}'.trim(),
+              '${refund['account_name'] ?? ''}'.trim(),
+            ].where((e) => e.isNotEmpty).join(' • '),
+          },
           'id': row['id'],
           'kind': '${row['invoice_type']}_return',
           'return_number': row['number'],

@@ -8,6 +8,8 @@ import '../../../../core/localization/app_localizations.dart';
 import '../../../../core/responsive/r_api.dart';
 import '../../../../core/router/route_names.dart';
 import '../../../../core/theme/app_colors.dart';
+import '../../../../core/utils/currency_formatter.dart';
+import '../../../core_business/data/local_commerce/local_commerce_api.dart';
 import '../../../../shared/widgets/business_widgets.dart';
 import '../../../invoices/data/file_save_service.dart';
 import '../../../invoices/data/invoice_design_models.dart';
@@ -115,7 +117,46 @@ class _ReturnViewPageState extends ConsumerState<ReturnViewPage> {
         });
       }
     }
+    // Owner 09-12: the document says where the money went — the part taken
+    // off the debt, the account, its currency and the exchange rate.
+    final l10n = AppLocalizations.of(context);
+    double n(Object? v) => v is num ? v.toDouble() : double.tryParse('$v') ?? 0;
+    final currency = (r['currency'] ?? '').toString();
+    final total = n(r['total']);
+    final refund = n(r['refund_amount']);
+    final refundCurrency = (r['refund_currency'] ?? currency).toString();
+    final rate = n(r['refund_rate']);
+    final cross = refund > 0 && refundCurrency != currency && rate > 0;
+    final refundInInvoice = refund <= 0 ? 0.0 : (cross ? refund * rate : refund);
+    final offDebt = r.containsKey('refund_amount') || _source is LocalReturnsApi
+        ? (total - refundInInvoice).clamp(0, total).toDouble()
+        : 0.0;
+    final payments = <Map<String, dynamic>>[
+      if (offDebt > 0.005)
+        {
+          'bank_account_name':
+              l10n.translate(isSupplier ? 'retDocPayable' : 'retDocDebt'),
+          'amount': offDebt,
+          'payment_currency': currency,
+        },
+      if (refund > 0)
+        {
+          'bank_account_name':
+              '${l10n.translate(isSupplier ? 'retDocReceivedIn' : 'retDocPaidFrom')} '
+              '${(r['refund_account'] ?? '').toString()}'.trim(),
+          'amount': refund,
+          'payment_currency': refundCurrency,
+        },
+      if (cross)
+        {
+          'bank_account_name': '${l10n.translate('saleExchangeRate')} '
+              '(1 $refundCurrency = ${fmtRate(rate)} $currency)',
+          'amount': refundInInvoice,
+          'payment_currency': currency,
+        },
+    ];
     return {
+      'payments': payments,
       'invoice_number': shortDocumentNumber(r['return_number']),
       'invoice_type': isSupplier ? 'purchase_return' : 'sale_return',
       'customer_name': isSupplier ? '' : (r['party'] ?? '').toString(),

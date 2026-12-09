@@ -811,6 +811,18 @@ async def _push_visible_split(
         merged["failed"] += int(r.get("failed") or 0)
         merged["invalid_tokens"].extend(r.get("invalid_tokens") or [])
     merged["invalid_tokens"] = list(dict.fromkeys(merged["invalid_tokens"]))
+    # One line per visible push (counts only): support can tell «sent to an
+    # iPhone and accepted» from «never sent» (owner 09-12).
+    try:
+        logger.info(
+            "fcm_visible_push", type=ctx.get("type", "push"),
+            sent=merged["sent"], failed=merged["failed"],
+            invalid=len(merged["invalid_tokens"]),
+            ios=sum(1 for t in uniq if plats.get(t) == "ios"),
+            android=sum(1 for t in uniq if plats.get(t) == "android"),
+            at=_utc_ts())
+    except Exception:  # noqa: BLE001
+        pass
     return merged
 
 
