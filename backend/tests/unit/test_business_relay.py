@@ -348,3 +348,71 @@ async def test_an_incomplete_device_never_serves_and_a_request_is_not_repeated(e
                                               target=third, payload={"rows": ["partial"]})
         assert await relay.serve_snapshot(conn, org=org, user=owner, replica_id=first,
                                           target=third, payload={"rows": []})
+
+
+@pytest.mark.asyncio
+async def test_what_the_serving_device_has_not_received_follows_its_copy(engine):
+    """Owner 09-12 (root cause of an operation that never reached a newly
+    joined device): an operation sequenced BEFORE the new device registered
+    waits only for the devices that existed then. If the serving device hands
+    over its copy before receiving it, the new device would never get it."""
+    org, owner, worker, branch = await _staffed(engine, lambda b: [b])
+    main, late, fresh = uuid4(), uuid4(), uuid4()
+    async with engine.begin() as conn:
+        await relay.register(conn, org=org, user=owner, session=None, replica_id=main)
+        await relay.register(conn, org=org, user=worker, session=None, replica_id=late)
+        await relay.snapshot_applied(conn, org=org, user=worker, replica_id=late)
+        # The employee records an operation; the owner's phone has not pulled it.
+        missed = _op(branch)
+        await relay.push(conn, org=org, user=worker, replica_id=late, items=[missed])
+        # Only now a second owner device appears and asks for the full copy.
+        await relay.register(conn, org=org, user=owner, session=None, replica_id=fresh)
+        await relay.request_snapshot(conn, org=org, user=owner, replica_id=fresh)
+        assert await relay.serve_snapshot(conn, org=org, user=owner, replica_id=main,
+                                          target=fresh, payload={"rows": []})
+        got = (await relay.pull(conn, org=org, user=owner, replica_id=fresh))["items"]
+        assert [i["kind"] for i in got] == ["snapshot", "ops"]
+        assert got[1]["id"] == missed["id"]
+        # Served twice / asked again: still once.
+        await relay.ack(conn, org=org, user=owner, replica_id=fresh,
+                        op_ids=[UUID(i["id"]) for i in got])
+        assert (await relay.pull(conn, org=org, user=owner, replica_id=fresh))["items"] == []
+        # The serving device still receives it itself.
+        assert [i["id"] for i in (await relay.pull(conn, org=org, user=owner,
+                replica_id=main))["items"] if i["kind"] == "ops"] == [missed["id"]]
+
+
+@pytest.mark.asyncio
+async def test_removed_installs_never_block_a_new_device_for_ever(engine):
+    """Owner 09-12: the merchant reinstalled the app; the earlier installs
+    never come back. The new install waits for a copy nobody will send — and
+    (being «incomplete») could not give its own copy to an employee's new
+    phone either. With no complete live device, the best live copy serves."""
+    org, owner, worker, branch = await _staffed(engine, lambda b: [b])
+    gone, phone, staff = uuid4(), uuid4(), uuid4()
+    long_ago = datetime.now(timezone.utc) - timedelta(days=5)
+    async with engine.begin() as conn:
+        await relay.register(conn, org=org, user=owner, session=None, replica_id=gone,
+                             now=long_ago)
+        await relay.register(conn, org=org, user=owner, session=None, replica_id=phone)
+        assert (await relay.request_snapshot(conn, org=org, user=owner,
+                                             replica_id=phone))["resync_required"]
+        await relay.register(conn, org=org, user=worker, session=None, replica_id=staff)
+        await relay.request_snapshot(conn, org=org, user=worker, replica_id=staff)
+        assert await relay.serve_snapshot(conn, org=org, user=owner, replica_id=phone,
+                                          target=staff, payload={"rows": []})
+
+
+@pytest.mark.asyncio
+async def test_an_incomplete_device_still_never_serves_while_a_complete_one_lives(engine):
+    org, owner, worker, branch = await _staffed(engine, lambda b: [b])
+    whole, partial, staff = uuid4(), uuid4(), uuid4()
+    async with engine.begin() as conn:
+        await relay.register(conn, org=org, user=owner, session=None, replica_id=whole)
+        await relay.register(conn, org=org, user=owner, session=None, replica_id=partial)
+        await relay.register(conn, org=org, user=worker, session=None, replica_id=staff)
+        await relay.request_snapshot(conn, org=org, user=worker, replica_id=staff)
+        assert not await relay.serve_snapshot(conn, org=org, user=owner, replica_id=partial,
+                                              target=staff, payload={"rows": ["partial"]})
+        assert await relay.serve_snapshot(conn, org=org, user=owner, replica_id=whole,
+                                          target=staff, payload={"rows": []})

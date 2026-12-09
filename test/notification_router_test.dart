@@ -92,6 +92,90 @@ void main() {
     });
   });
 
+  group('owner 09-12: a tap bounced to the home screen is delivered again', () {
+    testWidgets('the guard answers «home» once (section just switched): the '
+        'tap still ends on its debt', (tester) async {
+      NotificationRouter.resetForTests();
+      var bounce = true;
+      final router = GoRouter(
+        navigatorKey: rootNavigatorKey,
+        initialLocation: RouteNames.dashboard,
+        redirect: (context, state) async {
+          if (state.matchedLocation == '/personal/merchant-partner' && bounce) {
+            bounce = false;
+            // The guard still sees the old section.
+            await Future<void>.delayed(const Duration(milliseconds: 20));
+            return RouteNames.personalDashboard;
+          }
+          return null;
+        },
+        routes: [
+          for (final path in [
+            RouteNames.dashboard,
+            RouteNames.personalDashboard,
+            '/personal/merchant-partner',
+          ])
+            GoRoute(path: path, builder: (context, state) => const SizedBox.shrink()),
+        ],
+      );
+      await tester.pumpWidget(
+        WidgetsApp.router(color: const Color(0xFFFFFFFF), routerConfig: router),
+      );
+      await tester.pumpAndSettle();
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        router.dispose();
+        NotificationRouter.resetForTests();
+      });
+      const tap = '/personal/merchant-partner?link=L1&op=OP9';
+      expect(
+        NotificationRouter.navigate(rootNavigatorKey.currentContext!, tap),
+        isTrue,
+      );
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.pumpAndSettle();
+      expect(router.routeInformationProvider.value.uri.toString(), tap);
+    });
+
+    testWidgets('a guard that always answers «home» does not loop', (tester) async {
+      NotificationRouter.resetForTests();
+      var asked = 0;
+      final router = GoRouter(
+        navigatorKey: rootNavigatorKey,
+        initialLocation: RouteNames.dashboard,
+        redirect: (context, state) {
+          if (state.matchedLocation == '/customers/detail') {
+            asked++;
+            return RouteNames.dashboard;
+          }
+          return null;
+        },
+        routes: [
+          for (final path in [RouteNames.dashboard, '/customers/detail', '/other'])
+            GoRoute(path: path, builder: (context, state) => const SizedBox.shrink()),
+        ],
+      );
+      await tester.pumpWidget(
+        WidgetsApp.router(color: const Color(0xFFFFFFFF), routerConfig: router),
+      );
+      await tester.pumpAndSettle();
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        router.dispose();
+        NotificationRouter.resetForTests();
+      });
+      router.go('/other');
+      await tester.pumpAndSettle();
+      NotificationRouter.navigate(rootNavigatorKey.currentContext!, '/customers/detail?id=7');
+      for (var i = 0; i < 12; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      await tester.pumpAndSettle();
+      expect(asked, lessThanOrEqualTo(NotificationRouter.maxBounces + 1));
+      expect(router.routeInformationProvider.value.uri.path, RouteNames.dashboard);
+    });
+  });
+
   group('resolveRoute absolute passthrough', () {
     test('subscription invoice keeps params', () {
       expect(

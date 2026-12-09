@@ -224,7 +224,7 @@ class _ReturnCreatePageState extends ConsumerState<ReturnCreatePage> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('1 $_accountCurrency = ? $_currency',
+            Text('1 ${currencyLabel(_accountCurrency)} = ? ${currencyLabel(_currency)}',
                 style: const TextStyle(fontFamily: 'Cairo', fontSize: 13)),
             const SizedBox(height: 10),
             BusinessNumberField(
@@ -680,7 +680,7 @@ class _ReturnCreatePageState extends ConsumerState<ReturnCreatePage> {
                   text: _invoice == null
                       ? l10n.translate('retChooseInvoice')
                       : '${shortDocumentNumber(_invoice!['invoice_number'])} • '
-                          '${parseMoney(_invoice!['total'])} $_currency',
+                          '${fmtNum(parseMoney(_invoice!['total']))} ${currencyLabel(_currency)}',
                   placeholder: _invoice == null,
                   onTap: _pickInvoice,
                 ),
@@ -766,13 +766,13 @@ class _ReturnCreatePageState extends ConsumerState<ReturnCreatePage> {
                   _summaryRow(
                       l10n.translate(
                           _isSale ? 'retReduceDebt' : 'retReducePayable'),
-                      '${fmtNum(_debtReduction)} $_currency',
+                      '${fmtNum(_debtReduction)} ${currencyLabel(_currency)}',
                       AppColors.textSecondary),
                   const SizedBox(height: 6),
                   if (_cashRefund > 0)
                     _summaryRow(
                         l10n.translate('retReturnLabel'),
-                        '$_accountCurrency — ${fmtNum(_accountRefundAmount)}',
+                        '${currencyLabel(_accountCurrency)} — ${fmtNum(_accountRefundAmount)}',
                         _isSale ? AppColors.danger : AppColors.success)
                   else
                     _summaryRow(
@@ -790,7 +790,7 @@ class _ReturnCreatePageState extends ConsumerState<ReturnCreatePage> {
                                 fontSize: R.fontSize(context, 13),
                                 color: AppColors.textSecondary)),
                       ),
-                      Text('1 $_accountCurrency = ${fmtRate(_rate ?? 0)} $_currency',
+                      Text('1 ${currencyLabel(_accountCurrency)} = ${fmtRate(_rate ?? 0)} ${currencyLabel(_currency)}',
                           style: TextStyle(
                               fontFamily: 'Cairo',
                               fontSize: R.fontSize(context, 13),
@@ -899,7 +899,7 @@ class _ReturnCreatePageState extends ConsumerState<ReturnCreatePage> {
                         fontSize: R.fontSize(context, 13),
                         color: AppColors.textPrimary)),
               ),
-              Text('${fmtNum(_lineTotal(it, q))} $_currency',
+              Text('${fmtNum(_lineTotal(it, q))} ${currencyLabel(_currency)}',
                   style: TextStyle(
                       fontFamily: 'Cairo',
                       fontSize: R.fontSize(context, 13),
@@ -918,7 +918,7 @@ class _ReturnCreatePageState extends ConsumerState<ReturnCreatePage> {
                   fontSize: R.fontSize(context, 13),
                   fontWeight: FontWeight.w700,
                   color: AppColors.textPrimary)),
-          Text('${fmtNum(_returnTotal)} $_currency',
+          Text('${fmtNum(_returnTotal)} ${currencyLabel(_currency)}',
               style: TextStyle(
                   fontFamily: 'Cairo',
                   fontSize: R.fontSize(context, 14),
@@ -965,7 +965,7 @@ class _ReturnCreatePageState extends ConsumerState<ReturnCreatePage> {
                     fontWeight: FontWeight.w700,
                     color: AppColors.textPrimary)),
           ),
-          Text('${_fmt(parseMoney(item['unit_price']))} $_currency',
+          Text('${_fmt(parseMoney(item['unit_price']))} ${currencyLabel(_currency)}',
               style: TextStyle(
                   fontFamily: 'Cairo',
                   fontSize: R.fontSize(context, 13),
@@ -996,7 +996,7 @@ class _ReturnCreatePageState extends ConsumerState<ReturnCreatePage> {
           const Spacer(),
           if (selected)
             Text(
-                '${l10n.translate('retReturning')}: ${_fmt(qty)} • ${_fmt(_lineTotal(item, qty))} $_currency',
+                '${l10n.translate('retReturning')}: ${_fmt(qty)} • ${_fmt(_lineTotal(item, qty))} ${currencyLabel(_currency)}',
                 style: TextStyle(
                     fontFamily: 'Cairo',
                     fontSize: R.fontSize(context, 12),

@@ -1,5 +1,8 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
+
+import 'package:dio/dio.dart';
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -23,6 +26,7 @@ import '../../features/personal/data/peer_store.dart';
 import '../../features/personal/presentation/providers/peer_relay_provider.dart';
 import '../../features/personal/presentation/providers/personal_relay_provider.dart';
 import '../config/app_config.dart';
+import '../di/providers.dart' show apiClientProvider, secureStorageProvider;
 import '../services/connectivity_service.dart';
 import 'background_sync.dart';
 
@@ -65,7 +69,14 @@ abstract final class BackgroundSyncRunner {
           // Trace for support (no user data): did a background run happen?
           unawaited(ClientDiagnostics.record('bgrun', '$task $where start $at')
               .catchError((Object _) {}));
-          final ok = await (BackgroundSync.appIsolate ? _inApp() : _headless());
+          var ok = false;
+          try {
+            ok = await (BackgroundSync.appIsolate ? _inApp() : _headless());
+          } catch (error) {
+            // The run itself failed: recorded, and tried again below.
+            unawaited(ClientDiagnostics.record('bgrun', '$task failed ${_describe(error)}')
+                .catchError((Object _) {}));
+          }
           unawaited(ClientDiagnostics.record(
                   'bgrun', '$task $where ${ok ? 'done' : 'more'} $at')
               .catchError((Object _) {}));
@@ -78,22 +89,34 @@ abstract final class BackgroundSyncRunner {
           if (!done.isCompleted) done.complete(ok);
         },
         (error, stack) {
-          // A background run never crashes the app; the next one retries.
-          unawaited(ClientDiagnostics.record(
-                  'bgrun', '$task error ${error.runtimeType}')
+          // Owner 09-12 (root cause): one stray error of any runtime (a
+          // request that failed after its screen was gone, a timer…) used
+          // to END the whole run — 13 of the runs the phone reported. In
+          // the open app the same errors are harmless. They are recorded
+          // and the run goes on; only its own result ends it.
+          unawaited(ClientDiagnostics.record('bgrun', '$task error ${_describe(error)}')
               .catchError((Object _) {}));
-          if (!BackgroundSync.appIsolate && Platform.isAndroid) {
-            unawaited(BackgroundSync.again().whenComplete(() {
-              if (!done.isCompleted) done.complete(true);
-            }));
-            return;
-          }
-          if (!done.isCompleted) done.complete(false);
         },
       );
       return await done.future;
     } finally {
       _running = false;
+    }
+  }
+
+  /// What failed, without any user data: the kind, and for a request its
+  /// path and status.
+  static String _describe(Object error) {
+    try {
+      if (error is DioException) {
+        final path = error.requestOptions.path.split('?').first;
+        final short = path.length > 40 ? path.substring(path.length - 40) : path;
+        return 'http ${error.type.name} ${error.response?.statusCode ?? '-'} $short';
+      }
+      final text = '$error'.replaceAll(RegExp(r'[0-9a-fA-F]{8}-[0-9a-fA-F-]{27}'), 'ID');
+      return '${error.runtimeType} ${text.length > 60 ? text.substring(0, 60) : text}';
+    } catch (_) {
+      return '${error.runtimeType}';
     }
   }
 
@@ -114,8 +137,9 @@ abstract final class BackgroundSyncRunner {
   /// The app is closed: the same runtimes, in a container of their own,
   /// with the account saved on this device (never signs anyone out).
   static Future<bool> _headless() async {
+    // The app is really open (its beat moves): it is doing the work.
     if (await BackgroundSync.appIsOnScreen()) return true;
-    // Another background run is already doing this work.
+    // Another background run is really working (its beat moves).
     final engine = ChatBackgroundUpload.engine;
     if (!await BackgroundSync.runStarted(engine)) return true;
     final beat = Timer.periodic(
@@ -144,6 +168,7 @@ abstract final class BackgroundSyncRunner {
     } catch (_) {}
 
     AuthState? restored;
+    Future<void> Function()? session;
     final container = ProviderContainer(
       overrides: [
         authStateProvider.overrideWith(
@@ -173,6 +198,11 @@ abstract final class BackgroundSyncRunner {
       try {
         await network.init().timeout(const Duration(seconds: 3));
       } catch (_) {}
+      // Owner 09-12: the sign-in key lasts an hour and only the open app
+      // renewed it. A phone closed for longer sent nothing (every request
+      // refused) and the run still ended as «done».
+      session = () => _session(container);
+      await _session(container);
       BackgroundSync.openWindow(_budget + const Duration(seconds: 5));
       for (final runtime in [
         peerRelayBackgroundRuntime,
@@ -195,6 +225,7 @@ abstract final class BackgroundSyncRunner {
       final more = await _drain(
         online: () => network.isOnline,
         outboxEmpty: () async => (await store.chatOutbox()).isEmpty,
+        keepSession: session,
       );
       return !more;
     } finally {
@@ -206,34 +237,100 @@ abstract final class BackgroundSyncRunner {
     }
   }
 
+  /// Renews the sign-in key when it has run out (or is about to), through
+  /// the app's own renewal — the same one every screen uses. Never signs
+  /// anyone out by itself.
+  static Future<void> _session(ProviderContainer container) async {
+    try {
+      final secure = container.read(secureStorageProvider);
+      final token = await secure.getToken();
+      if (token == null || !sessionNeedsRenewal(token, DateTime.now())) return;
+      // Any signed request: the «expired» answer makes the client renew and
+      // save the new key, which every runtime then reads.
+      await container
+          .read(apiClientProvider)
+          .get<dynamic>('/auth/me')
+          .timeout(const Duration(seconds: 25));
+    } catch (_) {
+      // Offline or the server is busy: the next round tries again.
+    }
+  }
+
+  /// The key is unreadable, expired, or expires within the run's own time.
+  @visibleForTesting
+  static bool sessionNeedsRenewal(String token, DateTime now) {
+    try {
+      final parts = token.split('.');
+      if (parts.length != 3) return false;
+      final claims = jsonDecode(
+        utf8.decode(base64Url.decode(base64Url.normalize(parts[1]))),
+      );
+      final exp = claims is Map ? claims['exp'] : null;
+      if (exp is! num) return false;
+      final until = DateTime.fromMillisecondsSinceEpoch(exp.toInt() * 1000);
+      return until.difference(now) < const Duration(seconds: 45);
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// Waits until everything has left (or the time is up / the network is
   /// gone). Returns true when work remains.
   static Future<bool> _drain({
     required bool Function() online,
     required Future<bool> Function() outboxEmpty,
+    Future<void> Function()? keepSession,
+  }) => drain(
+    online: online,
+    remains: () async =>
+        ChatUploadManager.instance.hasWork ||
+        !await outboxEmpty() ||
+        await BackgroundSync.workRemains(),
+    budget: _budget,
+    settle: _settle,
+    keepSession: keepSession,
+  );
+
+  /// The waiting loop itself (testable): done only when NOTHING waits any
+  /// more — chat, attachments, Business operations, shared debts.
+  @visibleForTesting
+  static Future<bool> drain({
+    required bool Function() online,
+    required Future<bool> Function() remains,
+    required Duration budget,
+    required Duration settle,
+    Future<void> Function()? keepSession,
+    Duration step = const Duration(seconds: 2),
+    Duration offlineGrace = const Duration(seconds: 15),
+    DateTime Function() now = DateTime.now,
+    Future<void> Function(Duration)? wait,
   }) async {
-    final started = DateTime.now();
-    final deadline = started.add(_budget);
-    while (DateTime.now().isBefore(deadline)) {
-      await Future<void>.delayed(const Duration(seconds: 2));
+    final pause = wait ?? Future<void>.delayed;
+    final started = now();
+    final deadline = started.add(budget);
+    var renewed = started;
+    var quiet = 0;
+    while (now().isBefore(deadline)) {
+      await pause(step);
       // The job starts the instant a network appears; the phone's own
-      // «connected» signal can lag a few seconds behind it. Giving up at
-      // once sent the run to the retry queue (owner 09-12: nothing left
-      // until the app was opened).
+      // «connected» signal can lag a few seconds behind it.
       if (!online()) {
-        if (DateTime.now().difference(started) < const Duration(seconds: 15)) {
-          continue;
-        }
+        if (now().difference(started) < offlineGrace) continue;
         return true; // retried when the network is back
       }
-      final settled =
-          DateTime.now().difference(started) >= _settle ||
-          DateTime.now().add(_settle).isAfter(deadline);
-      if (!settled) continue;
-      if (!ChatUploadManager.instance.hasWork && await outboxEmpty()) {
-        return false;
+      if (keepSession != null && now().difference(renewed) >= const Duration(seconds: 30)) {
+        renewed = now();
+        await keepSession();
       }
+      // Receiving needs a moment after the runtimes start.
+      if (now().difference(started) < settle) continue;
+      if (await remains()) {
+        quiet = 0;
+        continue;
+      }
+      // Two quiet looks in a row: a send that had just started is seen.
+      if (++quiet >= 2) return false;
     }
-    return ChatUploadManager.instance.hasWork || !await outboxEmpty();
+    return remains();
   }
 }

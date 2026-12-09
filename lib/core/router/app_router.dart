@@ -1462,6 +1462,9 @@ final goRouterProvider = Provider<GoRouter>((ref) {
             path: RouteNames.personalMerchantPartner,
             name: 'personalMerchantPartner',
             builder: (_, state) => MerchantDebtOverviewPage(
+              // Owner 09-12: a second notification (another operation of
+              // the same party) opens ITS operation, not the page as left.
+              key: ValueKey('partner-${state.uri.query}'),
               linkId: state.uri.queryParameters['link'] ?? '',
               merchantName: _dec(state.uri.queryParameters['name']) ?? '' ?? '',
               openOperationId: state.uri.queryParameters['op'],

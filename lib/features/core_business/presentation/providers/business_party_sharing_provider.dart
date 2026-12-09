@@ -65,17 +65,22 @@ final _partyShareRuntimeProvider = Provider.autoDispose<void>((ref) {
   if (service == null) return;
   final network = ref.watch(connectivityServiceProvider);
   var active = true;
+  var busy = 0;
   void tick() {
     if (!active ||
         !network.isOnline ||
         !BackgroundSync.mayRun)
       return;
+    busy++;
     unawaited(
       service.refresh().catchError((Object _) {
         // A publication retry is independent of local saves and UI reads.
-      }),
+      }).whenComplete(() => busy--),
     );
   }
+
+  // A closed-app run waits until the publication in flight has finished.
+  final untrack = BackgroundSync.trackWork(() async => busy > 0);
 
   final listener = network.onConnectivityChanged.listen((online) {
     if (online) tick();
@@ -93,6 +98,7 @@ final _partyShareRuntimeProvider = Provider.autoDispose<void>((ref) {
   scheduleMicrotask(tick);
   ref.onDispose(() {
     BackgroundSync.wake.removeListener(backgroundWake);
+    untrack();
     active = false;
     listener.cancel();
     lifecycle.dispose();

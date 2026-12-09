@@ -36,6 +36,9 @@ final _cashRelayRuntimeProvider = Provider.autoDispose<void>((ref) {
   final secure = ref.watch(secureStorageProvider);
   final cancel = CancelToken();
   var running = false;
+  // A closed-app run waits until the cycle in flight has finished.
+  final untrack = BackgroundSync.trackWork(() async => running);
+  ref.onDispose(untrack);
 
   bool current() =>
       !cancel.isCancelled &&

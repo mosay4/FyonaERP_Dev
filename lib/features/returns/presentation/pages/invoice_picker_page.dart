@@ -9,6 +9,7 @@ import '../../../invoices/presentation/widgets/invoice_qr_scan.dart';
 import '../../../../core/localization/app_localizations.dart';
 import '../../../../core/responsive/r_api.dart';
 import '../../../../core/theme/app_colors.dart';
+import '../../../../core/utils/currency_formatter.dart';
 import '../../../sales/domain/sale_totals.dart' show parseMoney;
 import '../../../core_business/data/local_commerce/local_commerce_api.dart';
 import '../../../core_business/presentation/widgets/business_operation_error.dart';
@@ -295,16 +296,21 @@ class _InvoiceResultTile extends StatelessWidget {
           subtitle: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
+// Owner 09-12: the currency by its name in Arabic; a long
+              // line shrinks to stay whole instead of being cut.
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: AlignmentDirectional.centerStart,
+                child: Text(
                 '${party.isEmpty ? '' : '$party • '}'
-                '${parseMoney(invoice['total'])} $currency',
+                '${formatAmountProse(parseMoney(invoice['total']), currency)}',
                 maxLines: 1,
-                overflow: TextOverflow.ellipsis,
                 style: TextStyle(
                   fontFamily: 'Cairo',
                   fontSize: R.fontSize(context, 12),
                   color: AppColors.textSecondary,
                 ),
+              ),
               ),
               if (isWrongType)
                 Padding(

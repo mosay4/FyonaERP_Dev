@@ -33,6 +33,13 @@ class NotificationRouter {
   /// How many times one tap may be re-queued after a gate (account entry,
   /// phone entry, sign-in…) bounced its navigation.
   static const int maxBounces = 3;
+
+  /// The two section homes: where a guard sends a route it does not accept
+  /// (yet).
+  static const Set<String> _homes = {
+    RouteNames.personalDashboard,
+    RouteNames.dashboard,
+  };
   static final Map<String, int> _bounces = {};
 
   @visibleForTesting
@@ -178,13 +185,34 @@ class NotificationRouter {
     final target = Uri.tryParse(route)?.path ?? route;
     final delegate = router.routerDelegate;
     final deadline = DateTime.now().add(const Duration(seconds: 10));
+    DateTime? arrived;
     late final VoidCallback listener;
     listener = () {
-      delegate.removeListener(listener);
       try {
-        if (DateTime.now().isAfter(deadline)) return;
+        final now = DateTime.now();
+        if (now.isAfter(deadline)) {
+          delegate.removeListener(listener);
+          return;
+        }
         final loc = delegate.currentConfiguration.uri.path;
-        if (loc == target || !isGate(loc)) {
+        if (loc == target) {
+          // There. Keep watching for a moment: a guard that was still
+          // deciding (the section was just switched for this tap) may send
+          // the app to the section's home right after.
+          arrived ??= now;
+          return;
+        }
+        delegate.removeListener(listener);
+        // Owner 09-12: the tap opened the app on the HOME screen, not on
+        // the debt / message it was about. The section switch made for the
+        // tap re-ran the route guards, and their answer («go home») landed
+        // after the tap's own navigation. Home is not a gate, so the tap
+        // was simply lost. It is delivered again (bounded).
+        final home = _homes.contains(loc) &&
+            !_homes.contains(target) &&
+            (arrived == null ||
+                now.difference(arrived!) < const Duration(seconds: 2));
+        if (!isGate(loc) && !home) {
           _bounces.remove(payload);
           return;
         }
@@ -194,7 +222,13 @@ class NotificationRouter {
           return;
         }
         _bounces[payload] = n;
-        queuePending(payload);
+        if (home) {
+          WidgetsBinding.instance.addPostFrameCallback(
+            (_) => navigateOrQueue(payload),
+          );
+        } else {
+          queuePending(payload);
+        }
       } catch (_) {}
     };
     delegate.addListener(listener);

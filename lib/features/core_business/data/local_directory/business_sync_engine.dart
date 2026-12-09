@@ -620,9 +620,26 @@ extension BusinessSyncEngine on DirectoryDatabase {
     var applied = 0;
     for (final item in ordered) {
       if (item.kind != 'ops') continue;
-      if (await _transactionRaw((txn) => _syncApplyOrHold(txn, item), exclusive: true)) {
-        applied++;
+      bool done;
+      try {
+        done = await _transactionRaw((txn) => _syncApplyOrHold(txn, item), exclusive: true);
+      } catch (_) {
+        // Owner 09-12: one operation this device cannot read or store (its
+        // transaction is undone whole — a refused row is already handled
+        // inside; this is e.g. a form another version wrote) no longer
+        // stops every operation after it for ever. It is kept here, counted in the diagnostics
+        // and tried again whenever something else is stored. If even
+        // keeping it fails, nothing is acknowledged and the round repeats.
+        await _transactionRaw((txn) => txn.insert(_syncHeld, {
+          'op_id': item.id,
+          'seq': item.seq,
+          'branch_id': item.branchId,
+          'payload': jsonEncode(item.payload),
+          'held_us': DateTime.now().toUtc().microsecondsSinceEpoch,
+        }, conflictAlgorithm: ConflictAlgorithm.replace), exclusive: true);
+        done = false;
       }
+      if (done) applied++;
       // Held operations are kept on this device: the relay may forget them.
       stored.add(item.id);
       if (item.seq != null && item.seq! > through) through = item.seq!;
@@ -703,10 +720,15 @@ extension BusinessSyncEngine on DirectoryDatabase {
           branchId: row['branch_id'] as String?,
           payload: Map<String, Object?>.from(jsonDecode(row['payload'] as String) as Map),
         );
-        final done = await _transactionRaw((txn) async {
-          await txn.delete(_syncHeld, where: 'op_id = ?', whereArgs: [item.id]);
-          return _syncApplyOrHold(txn, item);
-        }, exclusive: true);
+        bool done;
+        try {
+          done = await _transactionRaw((txn) async {
+            await txn.delete(_syncHeld, where: 'op_id = ?', whereArgs: [item.id]);
+            return _syncApplyOrHold(txn, item);
+          }, exclusive: true);
+        } catch (_) {
+          done = false; // undone whole: it stays waiting
+        }
         progress = progress || done;
       }
       if (!progress) return;
@@ -1958,13 +1980,39 @@ int _syncEventDelta(Map<String, Object?> change, String column) {
   }
 }
 
-Map<String, Object?> _syncWire(Map<String, Object?> c) => {
-  't': c['tbl'],
-  'pk': jsonDecode(c['pk'] as String),
-  'k': c['kind'],
-  if (c['old_row'] != null) 'old': jsonDecode(c['old_row'] as String),
-  if (c['new_row'] != null) 'new': jsonDecode(c['new_row'] as String),
-};
+/// What leaves the device for one change. Owner 09-12 (server weight): an
+/// update carried the whole row twice (before and after) — an employee
+/// with a photo made every small change of that row a 420 KB operation.
+/// A long text an update did NOT change is left out of both sides: the
+/// receiver only ever applies the columns that differ, so nothing changes
+/// for it (and for older versions) — the row simply keeps its value.
+Map<String, Object?> _syncWire(Map<String, Object?> c) {
+  final old = c['old_row'] == null ? null : jsonDecode(c['old_row'] as String);
+  final now = c['new_row'] == null ? null : jsonDecode(c['new_row'] as String);
+  if (c['kind'] == 'update' && old is Map && now is Map) {
+    final same = [
+      for (final MapEntry(:key, :value) in now.entries)
+        if (value is String &&
+            value.length > _syncWireLongText &&
+            old.containsKey(key) &&
+            old[key] == value)
+          key,
+    ];
+    for (final key in same) {
+      old.remove(key);
+      now.remove(key);
+    }
+  }
+  return {
+    't': c['tbl'],
+    'pk': jsonDecode(c['pk'] as String),
+    'k': c['kind'],
+    'old': ?old,
+    'new': ?now,
+  };
+}
+
+const _syncWireLongText = 4096;
 
 bool _syncTouchesOwnColumns(Map<String, Object?> c) {
   if (c['kind'] != 'update') return true;

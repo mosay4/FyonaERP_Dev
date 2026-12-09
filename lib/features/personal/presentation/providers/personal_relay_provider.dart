@@ -119,6 +119,9 @@ final _personalRelayRuntimeProvider = Provider.autoDispose<void>((ref) {
   PersonalRelaySync? sync;
   PersonalLedgerDatabase? syncDb;
   var pushing = false, pushAgain = false, listening = false;
+  // A closed-app run waits until the send in flight has finished.
+  final untrack = BackgroundSync.trackWork(() async => pushing);
+  ref.onDispose(untrack);
   var cutting = false, cutoverDone = false, noticeChecked = false;
   // The last relay round found nothing more (the cutover import waits).
   var relayQuiet = false;

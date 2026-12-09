@@ -609,6 +609,9 @@ class _MerchantDebtOverviewPageState
           _loading = false;
           _error = '$e';
         });
+        // The summary could not be read right now (offline, slow server):
+        // the operation itself is on the phone and still opens.
+        _maybeDeepOpen();
       }
     }
   }

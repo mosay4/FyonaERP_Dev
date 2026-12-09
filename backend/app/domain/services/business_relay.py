@@ -526,6 +526,24 @@ async def branches_granted(conn: AsyncConnection, *, org: UUID, user: UUID,
     return {"replicas": len(targets), "queued": queued, "resync": resync}
 
 
+LIVE = timedelta(days=3)
+
+
+async def _complete_source_lives(conn: AsyncConnection, org: UUID, target_user: UUID, *,
+                                 exclude: set, now: datetime | None = None) -> bool:
+    """Whether a device that holds a complete copy, may serve this account
+    and was seen lately exists (other than ``exclude``)."""
+    alive = _now_us(now) - int(LIVE.total_seconds()) * 1_000_000
+    rows = (await conn.execute(select(replicas.c.id, replicas.c.user_id).where(
+        replicas.c.organization_id == org, replicas.c.retired.is_(False),
+        replicas.c.resync_required.is_(False),
+        replicas.c.last_seen_us >= alive))).all()
+    for rid, uid in rows:
+        if rid not in exclude and await _may_serve(conn, org, uid, target_user):
+            return True
+    return False
+
+
 async def serve_snapshot(conn: AsyncConnection, *, org: UUID, user: UUID,
                          replica_id: UUID, target: UUID, payload,
                          now: datetime | None = None) -> bool:
@@ -540,8 +558,12 @@ async def serve_snapshot(conn: AsyncConnection, *, org: UUID, user: UUID,
     if not await _may_serve(conn, org, user, waiting["user_id"]):
         raise RelayAccessDenied
     # A device still waiting for its own full copy holds an incomplete one:
-    # it is never handed on as somebody else's data (owner 09-12).
-    if source["resync_required"]:
+    # it is never handed on as somebody else's data (owner 09-12) — while a
+    # complete live device exists. When none does (the account's earlier
+    # installs were removed and never come back), it is the best copy there
+    # is, and a new device must not wait for ever.
+    if source["resync_required"] and await _complete_source_lives(
+            conn, org, waiting["user_id"], exclude={source["id"], target}, now=now):
         return False
     # One snapshot per waiting replica: a second answer is not needed.
     pending = await conn.scalar(
@@ -557,6 +579,23 @@ async def serve_snapshot(conn: AsyncConnection, *, org: UUID, user: UUID,
         payload=_payload(payload, MAX_SNAPSHOT), created_us=_now_us(now),
     ))
     await conn.execute(insert(inbox).values(op_id=op_id, replica_id=target))
+    # What the serving device itself has not received yet is not inside its
+    # copy — and was sequenced before the waiting device could be among its
+    # destinations if that one registered later. It follows the copy now
+    # (stored once by id; only the branches the waiting account works in).
+    behind = (await conn.execute(
+        select(ops.c.id, ops.c.branch_id).join(inbox, inbox.c.op_id == ops.c.id).where(
+            inbox.c.replica_id == source["id"], ops.c.organization_id == org,
+            ops.c.kind == "ops", ops.c.seq.is_not(None), ops.c.replica_id != target,
+        ).order_by(ops.c.seq))).all()
+    have = set((await conn.execute(select(inbox.c.op_id).where(
+        inbox.c.replica_id == target))).scalars().all()) if behind else set()
+    behind = [(oid, branch) for oid, branch in behind if oid not in have]
+    access: dict = {}
+    follow = [{"op_id": oid, "replica_id": target} for oid, branch in behind
+              if await _can_use(conn, org, waiting["user_id"], branch, access)]
+    if follow:
+        await conn.execute(insert(inbox), follow)
     return True
 
 

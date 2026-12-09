@@ -340,6 +340,7 @@ final _businessSyncRuntimeProvider = Provider.autoDispose<void>((ref) {
       await send('/snapshot/request', {'replica_id': id});
     }
     final ack = <String>[];
+    final requests = <({String id, String target, List<String>? branches})>[];
     final ops = <BusinessSyncDelivery>[];
     var stored = false;
     BusinessResetNotice? resetByOther;
@@ -349,19 +350,15 @@ final _businessSyncRuntimeProvider = Provider.autoDispose<void>((ref) {
       );
       switch (item['kind']) {
         case 'snapshot_request':
-          final target = (payload as Map)['replica_id'] as String;
-          final branches = (payload['branch_ids'] as List?)?.cast<String>();
-          await push(); // a copy is complete only with nothing unsent
-          final snapshot = await local(
-            (db) => db.syncSnapshot(branchIds: branches?.toSet()),
-          );
-          if (snapshot == null) continue;
-          await send('/snapshot/serve', {
-            'replica_id': id,
-            'target': target,
-            'payload': snapshot,
-          });
-          ack.add(item['id'] as String);
+          // Owner 09-12 (an operation that never reached a newly joined
+          // device): the copy was made BEFORE the operations waiting in
+          // this same batch were stored, so it left without them. It is
+          // made below, after everything received is stored.
+          requests.add((
+            id: item['id'] as String,
+            target: (payload as Map)['replica_id'] as String,
+            branches: (payload['branch_ids'] as List?)?.cast<String>(),
+          ));
         case 'reset':
           // The owner reset the whole account (another device): this copy
           // of the workspace is emptied, with its Sara conversation.
@@ -426,6 +423,24 @@ final _businessSyncRuntimeProvider = Provider.autoDispose<void>((ref) {
     if (ack.isNotEmpty) {
       await send('/ack', {'replica_id': id, 'ids': ack});
     }
+    // A full copy is handed over only when nothing received is still
+    // waiting to be stored here; otherwise the request stays on the relay
+    // and comes again with the next round.
+    if (requests.isNotEmpty && drained) {
+      for (final request in requests) {
+        await push(); // a copy is complete only with nothing unsent
+        final snapshot = await local(
+          (db) => db.syncSnapshot(branchIds: request.branches?.toSet()),
+        );
+        if (snapshot == null) continue;
+        await send('/snapshot/serve', {
+          'replica_id': id,
+          'target': request.target,
+          'payload': snapshot,
+        });
+        await send('/ack', {'replica_id': id, 'ids': [request.id]});
+      }
+    }
     if (resetByOther != null) {
       // Owner 06-12: no device stays inside a branch after a reset. The
       // reset is acknowledged above (so it never comes again); the branch
@@ -465,7 +480,15 @@ final _businessSyncRuntimeProvider = Provider.autoDispose<void>((ref) {
     listen();
   }
 
-  final writes = businessSyncLocalWrites.stream.listen((_) => pushSoon());
+  final writes = businessSyncLocalWrites.stream.listen((_) {
+    // Saved offline and the app is then closed or killed: the «when
+    // online» job must already exist (owner 09-12).
+    BackgroundSync.requestSoon();
+    pushSoon();
+  });
+  final untrack = BackgroundSync.trackWork(
+    () async => pushing || (await local((db) => db.syncOutbox(limit: 1))).isNotEmpty,
+  );
   final subscription = network.onConnectivityChanged.listen((online) {
     if (online) wake();
   });
@@ -477,6 +500,7 @@ final _businessSyncRuntimeProvider = Provider.autoDispose<void>((ref) {
   scheduleMicrotask(wake);
   ref.onDispose(() {
     BackgroundSync.wake.removeListener(backgroundWake);
+    untrack();
     cancel.cancel();
     writes.cancel();
     subscription.cancel();

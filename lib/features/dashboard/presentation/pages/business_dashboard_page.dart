@@ -20,6 +20,7 @@ import 'package:fyona_flutter/core/tour/fyona_tour.dart';
 import 'package:fyona_flutter/core/localization/app_localizations.dart';
 import 'package:fyona_flutter/core/responsive/r_api.dart';
 import 'package:fyona_flutter/core/theme/app_colors.dart';
+import 'package:fyona_flutter/features/branches/data/branch_scope.dart';
 import 'package:fyona_flutter/features/onboarding/fyona_tours.dart';
 
 /// Business section home: bank cards + promo banners, mirroring the personal
@@ -32,6 +33,9 @@ import 'package:fyona_flutter/features/onboarding/fyona_tours.dart';
 /// as the personal home (account detail, not the bank group page).
 class BusinessDashboardPage extends ConsumerWidget {
   const BusinessDashboardPage({super.key});
+
+  /// The branch whose cards are on screen.
+  static String? _shownScope;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -50,6 +54,12 @@ class BusinessDashboardPage extends ConsumerWidget {
     // are here (no reveal of the previous screen, then a jump).
     if (accountsAsync is AsyncLoading) {
       PremiumSwitch.hold(ref.read(businessAccountsProvider.future));
+    }
+    final scope = '${BranchScope.organizationId}|${BranchScope.branchId}|'
+        '${BranchScope.allMode}|${BranchScope.selectionOwner}';
+    final sameScope = _shownScope == scope;
+    if (accountsAsync != null && accountsAsync.hasValue && !accountsAsync.isLoading) {
+      _shownScope = scope;
     }
     final reducedMotion = MediaQuery.disableAnimationsOf(context);
     return TourTrigger(run: FyonaTours.business, child: FyonaRefresh(
@@ -77,7 +87,13 @@ class BusinessDashboardPage extends ConsumerWidget {
                 if (accountsAsync != null)
                   accountsAsync.when(
                     skipLoadingOnRefresh: true,
-                    skipLoadingOnReload: false,
+                    // Owner 09-12 (cards vanishing, an empty red card, then
+                    // back): every sync or save reloads the accounts, and
+                    // each reload replaced the cards with the «on their
+                    // way» card. The cards of the SAME branch stay while
+                    // they are re-read; only another branch's cards are
+                    // never shown in their place.
+                    skipLoadingOnReload: sameScope,
                     // A failed reload keeps the cards it already had.
                     skipError: accountsAsync.hasValue,
                     data: (accounts) => HomeAccountCard(

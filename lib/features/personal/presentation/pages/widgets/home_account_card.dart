@@ -89,7 +89,10 @@ class _HomeAccountCardState extends State<HomeAccountCard> {
       _pagerShown = false;
       return;
     }
-    final signature = [for (final g in groups) g.name].join('\u0001');
+    // The SET of banks: the same banks arriving in another order (a reload
+    // after a sync) are the same pager — it must not jump back to the first
+    // card or be rebuilt (owner 09-12: cards flickering / one over another).
+    final signature = ([for (final g in groups) g.name]..sort()).join('\u0001');
     final changed = signature != _signature;
     if (changed) {
       // Other banks (a branch switch): start at the first card.
@@ -179,8 +182,23 @@ class _HomeAccountCardState extends State<HomeAccountCard> {
         .toList()
       // Cash is always the first card (the right-most in Arabic), in both
       // sections, whatever order the banks were added in (owner, 02-12).
-      ..sort((a, b) => (isCashAccount(a.name) ? 0 : 1)
-          .compareTo(isCashAccount(b.name) ? 0 : 1));
+      // The other banks keep the place they were first shown in: a reload
+      // that lists them in another order never reshuffles the cards.
+      ..sort((a, b) {
+        final cash = (isCashAccount(a.name) ? 0 : 1)
+            .compareTo(isCashAccount(b.name) ? 0 : 1);
+        if (cash != 0) return cash;
+        return _place(a.name).compareTo(_place(b.name));
+      });
+  }
+
+  /// The order the banks were first shown in (this screen's lifetime).
+  final List<String> _shownOrder = [];
+  int _place(String bank) {
+    final at = _shownOrder.indexOf(bank);
+    if (at >= 0) return at;
+    _shownOrder.add(bank);
+    return _shownOrder.length - 1;
   }
 
   ValueNotifier<int> _getCurrencyNotifier(String bankName) {

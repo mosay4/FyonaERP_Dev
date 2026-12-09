@@ -69,4 +69,32 @@ void main() {
     expect(scaleOf(tester, 'الأهلي'), closeTo(1.0, 1e-9));
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('owner 09-12: the same banks reloaded in another order keep '
+      'their places and the focused card — no reshuffle, no rebuild', (tester) async {
+    await tester.runAsync(() => AppLocalizations.preload('ar'));
+    await tester.pumpWidget(app(banks(['بنك أ', 'بنك ب', 'بنك ج'])));
+    await tester.pumpAndSettle();
+    await swipeTo(tester, 1);
+    expect(opacityOf(tester, 'بنك ب'), 1.0);
+    final pager = tester.widget<PageView>(find.byType(PageView));
+
+    // A sync re-reads the accounts; the rows come back in another order.
+    for (final order in [
+      ['بنك ج', 'بنك أ', 'بنك ب'],
+      ['بنك ب', 'بنك ج', 'بنك أ'],
+    ]) {
+      await tester.pumpWidget(app(banks(order)));
+      await tester.pump();
+      // The very same pager (not rebuilt), still on the same bank.
+      expect(tester.widget<PageView>(find.byType(PageView)).key, pager.key);
+      expect(
+        tester.widget<PageView>(find.byType(PageView)).controller,
+        same(pager.controller),
+      );
+      expect(pager.controller!.page, closeTo(1.0, 1e-9));
+      expect(opacityOf(tester, 'بنك ب'), 1.0);
+      expect(scaleOf(tester, 'بنك ب'), closeTo(1.0, 1e-9));
+    }
+  });
 }

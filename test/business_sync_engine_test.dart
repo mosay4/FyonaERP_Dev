@@ -519,6 +519,70 @@ void main() {
     expect(await owner.db.syncNotices(), isEmpty);
   });
 
+  test('owner 09-12 (server weight): a small change of a row with a photo '
+      'does not send the photo again — and the other device keeps it', () async {
+    final a = await device('أ');
+    final b = await device('ب');
+    final photo = 'data:image/jpeg;base64,${'A' * 200000}';
+    final employee = await a.db.createLocalEmployee(a.directory, {
+      'full_name': 'خالد',
+      'photo_base64': photo,
+      'permissions': {'sales': true},
+    });
+    final id = employee['id'] as String;
+    await relay.sync([a, b]);
+    expect((await b.db.localEmployee(b.directory, id))?['photo_url'], photo);
+
+    await a.db.updateLocalEmployee(a.directory, id, {'full_name': 'خالد علي'});
+    final out = await a.db.syncOutbox();
+    expect(out, isNotEmpty);
+    for (final op in out) {
+      expect(jsonEncode(op.payload).length, lessThan(20000),
+          reason: 'the unchanged photo travelled again (was 2 × 200 KB)');
+    }
+    await relay.sync([a, b]);
+    final seen = await b.db.localEmployee(b.directory, id);
+    expect(seen?['full_name'], 'خالد علي');
+    expect(seen?['photo_url'], photo, reason: 'the photo stays as it was');
+
+    // A changed photo still travels whole.
+    final other = 'data:image/jpeg;base64,${'B' * 200000}';
+    await a.db.updateLocalEmployee(a.directory, id, {'photo_base64': other});
+    await relay.sync([a, b]);
+    expect((await b.db.localEmployee(b.directory, id))?['photo_url'], other);
+  });
+
+  test('owner 09-12: one operation this device cannot store does not stop '
+      'the operations after it for ever', () async {
+    final a = await device('أ');
+    final b = await device('ب');
+    final bad = _id();
+    // An operation this version cannot read (its key is not a list).
+    final stored = await b.db.syncApply([
+      (
+        id: bad,
+        seq: 1,
+        kind: 'ops',
+        branchId: branch,
+        payload: {
+          'changes': [
+            {'t': 'business_employees', 'pk': 'not-a-list', 'k': 'insert', 'new': {'id': _id()}},
+          ],
+        },
+      ),
+    ], drained: true, head: 1);
+    expect(stored, [bad], reason: 'kept on this device: the relay may forget it');
+    expect(await b.db.syncHeldCount(), 1);
+    relay.head = 1;
+
+    // What comes after it still arrives.
+    final customer = await a.db.create(a.directory, _customer, name: 'عميل بعد العطل');
+    await relay.sync([a, b]);
+    expect((await b.db.search(b.directory, _customer, '')).map((p) => p.id),
+        contains(customer.id));
+    expect(await b.db.syncHeldCount(), 1, reason: 'still waiting, still counted');
+  });
+
   test('recovery switch 08-12: work saved during a write freeze stays on '
       'the phone and arrives exactly once after it, even when a reply is lost',
       () async {

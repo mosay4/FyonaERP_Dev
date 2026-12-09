@@ -53,6 +53,45 @@ abstract final class BackgroundSync {
 
   static void closeWindow() => _windowUntil = null;
 
+  // ── What still waits on this phone ───────────────────────────────────────
+  // Owner 09-12: a closed-app run ended as «done» while Business operations
+  // were still on the phone — it only looked at the chat queue. Every sync
+  // runtime now says for itself whether something of its own still waits.
+
+  static final Map<Object, Future<bool> Function()> _work = {};
+
+  /// Registers a «does something still wait?» answer; call the returned
+  /// function when the runtime stops.
+  static void Function() trackWork(Future<bool> Function() waiting) {
+    final key = Object();
+    _work[key] = waiting;
+    return () => _work.remove(key);
+  }
+
+  static Future<bool> workRemains() async {
+    for (final waiting in _work.values.toList()) {
+      try {
+        if (await waiting()) return true;
+      } catch (_) {
+        // A runtime that cannot answer does not hold the run open.
+      }
+    }
+    return false;
+  }
+
+  static DateTime? _asked;
+
+  /// Something was just saved on this phone: make sure the «when online»
+  /// job exists (at most once every few seconds). Without it a phone whose
+  /// app was killed while offline had nothing waiting for the network.
+  static void requestSoon() {
+    final last = _asked;
+    final now = DateTime.now();
+    if (last != null && now.difference(last) < const Duration(seconds: 5)) return;
+    _asked = now;
+    unawaited(request());
+  }
+
   static Future<void> init(Function dispatcher) async {
     if (kIsWeb || !(Platform.isAndroid || Platform.isIOS)) return;
     try {
@@ -211,14 +250,10 @@ abstract final class BackgroundSync {
   /// with [runEnded]); false when another run is alive.
   static Future<bool> runStarted(String engine) async {
     try {
+      // A run that was cut short leaves a fresh beat behind; the run asked
+      // to replace it must not give up because of it (owner 09-12).
+      if (await otherRunAlive(engine)) return false;
       final f = await _runFile();
-      if (await f.exists()) {
-        final age = DateTime.now().difference((await f.stat()).modified);
-        if (age < const Duration(seconds: 25) &&
-            (await f.readAsString()).trim() != engine) {
-          return false;
-        }
-      }
       await f.writeAsString(engine, flush: true);
       return true;
     } catch (_) {
@@ -241,14 +276,53 @@ abstract final class BackgroundSync {
     } catch (_) {}
   }
 
-  static Future<bool> appIsOnScreen() async {
+  /// The app's screens are open in another engine right now.
+  ///
+  /// Owner 09-12 (root cause): the beat file used to be believed for 30
+  /// seconds. An app closed (or killed) a moment before the internet came
+  /// back left a fresh file behind, so the run that the network started
+  /// said «the app is doing it» and ended — nothing left the phone until
+  /// the app was opened. A living app renews its beat every 10 seconds:
+  /// only a beat that MOVES while we watch counts.
+  static Future<bool> appIsOnScreen({
+    Duration watch = const Duration(seconds: 13),
+  }) async {
     try {
-      final f = await _beatFile();
-      if (!await f.exists()) return false;
-      final age = DateTime.now().difference((await f.stat()).modified);
-      return age < const Duration(seconds: 30);
+      return await _advances(await _beatFile(), const Duration(seconds: 30), watch);
     } catch (_) {
       return false;
     }
   }
+
+  /// Another background run is really working (its beat moves).
+  static Future<bool> otherRunAlive(
+    String engine, {
+    Duration watch = const Duration(seconds: 11),
+  }) async {
+    try {
+      final f = await _runFile();
+      if (!await f.exists()) return false;
+      if ((await f.readAsString()).trim() == engine) return false;
+      return await _advances(f, const Duration(seconds: 25), watch);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<bool> _advances(File f, Duration fresh, Duration watch) async {
+    if (!await f.exists()) return false;
+    final first = (await f.stat()).modified;
+    if (DateTime.now().difference(first) >= fresh) return false;
+    final until = DateTime.now().add(watch);
+    while (DateTime.now().isBefore(until)) {
+      await Future<void>.delayed(const Duration(seconds: 1));
+      if (!await f.exists()) return false;
+      if ((await f.stat()).modified.isAfter(first)) return true;
+    }
+    return false;
+  }
+
+  @visibleForTesting
+  static Future<bool> debugAdvances(File f, Duration fresh, Duration watch) =>
+      _advances(f, fresh, watch);
 }

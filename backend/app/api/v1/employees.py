@@ -745,6 +745,19 @@ async def respond_invitation(invitation_id: uuid.UUID, data: RespondBody,
         member.branch_ids = inv.branch_ids or '[]'
         member.permissions = json.dumps(perms)
         member.status = 'active'
+        # Owner 09-12: an employee linked again — what was recorded in their
+        # branches while they were not a member reaches their devices now
+        # (same path as a branch given back).
+        try:
+            from ...domain.services import business_relay as relay
+            async with db.begin_nested():
+                await relay.branches_granted(
+                    await db.connection(), org=inv.organization_id, user=user_id,
+                    branches=None if inv.branch_ids is None
+                    else set(json.loads(inv.branch_ids)))
+        except Exception:  # the relay tables may not exist yet
+            import logging
+            logging.getLogger(__name__).warning('relay_branches_granted_failed', exc_info=True)
     event = await _response_event(db, inv, accepted=True)
     await db.commit()
     if event:

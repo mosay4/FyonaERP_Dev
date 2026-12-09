@@ -10,6 +10,7 @@ import '../../../../core/theme/app_colors.dart';
 import '../../../branches/data/branch_scope.dart';
 import '../../../employees/presentation/providers/employee_providers.dart';
 import '../../../../shared/widgets/business_widgets.dart';
+import '../../../../core/utils/currency_formatter.dart';
 import '../../../sales/domain/sale_totals.dart' show parseMoney;
 import '../providers/returns_providers.dart';
 import '../../../core_business/presentation/providers/local_commerce_navigation.dart';
@@ -390,16 +391,18 @@ class _ReturnTile extends StatelessWidget {
               color: AppColors.textPrimary,
             ),
           ),
-          subtitle: Text(
+          subtitle: FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: AlignmentDirectional.centerStart,
+            child: Text(
             '$kindLabel${party.isNotEmpty ? ' • $party' : ''} • '
-            '${parseMoney(ret['total'])} $currency',
+            '${formatAmountProse(parseMoney(ret['total']), currency)}',
             maxLines: 1,
-            overflow: TextOverflow.ellipsis,
             style: TextStyle(
               fontFamily: 'Cairo',
               fontSize: R.fontSize(context, 12),
               color: AppColors.textSecondary,
-            ),
+            )),
           ),
           trailing: Icon(
             Icons.chevron_left_rounded,
