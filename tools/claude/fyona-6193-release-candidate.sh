@@ -3,9 +3,17 @@ set -euo pipefail
 umask 077
 arch="${1:?arm64 or x64}"
 proof="${2:?private evidence folder}"
-reference="${3:?APK from 1244}"
+reference="${3:?reference APK: ../reference-apk/FYONA-reference-rebuilt-d058a18-ARM64.apk}"
 test -d "$proof"
-test "$(sha256sum "$reference" | cut -d' ' -f1)" = 8a2aeeb41850364dd06a518d60dc6aa99364c77a7d493f3d123f8a00a7a60fda
+# The original reference (APK from Telegram 1244, 8a2aeeb4…) was deleted on
+# 08-12 by a disk clean-up; no copy existed anywhere. Owner 08-12g: rebuilt
+# from the approved baseline d058a18 (same manifest as 1244: no
+# RecognitionService entry, READ_MEDIA_* present, same signer d5cf41c2…).
+# Verified with the UNCHANGED contract below: 0812e (df70da08…, which passed
+# it against the original) passes against the rebuild; the 03-12 build with
+# the removed media permissions is rejected. Proof:
+# ../verification/ref-rebuild-d058a18/.
+test "$(sha256sum "$reference" | cut -d' ' -f1)" = be0bda961aea2832a0ea7ee6af2ce401ecf46c948d480fe4092053735c5a59d5
 export ANDROID_HOME=/opt/fyona/android-sdk ANDROID_SDK_ROOT=/opt/fyona/android-sdk
 export JAVA_HOME=/opt/fyona/java17 TMPDIR=/tmp/opencode
 export PATH="/opt/fyona/flutter/bin:$JAVA_HOME/bin:$ANDROID_HOME/platform-tools:$PATH"
