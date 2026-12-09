@@ -515,6 +515,11 @@ def main():
             if managed else [str(source)]
         ),
         "PYTHONDONTWRITEBYTECODE": "1",
+        # Recovery switch (08-12g): the write freeze, the switch hold and this
+        # server's identity must survive restarts (the service has a private
+        # /tmp). Kept in the persistent state folder.
+        **({"FYONA_WRITE_FREEZE_FILE": str(root / "write-freeze" / "write-freeze.json"),
+            "FYONA_WRITE_FREEZE_OWNER_CHECK": "1"} if persistent else {}),
         "AWS_EC2_METADATA_DISABLED": "true",
         "HTTPS_PROXY": "http://127.0.0.1:1",
         "HTTP_PROXY": "http://127.0.0.1:1",

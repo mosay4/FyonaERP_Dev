@@ -276,7 +276,15 @@ async def verify_ownership(session) -> dict:
 
 
 async def ownership_loop(session_factory) -> None:
-    """Retries until the check succeeded once; writes stay closed meanwhile."""
+    """Retries until the check succeeded once; writes stay closed meanwhile.
+
+    Only where the state survives restarts (a service state folder): with a
+    throw-away location the identity would change on every start and the
+    server would wrongly take itself for a restored copy."""
+    global _verified
+    if not _owner_check_required():
+        _verified = True
+        return
     delay = 2.0
     while not _verified:
         try:
