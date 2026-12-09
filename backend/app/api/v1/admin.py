@@ -4463,22 +4463,40 @@ class WriteFreezeRequest(BaseModel):
     # After a switch to the standby server: this server never writes again
     # until {"retired": false} (owner rollback). Auto-expiry does not apply.
     retired: Optional[bool] = None
+    # The freeze of a switch between servers (08-12g): no expiry, survives
+    # restarts; only {"frozen": false, "hold": false} lifts it.
+    hold: Optional[bool] = None
+    # Opening a server restored from another one: the instance id the OLD
+    # server reports as retired (GET there), or the owner's confirmation that
+    # the old server is gone for good.
+    retired_instance: Optional[str] = Field(default=None, max_length=64)
+    old_server_gone: bool = False
 
 
 @router.get("/admin/maintenance/write-freeze")
-async def get_write_freeze(_=Depends(require_admin_perm("maintenance", "read"))):
+async def get_write_freeze(_=Depends(require_admin_perm("maintenance", "read")),
+                           db: AsyncSession = Depends(get_db)):
     from ...core import write_freeze
-    return ok(write_freeze.state())
+    return ok(await write_freeze.describe(db))
 
 
 @router.post("/admin/maintenance/write-freeze")
 async def post_write_freeze(body: WriteFreezeRequest,
-                            _=Depends(require_admin_perm("maintenance", "update"))):
+                            _=Depends(require_admin_perm("maintenance", "update")),
+                            db: AsyncSession = Depends(get_db)):
     """Recovery Center (FYONA Control): freeze writes before the final backup
     of a switch, and retire this server after it (prompt 10, 08-12)."""
     from ...core import write_freeze
-    result = write_freeze.set_state(frozen=body.frozen, max_minutes=body.max_minutes,
-                                    retired=body.retired)
+    try:
+        result = await write_freeze.change(
+            db, frozen=body.frozen, max_minutes=body.max_minutes, retired=body.retired,
+            hold=body.hold, retired_instance=body.retired_instance,
+            old_server_gone=body.old_server_gone)
+    except write_freeze.OpenRefused as exc:
+        raise HTTPException(status_code=409, detail={
+            "code": "old_server_not_isolated",
+            "message": "السيرفر القديم لم يثبت إغلاقه بعد",
+            "owner": str(exc)})
     logger.warning("write_freeze_changed", extra={"state": result})
     return ok(result)
 

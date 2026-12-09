@@ -155,6 +155,11 @@ async def lifespan(app: FastAPI):
     setup_logging()
     logger.info("starting_up", app=settings.APP_NAME, version=settings.APP_VERSION)
     await init_db()
+    # Recovery switch (08-12g): writes stay closed until this server knows
+    # the database is its own (a database restored from another server stays
+    # on hold until the Recovery Center opens it).
+    from app.core import write_freeze as _write_freeze
+    _write_freeze.task = asyncio.create_task(_write_freeze.ownership_loop(async_session_factory))
     initialize_firebase()
     try:
         async with async_session_factory() as session:
