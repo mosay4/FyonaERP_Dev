@@ -124,6 +124,11 @@ async def push(body: PushBody, user_id: UUID = Depends(get_current_user_uuid),
             title=body.notify.title, message=body.notify.message,
             route=body.notify.route,
         )
+    if not result["duplicate"]:
+        # Owner 09-12: the linked party's phone fetches the copy now, app
+        # closed or not (with a notification above, or silently).
+        from app.core import sync_wake
+        sync_wake.wake(result["recipients"])
     return ok({"id": result["id"]})
 
 

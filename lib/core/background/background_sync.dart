@@ -81,10 +81,28 @@ abstract final class BackgroundSync {
     } catch (_) {}
   }
 
+  /// Owner 09-12: a push arrived with the app closed (a message, a debt, or
+  /// the silent «sync now» the relay sends when another phone recorded
+  /// something for this account). Android starts the sync run at once — the
+  /// waiting changes are on the phone before the app is opened.
+  /// Called from the push's own background engine.
+  static Future<void> requestFromPush(Function dispatcher) async {
+    if (kIsWeb || !Platform.isAndroid) return;
+    try {
+      // Only (re)records the entry point; the app registered it before.
+      await Workmanager().initialize(dispatcher);
+      _ready = true;
+    } catch (_) {}
+    await request();
+  }
+
   /// Something is waiting on this phone: send it the moment a network is
   /// available, whether the app is open, in the background or closed.
   static Future<void> request() async {
-    if (!_ready) return;
+    // A background engine exists only because the app initialised the
+    // work manager earlier: it may ask too.
+    if (kIsWeb || !(Platform.isAndroid || Platform.isIOS)) return;
+    if (!_ready && appIsolate) return;
     try {
       if (Platform.isIOS) {
         await Workmanager().registerProcessingTask(
@@ -143,6 +161,49 @@ abstract final class BackgroundSync {
         .then((_) {}, onError: (Object _) {});
     unawaited(beat());
     _beat = Timer.periodic(const Duration(seconds: 10), (_) => beat());
+  }
+
+  // ── One background run at a time ─────────────────────────────────────────
+  // «When online», the 15-minute job and a push can each start a run in an
+  // engine of its own; two of them must never work on the same ledger.
+
+  static Future<File> _runFile() async {
+    final dir = await getApplicationSupportDirectory();
+    return File('${dir.path}/background_run.beat');
+  }
+
+  /// True when this engine now holds the run (renew with [runBeat], end
+  /// with [runEnded]); false when another run is alive.
+  static Future<bool> runStarted(String engine) async {
+    try {
+      final f = await _runFile();
+      if (await f.exists()) {
+        final age = DateTime.now().difference((await f.stat()).modified);
+        if (age < const Duration(seconds: 25) &&
+            (await f.readAsString()).trim() != engine) {
+          return false;
+        }
+      }
+      await f.writeAsString(engine, flush: true);
+      return true;
+    } catch (_) {
+      return true;
+    }
+  }
+
+  static Future<void> runBeat(String engine) async {
+    try {
+      await (await _runFile()).writeAsString(engine, flush: true);
+    } catch (_) {}
+  }
+
+  static Future<void> runEnded(String engine) async {
+    try {
+      final f = await _runFile();
+      if (await f.exists() && (await f.readAsString()).trim() == engine) {
+        await f.delete();
+      }
+    } catch (_) {}
   }
 
   static Future<bool> appIsOnScreen() async {

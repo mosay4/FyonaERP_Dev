@@ -13,6 +13,7 @@ import '../../../branches/data/branch_pictures.dart';
 import '../../data/employee_permissions.dart';
 import '../providers/employee_providers.dart';
 import '../widgets/employee_avatar.dart';
+import '../widgets/employee_link_badge.dart';
 import 'employee_salary_page.dart';
 import 'employee_debts_page.dart';
 import 'employee_link_page.dart';
@@ -217,47 +218,13 @@ class EmployeeDetailPage extends ConsumerWidget {
                     Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 3,
-                          ),
-                          decoration: BoxDecoration(
-                            color: Colors.white.withAlpha(30),
-                            borderRadius: BorderRadius.circular(8),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              if (e['status'] == 'linked')
-                                Container(
-                                  width: 7,
-                                  height: 7,
-                                  decoration: BoxDecoration(
-                                    color: e['online'] == true
-                                        ? const Color(0xFF7CFF9B)
-                                        : const Color(0xFFFF8A8A),
-                                    shape: BoxShape.circle,
-                                  ),
-                                ),
-                              if (e['status'] == 'linked')
-                                const SizedBox(width: 4),
-                              Text(
-                                e['status'] == 'linked'
-                                    ? (e['online'] == true
-                                          ? 'مربوط • متصل الآن'
-                                          : 'مربوط • غير متصل')
-                                    : 'مو مرتبط بحساب',
-                                style: const TextStyle(
-                                  fontFamily: 'Cairo',
-                                  fontSize: 10,
-                                  color: Colors.white,
-                                ),
-                              ),
-                            ],
-                          ),
+                        // Owner 09-12: only the link state (no presence).
+                        EmployeeLinkBadge(
+                          state: employeeLinkState(e),
+                          onDark: true,
                         ),
-                        if (e['status'] != 'linked' && !BranchScope.readOnly) ...[
+                        if (employeeLinkState(e) == EmployeeLinkState.unlinked &&
+                            !BranchScope.readOnly) ...[
                           const SizedBox(width: 8),
                           OutlinedButton(
                             onPressed: () async {

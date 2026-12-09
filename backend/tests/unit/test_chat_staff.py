@@ -131,3 +131,35 @@ async def test_chat_permission_is_per_branch(db):
     member.per_branch = json.dumps({str(a): FULL, str(b): FULL})
     await db.commit()
     assert await cs._is_staff(db, link, staff)
+
+
+@pytest.mark.asyncio
+async def test_employee_who_is_also_the_linked_customer_chats_for_the_business(db):
+    """Owner 09-12: the employee's own account was the linked customer — the
+    chat opened from the store answered 403 («حدث خطأ غير متوقع»)."""
+    owner, person, org = uuid4(), uuid4(), uuid4()
+    link = MerchantLink(merchant_org_id=org, party_kind="customer", party_id=uuid4(),
+                        status="accepted", invited_by=owner, external_user_id=person)
+    db.add(link)
+    db.add(BranchMember(organization_id=org, user_id=person, branch_ids="[]",
+                        permissions=json.dumps(FULL), status="active"))
+    await db.commit()
+    info = await cs.conversation_info(db, person, link.id, side="merchant")
+    assert info["side"] == "merchant" and info["is_merchant"]
+    sent = await cs.send_message(db, person, link.id, side="merchant", kind="text", text="من المتجر")
+    await db.commit()
+    assert sent["recipient_user_id"] == str(person)
+    # In the Personal section the same account is still the customer.
+    assert (await cs.conversation_info(db, person, link.id))["side"] == "personal"
+    seen = await cs.list_messages(db, person, link.id, side="personal")
+    assert [(m["text"], m["mine"]) for m in seen["messages"]] == [("من المتجر", False)]
+    store = await cs.list_messages(db, person, link.id, side="merchant")
+    assert store["messages"][0]["mine"] is True
+    # Without the chat permission the business side stays closed to them.
+    member = (await db.execute(
+        cs.select(BranchMember).where(BranchMember.user_id == person))).scalar_one()
+    member.permissions = json.dumps({**FULL, "chat": False})
+    await db.commit()
+    with pytest.raises(ValueError):
+        await cs.conversation_info(db, person, link.id, side="merchant")
+    assert (await cs.conversation_info(db, person, link.id))["side"] == "personal"

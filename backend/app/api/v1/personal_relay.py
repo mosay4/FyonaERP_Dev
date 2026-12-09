@@ -99,6 +99,10 @@ async def push(body: PushBody, user_id: UUID = Depends(get_current_user_uuid),
         raise _invalid() from exc
     await db.commit()
     await relay_wake.notify(relay_wake.personal_key(user_id))
+    if body.items:
+        # The account's other phones fetch it now, app closed or not.
+        from app.core import sync_wake
+        sync_wake.wake([user_id])
     return ok({"items": data})
 
 

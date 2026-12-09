@@ -25,6 +25,7 @@ import 'package:video_player/video_player.dart';
 import '../../../../core/config/app_config.dart';
 import '../../../../core/localization/app_localizations.dart';
 import '../../../../core/network/dio_provider.dart';
+import '../../../../core/network/session_timeout_provider.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../shared/widgets/secure_image.dart';
 import '../../../../shared/widgets/styled_snack.dart';
@@ -332,11 +333,26 @@ class _ChatPageState extends ConsumerState<ChatPage>
       }
     }
     setState(() => _highlightId = id);
-    Future.delayed(const Duration(seconds: 2), () {
+    unawaited(() async {
+      // Owner 09-12: opened from a notification with the app closed, the
+      // app lock (PIN / fingerprint) covers the conversation first — the
+      // mark waits for the unlock, so the user really sees which message.
+      while (mounted && _appLocked()) {
+        await Future<void>.delayed(const Duration(milliseconds: 400));
+      }
+      await Future<void>.delayed(const Duration(seconds: 2));
       if (mounted && _highlightId == id) {
         setState(() => _highlightId = null);
       }
-    });
+    }());
+  }
+
+  bool _appLocked() {
+    try {
+      return ref.read(sessionTimeoutProvider).locked;
+    } catch (_) {
+      return false;
+    }
   }
 
   Future<void> _load({
@@ -728,8 +744,58 @@ class _ChatPageState extends ConsumerState<ChatPage>
       caption: caption,
       replyToId: _replyTo?['id'],
       durationMs: durationMs,
+      notBefore: _afterShown(),
     );
     if (mounted) setState(() => _replyTo = null);
+  }
+
+  /// Just after the newest message shown (µs): what is written now sits
+  /// below it even when this phone's clock is behind the server's.
+  int? _afterShown() {
+    if (_messages.isEmpty) return null;
+    final at = ChatTimeline.at(_messages.last);
+    return at == ChatTimeline.at(const {}) ? null : at + 1000;
+  }
+
+  List<Map<String, dynamic>>? _rowsCache;
+  int _rowsStamp = -1;
+
+  /// The rows of one frame are computed once (the list builder asks per row).
+  List<Map<String, dynamic>> _shownRows(List<Map<String, dynamic>> pending) {
+    final stamp = Object.hash(
+      _messages.length,
+      _messages.isEmpty ? null : identityHashCode(_messages.last),
+      _messages.isEmpty ? null : identityHashCode(_messages.first),
+      pending.length,
+      Object.hashAll(pending.map(identityHashCode)),
+    );
+    final cached = _rowsCache;
+    if (cached != null && stamp == _rowsStamp) return cached;
+    _rowsStamp = stamp;
+    return _rowsCache = _rows(pending);
+  }
+
+  /// Owner 09-12: attachments still on their way sit in the conversation at
+  /// the time they were written (newest first), not all at the bottom.
+  List<Map<String, dynamic>> _rows(List<Map<String, dynamic>> pending) {
+    if (pending.isEmpty) return _messages.reversed.toList(growable: false);
+    final rows = <Map<String, dynamic>>[..._messages, ...pending];
+    int at(Map<String, dynamic> row) {
+      final t = ChatTimeline.at(row);
+      // An attachment without a time (older build) stays the newest.
+      return row['pending_upload'] == true && t == ChatTimeline.at(const {})
+          ? 0x7fffffffffffffff
+          : t;
+    }
+    final order = Map<Map<String, dynamic>, int>.identity();
+    for (var i = 0; i < rows.length; i++) {
+      order[rows[i]] = i;
+    }
+    rows.sort((a, b) {
+      final t = at(a).compareTo(at(b));
+      return t != 0 ? t : order[a]!.compareTo(order[b]!);
+    });
+    return rows.reversed.toList(growable: false);
   }
 
   Future<void> _pickCameraImage() async {
@@ -1005,6 +1071,7 @@ class _ChatPageState extends ConsumerState<ChatPage>
       items: items,
       caption: caption,
       replyToId: _replyTo?['id'],
+      notBefore: _afterShown(),
     );
     if (mounted) setState(() => _replyTo = null);
   }
@@ -2171,6 +2238,7 @@ class _ChatPageState extends ConsumerState<ChatPage>
                                   _messages.length +
                                   (_hasOlder ? 1 : 0),
                               itemBuilder: (_, i) {
+                                final rows = _shownRows(_pending);
                                 if (i < _outbox.length) {
                                   final message =
                                       _outbox[_outbox.length - 1 - i];
@@ -2208,19 +2276,16 @@ class _ChatPageState extends ConsumerState<ChatPage>
                                   );
                                 }
                                 i -= _outbox.length;
-                                if (i < _pending.length) {
-                                  return _pendingBubble(_pending[i]);
-                                }
-                                if (i == _pending.length + _messages.length) {
+                                if (i >= rows.length) {
                                   return TextButton(
                                     onPressed: _loadOlder,
                                     child: const Icon(Icons.expand_less),
                                   );
                                 }
-                                final m =
-                                    _messages[_messages.length -
-                                        1 -
-                                        (i - _pending.length)];
+                                final m = rows[i];
+                                if (m['pending_upload'] == true) {
+                                  return _pendingBubble(m);
+                                }
                                 if (_visible &&
                                     _timeline.rendered('${m['id']}')) {
                                   WidgetsBinding.instance.addPostFrameCallback((
@@ -2249,7 +2314,9 @@ class _ChatPageState extends ConsumerState<ChatPage>
                                     child: _ChatBubble(
                                       key: ValueKey('${m['id']}'),
                                       message: m,
-                                      animate: i == _pending.length,
+                                      animate:
+                                          _messages.isNotEmpty &&
+                                          identical(m, _messages.last),
                                       highlight:
                                           _highlightId != null &&
                                           m['id'] == _highlightId,
@@ -2478,6 +2545,15 @@ class _ChatPageState extends ConsumerState<ChatPage>
           overflow: TextOverflow.ellipsis,
           style: const TextStyle(color: Colors.red),
         ),
+        subtitle: DateTime.tryParse('${p['created_at'] ?? ''}') == null
+            ? null
+            : Text(
+                formatClock(
+                  DateTime.parse('${p['created_at']}').toLocal(),
+                  context: context,
+                ),
+                style: const TextStyle(fontSize: 10, color: Colors.red),
+              ),
         leading: IconButton(
           key: ValueKey('dismiss-upload-${p['id']}'),
           icon: const Icon(Icons.close, color: Colors.red),
@@ -2498,7 +2574,14 @@ class _ChatPageState extends ConsumerState<ChatPage>
     final isVoice = kind == 'voice';
     final isVideo = kind == 'video';
     final isAlbum = kind == 'album';
-    final status = p['compressing'] == true ? 'جارٍ الضغط…' : 'جارٍ الإرسال…';
+    // Owner 09-12: the time it was written shows while it is on its way
+    // (offline too), like every other message.
+    final written = DateTime.tryParse('${p['created_at'] ?? ''}');
+    final clock = written == null
+        ? ''
+        : '${formatClock(written.toLocal(), context: context)} • ';
+    final status =
+        '$clock${p['compressing'] == true ? 'جارٍ الضغط…' : 'جارٍ الإرسال…'}';
     final circle = SizedBox(
       width: 34,
       height: 34,

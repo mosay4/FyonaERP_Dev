@@ -168,7 +168,14 @@ void main() {
     expect(manager.pending('L1'), isEmpty);
   });
 
-  test('an attachment another engine is sending right now is left alone', () async {
+  Future<void> slow(Duration _) =>
+      Future<void>.delayed(const Duration(milliseconds: 10));
+
+  Future<void> heldBy(String engine, String id) =>
+      File('${dir.path}/$id.live').writeAsString(engine, flush: true);
+
+  test('an attachment another engine is sending shows here and is taken over '
+      'when that engine stops', () async {
     await ChatBackgroundUpload.enqueueSingle(
       linkId: 'L1',
       side: 'personal',
@@ -177,12 +184,176 @@ void main() {
       bytes: Uint8List.fromList([7]),
       fileName: 'p.jpg',
     );
+    await heldBy('the-background-run', 'up-2');
     final api = _Api();
-    final manager = ChatUploadManager(wait: (_) async {});
-    expect(await manager.restore(api), 0); // fresh «sending now» mark
-    await _age(dir);
+    final manager = ChatUploadManager(wait: slow);
+    // Owner 09-12: it used to be hidden (the bubbles «vanished»).
     expect(await manager.restore(api), 1);
     await _settle();
+    expect(manager.pending('L1').single['id'], 'up-2');
+    expect(api.sent, isEmpty); // never sent twice
+    expect(manager.hasWork, isTrue);
+    await _age(dir); // that engine stopped
+    await _settle();
     expect(api.sent, ['up-2']);
+    expect(manager.pending('L1'), isEmpty);
   });
+
+  test('an attachment the other engine delivered leaves the conversation',
+      () async {
+    await ChatBackgroundUpload.enqueueSingle(
+      linkId: 'L1',
+      side: 'personal',
+      kind: 'image',
+      id: 'up-3',
+      bytes: Uint8List.fromList([7]),
+      fileName: 'p.jpg',
+    );
+    await heldBy('the-background-run', 'up-3');
+    final api = _Api();
+    final manager = ChatUploadManager(wait: slow);
+    final refreshed = <String>[];
+    final sub = manager.accepted.listen((e) => refreshed.add(e.linkId));
+    await manager.restore(api);
+    await _settle();
+    expect(manager.pending('L1'), hasLength(1));
+    await ChatBackgroundUpload.remove('up-3'); // accepted over there
+    await _settle();
+    expect(manager.pending('L1'), isEmpty);
+    expect(manager.hasWork, isFalse);
+    expect(api.sent, isEmpty);
+    expect(refreshed, ['L1']);
+    await sub.cancel();
+  });
+
+  test('waiting for the internet holds nothing: the background run takes it '
+      '(owner 09-12: media left only when the app was opened)', () async {
+    final app = _Api()..online = false;
+    final nextTry = Completer<void>(); // the app's wait before its next try
+    final appEngine = ChatUploadManager(wait: (_) => nextTry.future);
+    appEngine.enqueueSingle(
+      api: app,
+      linkId: 'L1',
+      side: 'personal',
+      kind: 'image',
+      bytes: Uint8List.fromList([1, 2, 3]),
+      fileName: 'p.jpg',
+    );
+    await _settle();
+    final id = '${appEngine.pending('L1').single['id']}';
+    expect(appEngine.pending('L1').single['waiting'], isTrue);
+    // The app keeps waiting offline; its attachment is NOT marked «being
+    // sent», so another engine with a network sends it.
+    expect(
+      await ChatBackgroundUpload.saved(),
+      [isNot(containsPair('sending_elsewhere', true))],
+    );
+    final mine = ChatBackgroundUpload.engine;
+    ChatBackgroundUpload.engine = 'the-background-run';
+    try {
+      expect(await ChatBackgroundUpload.claim(id), ChatUploadClaim.mine);
+      await ChatBackgroundUpload.remove(id); // delivered by that run
+    } finally {
+      ChatBackgroundUpload.engine = mine;
+    }
+    app.online = true;
+    nextTry.complete();
+    await _settle();
+    expect(app.sent, isEmpty); // the app never sends it a second time
+    expect(appEngine.pending('L1'), isEmpty);
+  });
+
+  test('attachments are delivered in the order they were written', () async {
+    final api = _OrderedApi();
+    final manager = ChatUploadManager(persist: false, wait: slow);
+    for (final name in ['first.mp4', 'second.jpg', 'third.pdf']) {
+      manager.enqueueSingle(
+        api: api,
+        linkId: 'L1',
+        side: 'personal',
+        kind: 'file',
+        bytes: Uint8List.fromList([1]),
+        fileName: name,
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 2));
+    }
+    // The big first one finishes uploading last.
+    api.release('third.pdf');
+    api.release('second.jpg');
+    await _settle();
+    expect(api.delivered, isEmpty);
+    api.release('first.mp4');
+    await _settle();
+    expect(api.delivered, ['first.mp4', 'second.jpg', 'third.pdf']);
+    expect(manager.pending('L1'), isEmpty);
+  });
+
+  test('a pending attachment carries the time it was written', () async {
+    final api = _Api()..online = false;
+    final manager = ChatUploadManager(persist: false, wait: slow);
+    final before = DateTime.now().toUtc();
+    manager.enqueueSingle(
+      api: api,
+      linkId: 'L1',
+      side: 'personal',
+      kind: 'image',
+      bytes: Uint8List.fromList([1]),
+      fileName: 'p.jpg',
+      notBefore: before.add(const Duration(hours: 1)).microsecondsSinceEpoch,
+    );
+    final item = manager.pending('L1').single;
+    expect(item['pending_upload'], isTrue);
+    // Never above what the conversation shows (a phone clock that is behind).
+    expect(
+      DateTime.parse('${item['created_at']}'),
+      before.add(const Duration(hours: 1)),
+    );
+    manager.cancel('L1', '${item['id']}');
+  });
+
+  test('the upload notice number is the same in every run', () {
+    expect(ChatUploadManager.notificationId('up-1796816707277-4521'), 1603854800);
+  });
+}
+
+class _OrderedApi extends _Api {
+  final _gates = <String, Completer<void>>{};
+  final delivered = <String?>[];
+
+  void release(String name) =>
+      _gates.putIfAbsent(name, Completer<void>.new).complete();
+
+  @override
+  Future<Map<String, String>> uploadChatMedia(
+    String linkId,
+    List<int> bytes,
+    String filename,
+    String mime, {
+    String? path,
+    CancelToken? cancelToken,
+    void Function(int, int)? onProgress,
+  }) async {
+    await _gates.putIfAbsent(filename, Completer<void>.new).future;
+    return {'url': 'fyc:$filename', 'thumbnail': ''};
+  }
+
+  @override
+  Future<Map<String, dynamic>> sendChat(
+    String linkId, {
+    required String kind,
+    String? side,
+    String? text,
+    String? mediaPath,
+    String? fileName,
+    String? invoiceId,
+    String? replyToId,
+    int? durationMs,
+    List<Map<String, dynamic>>? media,
+    String? clientId,
+  }) async {
+    delivered.add(fileName);
+    return {
+      'message': {'id': 'srv-$clientId', 'client_id': clientId, 'kind': kind},
+    };
+  }
 }

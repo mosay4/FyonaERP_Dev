@@ -15,6 +15,7 @@ import '../../features/core_business/presentation/providers/business_cash_relay_
 import '../../features/core_business/presentation/providers/business_party_sharing_provider.dart';
 import '../../features/core_business/presentation/providers/business_sync_provider.dart';
 import '../../features/employees/presentation/providers/employee_device_finance_provider.dart';
+import '../../features/personal/data/chat_background_upload.dart';
 import '../../features/personal/data/chat_upload_manager.dart';
 import '../../features/personal/data/merchant_api.dart';
 import '../../features/personal/data/peer_store.dart';
@@ -90,6 +91,22 @@ abstract final class BackgroundSyncRunner {
   /// with the account saved on this device (never signs anyone out).
   static Future<bool> _headless() async {
     if (await BackgroundSync.appIsOnScreen()) return true;
+    // Another background run is already doing this work.
+    final engine = ChatBackgroundUpload.engine;
+    if (!await BackgroundSync.runStarted(engine)) return true;
+    final beat = Timer.periodic(
+      const Duration(seconds: 8),
+      (_) => unawaited(BackgroundSync.runBeat(engine)),
+    );
+    try {
+      return await _headlessRun();
+    } finally {
+      beat.cancel();
+      await BackgroundSync.runEnded(engine);
+    }
+  }
+
+  static Future<bool> _headlessRun() async {
     try {
       final sp = await SharedPreferences.getInstance();
       final saved = sp.getString('server_base_url');

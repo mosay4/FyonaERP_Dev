@@ -453,6 +453,55 @@ def send_data_push(tokens: list[str], *, data: dict) -> dict:
     return result
 
 
+def _wake_message(token: str):
+    """A data-only push that starts the app's background sync: delivered at
+    once to a closed Android app (high priority) and, on iPhone, as a
+    background push (content-available; iOS decides when to run it)."""
+    from firebase_admin import messaging
+
+    return messaging.Message(
+        token=token,
+        data={"type": "sync_wake"},
+        android=messaging.AndroidConfig(priority="high", ttl=600,
+                                        collapse_key="sync_wake"),
+        apns=messaging.APNSConfig(
+            headers={"apns-push-type": "background", "apns-priority": "5",
+                     "apns-collapse-id": "sync_wake"},
+            payload=messaging.APNSPayload(aps=messaging.Aps(content_available=True)),
+        ),
+    )
+
+
+def send_wake_push(tokens: list[str]) -> dict:
+    """Silent «sync now» (see app.core.sync_wake). Best effort; never raises."""
+    result: dict = {"sent": 0, "failed": 0, "invalid_tokens": []}
+    if not tokens or not is_enabled():
+        return result
+    try:
+        initialize_firebase()
+        from firebase_admin import messaging
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("fcm_wake_init_failed", error=str(exc), at=_utc_ts())
+        result["failed"] = len(tokens)
+        return result
+    for batch in _chunk_tokens(list(dict.fromkeys(tokens)), FCM_BATCH_LIMIT):
+        try:
+            resp = messaging.send_each([_wake_message(t) for t in batch])
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("fcm_wake_send_failed", error=type(exc).__name__,
+                           count=len(batch), at=_utc_ts())
+            result["failed"] += len(batch)
+            continue
+        result["sent"] += getattr(resp, "success_count", 0)
+        result["failed"] += getattr(resp, "failure_count", 0)
+        try:
+            result["invalid_tokens"].extend(
+                classify_invalid_tokens(batch, getattr(resp, "responses", [])))
+        except Exception:  # noqa: BLE001
+            pass
+    return result
+
+
 async def deactivate_tokens(db: AsyncSession, tokens: list[str]) -> int:
     """Mark dead FCM tokens inactive (``is_active=False``).
 

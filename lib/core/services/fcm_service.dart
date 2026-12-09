@@ -16,6 +16,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fyona_flutter/core/di/providers.dart';
 import 'package:fyona_flutter/core/localization/app_localizations.dart';
 import 'package:fyona_flutter/core/network/api_endpoints.dart';
+import 'package:fyona_flutter/core/background/background_sync.dart';
 import 'package:fyona_flutter/core/router/route_names.dart';
 import 'package:fyona_flutter/core/router/shell_keys.dart';
 import 'package:fyona_flutter/shared/services/notification_router.dart';
@@ -195,6 +196,8 @@ class FcmService {
         // A debt/section/chat from a linked party: fetch the sealed copy
         // now instead of waiting for the next relay tick.
         PeerRelayWake.poke();
+        // Every sync runtime looks now (another phone recorded something).
+        BackgroundSync.wake.value++;
         _showForeground(message);
       });
       // Tapped while app was in background.

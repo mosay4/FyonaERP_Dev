@@ -17,7 +17,7 @@ from app.api.deps import (
     get_current_user_uuid,
 )
 from app.core.database import get_db
-from app.core import relay_wake, schema_once
+from app.core import relay_wake, schema_once, sync_wake
 from app.domain.services import business_relay as relay
 
 router = APIRouter()
@@ -125,6 +125,18 @@ async def push(body: PushBody, org_id: str = Depends(get_current_org_id),
         raise HTTPException(422, "حمولة غير صالحة") from exc
     await db.commit()
     await relay_wake.notify(relay_wake.business_key(org_id))
+    if body.items:
+        # Owner 09-12: the store's other phones (the owner's devices, the
+        # employees) fetch it now, app closed or not.
+        try:
+            others = (await conn.execute(text(
+                "SELECT DISTINCT user_id FROM business_relay_replicas "
+                "WHERE organization_id = :o AND retired = false AND id <> :r"),
+                {"o": UUID(org_id), "r": body.replica_id})).scalars().all()
+            await db.commit()
+            sync_wake.wake(others)
+        except Exception:  # never fails the push: the operations are stored
+            await db.rollback()
     notices = [(item.id, item.notice) for item in body.items if item.notice]
     if notices:
         try:

@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
@@ -16,8 +17,28 @@ import '../../../core/background/background_sync.dart';
 /// restart and sends them — in the app, or in the background sync with the
 /// app closed (see [BackgroundSync]). No sign-in token is ever written here:
 /// the sender uses the account's current session.
+/// Who sends a saved attachment right now.
+enum ChatUploadClaim {
+  /// This engine holds it: send.
+  mine,
+
+  /// Another engine (the app ↔ the background run) is sending it.
+  elsewhere,
+
+  /// Already accepted by the server (or cancelled) in another engine.
+  done,
+}
+
 class ChatBackgroundUpload {
   static Directory? debugDirectory;
+
+  /// This engine's name on the leases it holds. The app and a background
+  /// run are two engines of the same process: each has its own.
+  static String engine =
+      '$pid-${DateTime.now().microsecondsSinceEpoch}-${Random().nextInt(1 << 30)}';
+
+  /// A lease not renewed for this long is free (its engine stopped).
+  static const leaseLength = Duration(seconds: 20);
 
   static Future<Directory> _dir() async {
     final fixed = debugDirectory;
@@ -60,7 +81,8 @@ class ChatBackgroundUpload {
     await tmp.rename(file.path);
   }
 
-  static Future<void> enqueueSingle({
+  /// True when the attachment is saved on the device (survives a restart).
+  static Future<bool> enqueueSingle({
     required String linkId,
     required String side,
     required String kind,
@@ -71,10 +93,11 @@ class ChatBackgroundUpload {
     String? caption,
     String? replyToId,
     int? durationMs,
+    String? createdAt,
   }) async {
     try {
       final stored = await _copy(path, id, 0, fileName, bytes);
-      if (stored == null) return;
+      if (stored == null) return false;
       await _write(id, {
         'id': id,
         'type': 'single',
@@ -86,20 +109,23 @@ class ChatBackgroundUpload {
         'caption': caption,
         'reply_to_id': replyToId,
         'duration_ms': durationMs,
-        'created_at': DateTime.now().toUtc().toIso8601String(),
+        'created_at': createdAt ?? DateTime.now().toUtc().toIso8601String(),
       });
-      await touch(id);
       await BackgroundSync.request();
-    } catch (_) {}
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
-  static Future<void> enqueueAlbum({
+  static Future<bool> enqueueAlbum({
     required String linkId,
     required String side,
     required String id,
     required List<Map<String, dynamic>> items,
     String? caption,
     String? replyToId,
+    String? createdAt,
   }) async {
     try {
       final stored = <Map<String, dynamic>>[];
@@ -119,7 +145,7 @@ class ChatBackgroundUpload {
           'kind': '${it['kind']}',
         });
       }
-      if (stored.isEmpty) return;
+      if (stored.isEmpty) return false;
       await _write(id, {
         'id': id,
         'type': 'album',
@@ -129,19 +155,70 @@ class ChatBackgroundUpload {
         'media': stored,
         'caption': caption,
         'reply_to_id': replyToId,
-        'created_at': DateTime.now().toUtc().toIso8601String(),
+        'created_at': createdAt ?? DateTime.now().toUtc().toIso8601String(),
       });
-      await touch(id);
       await BackgroundSync.request();
-    } catch (_) {}
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
-  /// «This job is being sent right now» (refreshed every few seconds by the
-  /// sender): another engine (app ↔ background sync) leaves it alone.
+  /// «This job is being sent right now by this engine» (renewed every few
+  /// seconds while it really is being sent): the other engine leaves it.
   static Future<void> touch(String id) async {
     try {
       final d = await _dir();
-      await File('${d.path}/$id.live').writeAsString('1', flush: true);
+      await File('${d.path}/$id.live').writeAsString(engine, flush: true);
+    } catch (_) {}
+  }
+
+  /// Owner 09-12: attachments written offline left only when the app was
+  /// opened. The app kept every WAITING attachment marked «being sent», so
+  /// the background run skipped them all (texts and invoices went, pictures
+  /// and files stayed). Now an attachment is held only while it is really
+  /// being sent; before each try the sender asks who holds it.
+  static Future<ChatUploadClaim> claim(String id, {bool saved = true}) async {
+    try {
+      final d = await _dir();
+      if (await File('${d.path}/$id.done').exists()) return ChatUploadClaim.done;
+      // A saved attachment whose file is gone was finished and tidied up.
+      if (saved && !await File('${d.path}/$id.json').exists()) {
+        return ChatUploadClaim.done;
+      }
+      final live = File('${d.path}/$id.live');
+      if (await _heldElsewhere(live)) return ChatUploadClaim.elsewhere;
+      await live.writeAsString(engine, flush: true);
+      // Two engines asking in the same instant: the last writer holds it.
+      await Future<void>.delayed(const Duration(milliseconds: 120));
+      if (await _heldElsewhere(live)) return ChatUploadClaim.elsewhere;
+      if (await File('${d.path}/$id.done').exists()) return ChatUploadClaim.done;
+      return ChatUploadClaim.mine;
+    } catch (_) {
+      return ChatUploadClaim.mine;
+    }
+  }
+
+  static Future<bool> _heldElsewhere(File live) async {
+    try {
+      if (!await live.exists()) return false;
+      final age = DateTime.now().difference((await live.stat()).modified);
+      if (age >= leaseLength) return false;
+      return (await live.readAsString()).trim() != engine;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Waiting (no internet): the attachment is free for whichever engine has
+  /// the network first.
+  static Future<void> release(String id) async {
+    try {
+      final d = await _dir();
+      final live = File('${d.path}/$id.live');
+      if (await live.exists() && (await live.readAsString()).trim() == engine) {
+        await live.delete();
+      }
     } catch (_) {}
   }
 
@@ -221,12 +298,8 @@ class ChatBackgroundUpload {
             '${job['link_id'] ?? ''}'.isEmpty) {
           continue;
         }
-        final live = File('$base.live');
-        if (await live.exists()) {
-          final age = DateTime.now().difference((await live.stat()).modified);
-          if (age < const Duration(seconds: 20)) {
-            job['sending_elsewhere'] = true;
-          }
+        if (await _heldElsewhere(File('$base.live'))) {
+          job['sending_elsewhere'] = true;
         }
         out.add(job);
       }

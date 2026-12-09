@@ -9,6 +9,7 @@ import '../../data/employee_api.dart';
 import '../providers/employee_providers.dart';
 
 import '../widgets/employee_avatar.dart';
+import '../widgets/employee_link_badge.dart';
 import 'employee_link_page.dart';
 import '../../../core_business/presentation/widgets/business_online_gate.dart';
 import '../../../branches/data/branch_scope.dart';
@@ -151,8 +152,6 @@ class _EmployeesPageState extends ConsumerState<EmployeesPage> {
               separatorBuilder: (_, _) => const SizedBox(height: 10),
               itemBuilder: (_, i) {
                 final e = employees[i];
-                final linked = e['status'] == 'linked';
-                final online = e['online'] == true;
 
                 final salary = num.tryParse('${e['salary'] ?? 0}') ?? 0;
                 final phone = '${e['phone'] ?? ''}';
@@ -201,50 +200,6 @@ class _EmployeesPageState extends ConsumerState<EmployeesPage> {
                                         ),
                                       ),
                                     ),
-                                    if (linked)
-                                      Container(
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 6,
-                                          vertical: 2,
-                                        ),
-                                        decoration: BoxDecoration(
-                                          color:
-                                              (online
-                                                      ? AppColors.success
-                                                      : AppColors.danger)
-                                                  .withAlpha(18),
-                                          borderRadius: BorderRadius.circular(
-                                            20,
-                                          ),
-                                        ),
-                                        child: Row(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            Container(
-                                              width: 6,
-                                              height: 6,
-                                              decoration: BoxDecoration(
-                                                color: online
-                                                    ? AppColors.success
-                                                    : AppColors.danger,
-                                                shape: BoxShape.circle,
-                                              ),
-                                            ),
-                                            const SizedBox(width: 4),
-                                            Text(
-                                              online ? 'متصل الآن' : 'غير متصل',
-                                              style: TextStyle(
-                                                fontFamily: 'Cairo',
-                                                fontSize: 8.5,
-                                                fontWeight: FontWeight.w700,
-                                                color: online
-                                                    ? AppColors.success
-                                                    : AppColors.danger,
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
                                   ],
                                 ),
                                 if (phone.isNotEmpty) ...[
@@ -309,12 +264,12 @@ class _EmployeesPageState extends ConsumerState<EmployeesPage> {
                                   ),
                                 ],
                                 const SizedBox(height: 6),
-                                // Owner 07-12: every employment request shows
-                                // its state — linked, waiting, or refused
-                                // (with «إعادة الدعوة»).
+                                // Owner 09-12: only the link state shows —
+                                // green linked, yellow waiting, red not
+                                // linked (a refusal is a notification and
+                                // the employee can be linked again).
                                 _LinkState(
-                                  linked: linked,
-                                  invitation: '${(e['invitation'] as Map?)?['status'] ?? ''}',
+                                  state: employeeLinkState(e),
                                   canLink: !BranchScope.readOnly,
                                   onLink: () async {
                                     if (!await ensureBusinessOnline(context) ||
@@ -356,80 +311,40 @@ class _EmployeesPageState extends ConsumerState<EmployeesPage> {
 
 class _LinkState extends StatelessWidget {
   const _LinkState({
-    required this.linked,
-    required this.invitation,
+    required this.state,
     required this.canLink,
     required this.onLink,
   });
 
-  final bool linked;
-  final String invitation;
+  final EmployeeLinkState state;
   final bool canLink;
   final VoidCallback onLink;
 
-  Widget _chip(IconData icon, String text, Color color) => Container(
-    key: Key('employee-link-state-$text'),
-    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-    decoration: BoxDecoration(
-      color: color.withAlpha(20),
-      borderRadius: BorderRadius.circular(20),
-      border: Border.all(color: color.withAlpha(60)),
-    ),
-    child: Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Icon(icon, size: 12, color: color),
-        const SizedBox(width: 4),
-        Text(
-          text,
-          style: TextStyle(
-            fontFamily: 'Cairo',
-            fontSize: 9.5,
-            height: 1.4,
-            fontWeight: FontWeight.w700,
-            color: color,
-          ),
-        ),
-      ],
-    ),
-  );
-
-  Widget _button(String label, IconData icon) => OutlinedButton.icon(
-    onPressed: onLink,
-    icon: Icon(icon, size: 14),
-    label: Text(label, style: const TextStyle(fontFamily: 'Cairo', fontSize: 10, height: 1.4)),
-    style: OutlinedButton.styleFrom(
-      foregroundColor: AppColors.primary,
-      side: const BorderSide(color: AppColors.primary),
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-      minimumSize: const Size(0, 30),
-      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-    ),
-  );
-
   @override
   Widget build(BuildContext context) {
-    if (linked) {
-      return _chip(Icons.verified_rounded, 'مربوط بالمتجر', AppColors.success);
-    }
-    if (invitation == 'pending') {
-      return _chip(Icons.hourglass_top_rounded, 'قيد الانتظار', AppColors.warning);
-    }
-    if (invitation == 'rejected') {
-      return Wrap(
-        spacing: 8,
-        runSpacing: 6,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        children: [
-          _chip(Icons.block_rounded, 'تم رفض الطلب', AppColors.danger),
-          if (canLink) _button('إعادة الدعوة', Icons.refresh_rounded),
-        ],
-      );
-    }
-    if (!canLink) return const SizedBox.shrink();
-    return Align(
-      alignment: AlignmentDirectional.centerStart,
-      child: _button('ربط الموظف', Icons.link_rounded),
+    return Wrap(
+      spacing: 8,
+      runSpacing: 6,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        EmployeeLinkBadge(state: state),
+        if (state == EmployeeLinkState.unlinked && canLink)
+          OutlinedButton.icon(
+            onPressed: onLink,
+            icon: const Icon(Icons.link_rounded, size: 14),
+            label: const Text(
+              'ربط الموظف',
+              style: TextStyle(fontFamily: 'Cairo', fontSize: 10, height: 1.4),
+            ),
+            style: OutlinedButton.styleFrom(
+              foregroundColor: AppColors.primary,
+              side: const BorderSide(color: AppColors.primary),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              minimumSize: const Size(0, 30),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+          ),
+      ],
     );
   }
 }

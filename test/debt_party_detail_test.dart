@@ -2,6 +2,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fyona_flutter/features/employees/presentation/providers/employee_providers.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:fyona_flutter/core/localization/app_localizations.dart';
 import 'package:fyona_flutter/core/network/api_client.dart';
@@ -104,7 +105,11 @@ class _FakePurchase extends PurchaseApi {
   Future<List<dynamic>> supplierOperations(String id) async => [];
 }
 
-Future<void> _pump(WidgetTester tester, {bool fail = false}) async {
+Future<void> _pump(
+  WidgetTester tester, {
+  bool fail = false,
+  List<Override> more = const [],
+}) async {
   await tester.runAsync(() => AppLocalizations.preload('ar'));
   SharedPreferences.setMockInitialValues(const {
     'enabled_currencies_global': ['SAR', 'USD', 'YER_OLD', 'YER_NEW'],
@@ -116,6 +121,7 @@ Future<void> _pump(WidgetTester tester, {bool fail = false}) async {
     overrides: [
       merchantApiProvider.overrideWithValue(_FakeMerchant(fail: fail)),
       purchaseApiProvider.overrideWithValue(_FakePurchase()),
+      ...more,
     ],
     child: MaterialApp(
       locale: const Locale('ar'),
@@ -150,6 +156,20 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
     expect(find.text('فاتورة بيع', skipOffstage: false), findsWidgets);
+  });
+
+  testWidgets('employee without «الديون»: the two debt buttons are gone '
+      '(owner 09-12)', (tester) async {
+    await _pump(tester, more: [
+      employeeCanProvider.overrideWith((ref, key) => !key.startsWith('debts')),
+    ]);
+    expect(tester.takeException(), isNull);
+    expect(find.text('محمد'), findsWidgets);
+    expect(find.byKey(const ValueKey('party-debt-buttons')), findsNothing);
+    expect(find.text('مجموعات الديون'), findsNothing);
+    expect(find.text('ديون منفردة'), findsNothing);
+    // The customer's own page and history stay.
+    expect(find.byKey(const ValueKey('party-operations-button')), findsOneWidget);
   });
 
   testWidgets('party detail: backend failure shows a friendly retry (no stack)',

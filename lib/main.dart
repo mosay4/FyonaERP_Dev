@@ -2,6 +2,7 @@ import 'package:fyona_flutter/features/subscription/presentation/providers/apple
 import 'features/gold/data/gold_background.dart';
 import 'features/gold/gold_feature.dart';
 import 'dart:async';
+import 'dart:io' show Platform;
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:dio/dio.dart';
@@ -48,6 +49,27 @@ import 'package:image_picker_platform_interface/image_picker_platform_interface.
 
 @pragma('vm:entry-point')
 Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
+  try {
+    await _showBackgroundPush(message);
+  } catch (_) {}
+  // Owner 09-12: what the push announces (a message, a debt, an invoice, an
+  // employee's work) is fetched NOW, with the app closed — it used to wait
+  // for the app to be opened. The silent «sync_wake» push exists only for
+  // this. Android hands the work to its background job; on iPhone this short
+  // background wake does it directly.
+  try {
+    final type = message.data['type']?.toString() ?? '';
+    if (type != 'gold_tick' && type != 'avatar_updated') {
+      if (Platform.isAndroid) {
+        await BackgroundSync.requestFromPush(fyonaBackgroundDispatcher);
+      } else if (Platform.isIOS) {
+        await BackgroundSyncRunner.run('push');
+      }
+    }
+  } catch (_) {}
+}
+
+Future<void> _showBackgroundPush(RemoteMessage message) async {
   // Background/killed isolate.
   // - notification{} messages: the OS already (or will) paint the tray;
   //   we only claim the tray key + mark bridged so the 60s poll never

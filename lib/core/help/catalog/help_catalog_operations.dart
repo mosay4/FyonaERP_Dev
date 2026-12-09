@@ -385,7 +385,7 @@ const List<HelpEntry> kHelpOperations = [
   ),
   HelpEntry(
     id: 'o.emp.card',
-    texts: ['متصل الآن', 'غير متصل', 'مربوط بالمتجر', 'مو مرتبط بحساب'],
+    texts: ['مرتبط', 'غير مرتبط', 'قيد الانتظار'],
     scopes: ['/employees'],
     icon: Icons.badge_rounded,
     ar: 'هذا موظف عندك؛ اضغط عليه تفتح ملفه.',

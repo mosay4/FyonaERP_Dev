@@ -54,8 +54,23 @@ class ChatUploadManager {
 
   String? takeError(String linkId) => _errors.remove(linkId);
 
-  int _notificationId(String id) => id.hashCode & 0x7fffffff;
+  static const _progressChannel = 'chat_upload_progress';
 
+  /// The same number in every engine and after a restart (a String's
+  /// hashCode is not promised to be), so a notice can always be removed.
+  static int notificationId(String id) {
+    var h = 0x811c9dc5;
+    for (final unit in id.codeUnits) {
+      h = ((h ^ unit) * 0x01000193) & 0x7fffffff;
+    }
+    return h;
+  }
+
+  /// Owner 09-12: «جارٍ رفع الملف» stayed in the notifications for good. It
+  /// was shown the moment an attachment was written — offline too — and was
+  /// «ongoing», so nothing removed it when the app was closed before the
+  /// upload ended. Now it shows only while bytes are really leaving, can be
+  /// swiped away, and Android removes it by itself when it stops moving.
   Future<void> _progressNotification(
     String id,
     String name,
@@ -64,19 +79,21 @@ class ChatUploadManager {
   }) async {
     final plugin = NotificationService.sharedPlugin;
     if (plugin == null) return;
-    final notifId = _notificationId(id);
+    final notifId = notificationId(id);
     try {
       if (cancel) {
+        _noticed.remove(id);
         await plugin.cancel(id: notifId);
         return;
       }
+      _noticed.add(id);
       await plugin.show(
         id: notifId,
         title: AppLocalizations.t('chatUploadingMedia'),
         body: '$name • $pct%',
         notificationDetails: NotificationDetails(
           android: AndroidNotificationDetails(
-            'chat_upload_progress',
+            _progressChannel,
             'Chat uploads',
             channelDescription: 'Background media upload progress',
             importance: Importance.low,
@@ -84,13 +101,37 @@ class ChatUploadManager {
             showProgress: true,
             maxProgress: 100,
             progress: pct.clamp(0, 100),
-            ongoing: true,
+            ongoing: false,
             autoCancel: false,
             onlyAlertOnce: true,
+            timeoutAfter: 180000,
             icon: 'ic_launcher',
           ),
         ),
       );
+    } catch (_) {}
+  }
+
+  final Set<String> _noticed = {};
+
+  /// Upload notices left by an earlier run of the app (nothing is behind
+  /// them any more) are removed.
+  Future<void> _clearStaleNotifications() async {
+    final plugin = NotificationService.sharedPlugin;
+    if (plugin == null) return;
+    try {
+      final android = plugin.resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin>();
+      if (android == null) return;
+      final live = {for (final id in _noticed) notificationId(id)};
+      for (final shown in await android.getActiveNotifications()) {
+        final id = shown.id;
+        if (shown.channelId == _progressChannel &&
+            id != null &&
+            !live.contains(id)) {
+          await plugin.cancel(id: id);
+        }
+      }
     } catch (_) {}
   }
 
@@ -148,6 +189,7 @@ class ChatUploadManager {
   );
 
   bool _restoring = false;
+  bool _cleared = false;
 
   /// Owner 08-12: pictures, videos and files written offline vanished from
   /// the conversation once the app was closed — their bubbles lived only in
@@ -159,11 +201,17 @@ class ChatUploadManager {
     _restoring = true;
     var restored = 0;
     try {
+      if (!_cleared) {
+        _cleared = true;
+        unawaited(_clearStaleNotifications());
+      }
       for (final job in await ChatBackgroundUpload.saved()) {
         final id = '${job['id']}';
-        if (_jobs.containsKey(id) || job['sending_elsewhere'] == true) {
-          continue;
-        }
+        // An attachment another engine is sending shows here too («جارٍ
+        // الإرسال») and is taken over if that engine stops (owner 09-12:
+        // they vanished from the conversation when the app was opened
+        // while the background run had them).
+        if (_jobs.containsKey(id)) continue;
         final linkId = '${job['link_id']}';
         final side = '${job['side'] ?? ''}';
         final caption = job['caption'] as String?;
@@ -200,7 +248,7 @@ class ChatUploadManager {
             side,
             item,
             0,
-            Future<void>.value(),
+            Future<bool>.value(true),
             (token) => _runAlbum(
               api, linkId, side, id, item, items, caption, replyToId, token,
             ),
@@ -230,7 +278,7 @@ class ChatUploadManager {
             side,
             item,
             0,
-            Future<void>.value(),
+            Future<bool>.value(true),
             (token) => _runSingle(
               api, linkId, side, id, item, null, path, fileName, caption,
               replyToId, durationMs, token,
@@ -292,7 +340,7 @@ class ChatUploadManager {
         _jobs.values.any((job) => job.item['busy'] == true)) {
       _lease = Timer.periodic(const Duration(seconds: 5), (_) {
         for (final entry in _jobs.entries) {
-          if (entry.value.item['busy'] == true)
+          if (entry.value.sending)
             unawaited(ChatBackgroundUpload.touch(entry.key));
         }
         if (!_jobs.values.any((job) => job.item['busy'] == true)) {
@@ -313,15 +361,31 @@ class ChatUploadManager {
   Future<void> _run(String id, _UploadJob job) async {
     final token = CancelToken();
     _tokens[id] = token;
+    var saved = false;
     try {
       if (_persist) {
-        await job.persisted;
+        saved = await job.persisted;
         if (job.cancelled) return;
-        await ChatBackgroundUpload.setFailed(id, false);
-        await ChatBackgroundUpload.touch(id);
+        if (saved) await ChatBackgroundUpload.setFailed(id, false);
       }
       var offlineWait = 0;
       for (var attempt = 0; attempt < 3 && !job.cancelled; attempt++) {
+        if (_persist) {
+          final claim = await ChatBackgroundUpload.claim(id, saved: saved);
+          if (job.cancelled) return;
+          if (claim == ChatUploadClaim.done) {
+            _finishedElsewhere(id, job);
+            return;
+          }
+          if (claim == ChatUploadClaim.elsewhere) {
+            // The other engine (app ↔ background run) is sending it: wait
+            // for its result, or take over if it stops.
+            attempt--;
+            await _wait(const Duration(seconds: 4));
+            continue;
+          }
+        }
+        job.sending = true;
         try {
           final result = await job.operation(token);
           if (job.cancelled) return;
@@ -335,6 +399,7 @@ class ChatUploadManager {
           });
           return;
         } catch (error) {
+          job.sending = false;
           if (job.cancelled) return;
           // Owner 07-12h (WhatsApp-like): no connection is not a failure —
           // the attachment waits on the device and leaves by itself, in
@@ -352,6 +417,10 @@ class ChatUploadManager {
             attempt--;
             job.item['waiting'] = true;
             _notify(job.linkId);
+            // Waiting holds nothing: whichever engine has the network
+            // first sends it (the background run, with the app closed).
+            if (_persist) await ChatBackgroundUpload.release(id);
+            unawaited(_progressNotification(id, '', 0, cancel: true));
             offlineWait = (offlineWait + 1).clamp(1, 6);
             await _wait(Duration(seconds: 5 * offlineWait));
             continue;
@@ -368,12 +437,17 @@ class ChatUploadManager {
                       (error.response!.statusCode ?? 0) >= 500);
           if (!transient || attempt == 2) break;
           await _wait(Duration(milliseconds: 500 * (1 << attempt)));
+        } finally {
+          job.sending = false;
         }
       }
       if (!job.cancelled) {
         job.item['failed'] = true;
         job.item['busy'] = false;
-        if (_persist) await ChatBackgroundUpload.setFailed(id, true);
+        if (_persist) {
+          await ChatBackgroundUpload.setFailed(id, true);
+          await ChatBackgroundUpload.release(id);
+        }
         _notify(job.linkId);
       }
     } finally {
@@ -384,8 +458,19 @@ class ChatUploadManager {
     }
   }
 
+  /// The other engine delivered (or the user cancelled) this attachment:
+  /// its «sending» bubble leaves; the message itself comes with the chat.
+  void _finishedElsewhere(String id, _UploadJob job) {
+    _jobs.remove(id);
+    _waiting.remove(id);
+    job.cancelled = true;
+    _remove(job.linkId, id);
+    _accepted.add((linkId: job.linkId, side: job.side, result: const {}));
+  }
+
   void _notify(String linkId) {
     tick(linkId).value++;
+    _changed.add(null);
   }
 
   void _add(String linkId, Map<String, dynamic> item) {
@@ -474,9 +559,11 @@ class ChatUploadManager {
     String? caption,
     String? replyToId,
     int? durationMs,
+    int? notBefore,
   }) {
     if (!_canEnqueue(linkId, bytes?.length ?? 0)) return;
     final id = _newId();
+    final created = _stamp(notBefore);
     final item = <String, dynamic>{
       'id': id,
       'kind': kind,
@@ -486,7 +573,6 @@ class ChatUploadManager {
       'progress': 0.0,
       'compressing': false,
     };
-    _progressNotification(id, fileName, 0);
     final persisted = _persist
         ? ChatBackgroundUpload.enqueueSingle(
             linkId: linkId,
@@ -499,8 +585,9 @@ class ChatUploadManager {
             caption: caption,
             replyToId: replyToId,
             durationMs: durationMs,
+            createdAt: _iso(created),
           )
-        : Future<void>.value();
+        : Future<bool>.value(false);
     _schedule(
       id,
       _UploadJob(
@@ -523,9 +610,34 @@ class ChatUploadManager {
           durationMs,
           token,
         ),
+        created: created,
       ),
     );
   }
+
+  /// Written now — and never above what the conversation already shows,
+  /// even when the phone's clock is behind the server's ([notBefore], µs).
+  static int _stamp(int? notBefore) {
+    final now = DateTime.now().microsecondsSinceEpoch;
+    return notBefore != null && notBefore > now ? notBefore : now;
+  }
+
+  static String _iso(int at) =>
+      DateTime.fromMicrosecondsSinceEpoch(at, isUtc: true).toIso8601String();
+
+  /// Owner 09-12 «بالترتيب»: several attachments upload side by side, but
+  /// each is delivered only after the ones written before it in the same
+  /// conversation — the other side receives them in the order written.
+  Future<void> _myTurn(String linkId, String id, CancelToken? token) async {
+    final at = _jobs[id]?.created;
+    if (at == null) return;
+    while (token?.isCancelled != true && uploadingBefore(linkId, at)) {
+      await _changed.stream.first;
+    }
+  }
+
+  /// Fires whenever an attachment's state changes (sent, failed, cancelled).
+  final _changed = StreamController<void>.broadcast();
 
   Future<Map<String, dynamic>> _runSingle(
     MerchantApi api,
@@ -562,6 +674,7 @@ class ChatUploadManager {
           },
         );
     item['_uploaded'] = media;
+    await _myTurn(linkId, id, cancelToken);
     if (cancelToken?.isCancelled == true) throw cancelToken!.cancelError!;
     final url = media['url'] ?? '';
     return api.sendChat(
@@ -593,6 +706,7 @@ class ChatUploadManager {
     String? caption,
     String? replyToId,
     int? durationMs,
+    int? notBefore,
   }) {
     final retained = items.fold<int>(
       0,
@@ -600,6 +714,7 @@ class ChatUploadManager {
     );
     if (!_canEnqueue(linkId, retained)) return;
     final id = _newId();
+    final created = _stamp(notBefore);
     final item = <String, dynamic>{
       'id': id,
       'kind': 'album',
@@ -608,7 +723,6 @@ class ChatUploadManager {
       'progress': 0.0,
       'compressing': false,
     };
-    _progressNotification(id, '${items.length} files', 0);
     final persisted = _persist
         ? ChatBackgroundUpload.enqueueAlbum(
             linkId: linkId,
@@ -617,8 +731,9 @@ class ChatUploadManager {
             items: items,
             caption: caption,
             replyToId: replyToId,
+            createdAt: _iso(created),
           )
-        : Future<void>.value();
+        : Future<bool>.value(false);
     _schedule(
       id,
       _UploadJob(
@@ -638,6 +753,7 @@ class ChatUploadManager {
           replyToId,
           token,
         ),
+        created: created,
       ),
     );
   }
@@ -687,6 +803,7 @@ class ChatUploadManager {
         'file_name': it['name'],
       });
     }
+    await _myTurn(linkId, id, cancelToken);
     if (cancelToken?.isCancelled == true) throw cancelToken!.cancelError!;
     return api.sendChat(
       linkId,
@@ -709,7 +826,15 @@ class _UploadJob {
     this.persisted,
     this.operation, {
     int? created,
-  }) : created = created ?? DateTime.now().microsecondsSinceEpoch;
+  }) : created = created ?? DateTime.now().microsecondsSinceEpoch {
+    // Owner 09-12: an attachment carries the time it was written, offline
+    // too — the conversation shows it and keeps it in its place.
+    item['pending_upload'] = true;
+    item['created_at'] = DateTime.fromMicrosecondsSinceEpoch(
+      this.created,
+      isUtc: true,
+    ).toIso8601String();
+  }
   final String linkId;
 
   /// When it was written (orders the messages queued after it).
@@ -717,7 +842,12 @@ class _UploadJob {
   final String side;
   final Map<String, dynamic> item;
   final int bytes;
-  final Future<void> persisted;
+
+  /// True once the attachment is saved on the device.
+  final Future<bool> persisted;
   final Future<Map<String, dynamic>> Function(CancelToken) operation;
   bool cancelled = false;
+
+  /// A try is in flight (bytes leaving / the message being posted).
+  bool sending = false;
 }

@@ -107,8 +107,12 @@ async def _is_staff(db: AsyncSession, link: MerchantLink, user_id: UUID) -> bool
 
 
 async def _merchant_side(db: AsyncSession, link: MerchantLink, user_id: UUID) -> bool:
-    return user_id == link.invited_by or (
-        user_id != link.external_user_id and await _is_staff(db, link, user_id))
+    # Owner 09-12: the same account can be the linked customer AND an employee
+    # of the store (the owner tests so). Asked for the business side
+    # explicitly, the employment decides — being the party never refuses it.
+    # Without an explicit side such an account stays the party (the callers
+    # that infer the side check that themselves).
+    return user_id == link.invited_by or await _is_staff(db, link, user_id)
 
 
 async def _require_side(db: AsyncSession, link: MerchantLink, user_id: UUID,

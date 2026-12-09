@@ -1759,8 +1759,12 @@ class _PartyDetailPageState extends ConsumerState<PartyDetailPage> {
                 padding: const EdgeInsets.all(16),
                 children: [
                   _identityCard(l10n),
+                  // Owner 09-12: with «الديون» switched off for the
+                  // employee, the two debt buttons leave with it.
+                  if (ref.watch(employeeCanProvider('debts.details'))) ...[
                   const SizedBox(height: 16),
                   Row(
+                    key: const ValueKey('party-debt-buttons'),
                     children: [
                       Expanded(
                         child: _navButton(
@@ -1781,6 +1785,7 @@ class _PartyDetailPageState extends ConsumerState<PartyDetailPage> {
                       ),
                     ],
                   ),
+                  ],
                   const SizedBox(height: 14),
                   _operationsButton(l10n, shownTitle),
                 ],

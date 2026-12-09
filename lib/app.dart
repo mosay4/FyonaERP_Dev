@@ -30,6 +30,10 @@ import 'shared/services/notification_router.dart';
 import 'features/personal/services/recurring_reminder_service.dart';
 import 'core/services/fcm_service.dart';
 import 'features/subscription/domain/section_access.dart';
+import 'features/branches/data/branch_api.dart';
+import 'features/branches/data/branch_epoch.dart';
+import 'features/branches/data/branch_scope.dart';
+import 'core/router/route_names.dart';
 import 'features/subscription/presentation/providers/subscription_providers.dart';
 import 'features/personal/presentation/providers/merchant_unread_provider.dart';
 import 'features/employees/presentation/widgets/employee_presence_host.dart';
@@ -213,12 +217,34 @@ class _AppLockOverlayState extends ConsumerState<_AppLockOverlay>
     // A Personal reminder (debt, recurring, Sara) tapped while the app was
     // left in Business opens in Personal — never the Business home.
     NotificationRouter.prepareSection = (route) async {
-      if (!route.startsWith('/personal')) return;
       final auth = ref.read(authProvider);
       if (!auth.isAuthenticated) return;
+      final status = ref.read(subscriptionStatusProvider).valueOrNull;
+      // Owner 09-12: a customer's / supplier's message tapped while the app
+      // was left in Personal opens the store's conversation — the Business
+      // route was sent back to the Personal home. Only into a Business this
+      // account really has: its own, or the saved store it works in.
+      if (route.routeMode == 'business') {
+        if (auth.user?.preferredUsageMode == 'business') return;
+        var allowed = status != null && hasSectionAccess(status, 'business');
+        try {
+          final branches = ref.read(branchApiProvider);
+          if (await branches.savedSelectionUsable()) {
+            allowed = true;
+            if (BranchScope.organizationId != auth.user?.organizationId) {
+              await BranchScope.setHasMembership(true);
+            }
+          }
+        } catch (_) {}
+        if (!allowed) return;
+        ref.read(branchEpochProvider.notifier).state++;
+        ref.read(activeSectionProvider.notifier).state = AppSection.business;
+        await ref.read(authProvider.notifier).setUsageMode('business');
+        return;
+      }
+      if (!route.startsWith('/personal')) return;
       if (auth.user?.preferredUsageMode != 'business') return;
       // Never into a section this account has no access to.
-      final status = ref.read(subscriptionStatusProvider).valueOrNull;
       if (status != null && !hasSectionAccess(status, 'personal')) return;
       ref.read(activeSectionProvider.notifier).state = AppSection.personal;
       await ref.read(authProvider.notifier).setUsageMode('personal');

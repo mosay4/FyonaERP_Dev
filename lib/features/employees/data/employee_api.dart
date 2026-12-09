@@ -187,25 +187,39 @@ class EmployeeApi {
       // The server knows each employment request's state (pending,
       // rejected, accepted); the device list shows it (owner 07-12). Never
       // waits long: offline the device list shows as it is.
-      List<Map> server = const [];
+      // Without internet the last known request states stay (a waiting
+      // request must not fall back to «غير مرتبط» only because the phone is
+      // offline).
+      final account = _account?.call();
+      Map<String, String> invitations = const {};
+      Map<String, String> avatars = const {};
       try {
-        server = await syncEmployeesWithServer().timeout(const Duration(seconds: 3));
-      } catch (_) {}
-      final byId = {for (final e in server) '${e['id']}': e};
+        final server = await syncEmployeesWithServer().timeout(const Duration(seconds: 3));
+        avatars = {
+          for (final e in server)
+            if ((e['user_avatar'] ?? '').toString().isNotEmpty)
+              '${e['id']}': '${e['user_avatar']}',
+        };
+        invitations = {
+          for (final e in server)
+            if (e['invitation'] case final Map invitation)
+              '${e['id']}': '${invitation['status'] ?? ''}',
+        };
+        await EmploymentCache.write(account, 'employee_requests', invitations);
+      } catch (_) {
+        final saved = await EmploymentCache.read(account, 'employee_requests');
+        if (saved is Map) {
+          invitations = {for (final e in saved.entries) '${e.key}': '${e.value}'};
+        }
+      }
       return [
         for (final row in await local.employees())
           {
             ...row,
-            if (byId['${row['id']}']?['invitation'] case final Map invitation)
-              'invitation': Map<String, dynamic>.from(invitation),
-            // Owner 07-12: the green dot is the server's live presence (a
-            // heartbeat in the last minute), never the device's fixed false.
-            if (byId['${row['id']}'] case final Map srv) ...{
-              'online': srv['online'] == true,
-              if (srv['last_seen_at'] != null) 'last_seen_at': srv['last_seen_at'],
-              if ((srv['user_avatar'] ?? '').toString().isNotEmpty)
-                'user_avatar': srv['user_avatar'],
-            },
+            if (invitations['${row['id']}'] case final String status)
+              'invitation': {'status': status},
+            if (avatars['${row['id']}'] case final String avatar)
+              'user_avatar': avatar,
           },
       ];
     }
