@@ -55,6 +55,11 @@ concurrency:
   group: play-release
   cancel-in-progress: false
 
+# Explicit bash = -eo pipefail: a failure inside a pipe (… | tee) stops the job.
+defaults:
+  run:
+    shell: bash
+
 env:
   FLUTTER_VERSION: '3.47.9'
   PLAY_MIN_VERSION_CODE: '6230'
@@ -188,6 +193,7 @@ jobs:
           if [ "$ROLLOUT" != "1" ]; then args+=(--status inProgress --fraction "$ROLLOUT"); fi
           if [ "$APPLY_LISTING" = "true" ] && [ -d store/play/metadata ]; then args+=(--metadata store/play/metadata); fi
           if [ "$DRY_RUN" != "true" ]; then args+=(--commit); fi
+          set -o pipefail
           python3 tools/play/play_api.py publish "${args[@]}" | tee publish.log
       - name: Telegram — rehearsal passed
         if: inputs.dry_run
