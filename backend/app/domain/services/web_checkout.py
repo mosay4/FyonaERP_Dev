@@ -201,15 +201,29 @@ class WebCheckout(PaymentService):
         """The payer's own answer on the sheet shown after the payment is
         paid (the switch is on; they may turn it off before «موافق»).
         Recording charges and schedules nothing."""
-        meta = self._meta(payment)
-        meta["auto_renew_answered"] = True
-        if consent:
-            meta["auto_renew_consent"] = True
-            meta["auto_renew_consent_at"] = _now().isoformat()
-        else:
-            meta.pop("auto_renew_consent", None)
-            meta.pop("auto_renew_consent_at", None)
-        payment.metadata_ = json.dumps(meta)
+        def answer(meta: dict) -> None:
+            meta["auto_renew_answered"] = True
+            if consent:
+                meta["auto_renew_consent"] = True
+                meta["auto_renew_consent_at"] = _now().isoformat()
+            else:
+                meta.pop("auto_renew_consent", None)
+                meta.pop("auto_renew_consent_at", None)
+
+        await self._change_meta(payment.id, answer)
+
+    async def _change_meta(self, payment_id, change) -> None:
+        """One writer at a time for a payment's stored answers (10-12: «موافق»
+        pressed twice at once — the second press wrote back the notes it had
+        read before the first one bound the renewal, so the page showed
+        «pending» until the two-minute takeover bound it a second time).
+        The row is locked and read again; only the caller's keys change."""
+        row = (await self.db.execute(
+            select(StripePayment).where(StripePayment.id == payment_id)
+            .with_for_update().execution_options(populate_existing=True))).scalar_one()
+        meta = self._meta(row)
+        change(meta)
+        row.metadata_ = json.dumps(meta)
         await self.db.commit()
 
     async def apply_auto_renew(self, payment: StripePayment) -> Optional[str]:
@@ -251,12 +265,11 @@ class WebCheckout(PaymentService):
                 await self.db.rollback()
             except Exception:  # noqa: BLE001
                 pass
-        payment = await self.db.get(StripePayment, payment_id)
-        meta = self._meta(payment)
-        meta["auto_renew"] = state
-        meta["auto_renew_tries"] = tries + 1
-        payment.metadata_ = json.dumps(meta)
-        await self.db.commit()
+        def result(meta: dict) -> None:
+            meta["auto_renew"] = state
+            meta["auto_renew_tries"] = tries + 1
+
+        await self._change_meta(payment_id, result)
         logger.info("web_auto_renew_applied", payment_id=str(payment_id), state=state)
         return state
 
