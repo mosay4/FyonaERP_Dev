@@ -1,0 +1,230 @@
+name: FYONA Google Play Release
+
+# The ONE way an Android update reaches Google Play (owner, 10-12):
+#   1. The owner approves the release inside the Claude Code session.
+#   2. Claude starts this workflow (gh workflow run play-release.yml …).
+#   3. Everything below runs without asking again:
+#      Play check → full test suite (ci.yml) → production bundle built and
+#      signed with the existing upload key → uploaded → sent to Google review.
+#   Any failed test or check stops the run: nothing is built or uploaded.
+# Every stage reports to Telegram. The review result (in review / approved /
+# published / not approved) is reported by the dev-server watcher
+# (fyona-play-watch.timer → tools/play/play_api.py watch --telegram).
+#
+# Secrets live ONLY in the GitHub environment «google-play» (main branch only):
+#   PLAY_SERVICE_ACCOUNT_JSON, PLAY_UPLOAD_KEYSTORE_B64, PLAY_UPLOAD_KEY_PROPERTIES,
+#   TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID. Nothing secret is in the repository,
+#   the app or any production server.
+on:
+  workflow_dispatch:
+    inputs:
+      track:
+        description: 'Play track'
+        type: choice
+        options: [production, alpha, beta, internal]
+        default: production
+      version_code:
+        description: 'Version code (empty = next free number above everything on Play)'
+        required: false
+        default: ''
+      rollout:
+        description: 'Share of users (1 = everyone; e.g. 0.2 = staged 20%)'
+        required: false
+        default: '1'
+      notes_ar:
+        description: 'What is new — Arabic (max 500 characters)'
+        required: false
+        default: ''
+      notes_en:
+        description: 'What is new — English (max 500 characters)'
+        required: false
+        default: ''
+      apply_listing:
+        description: 'Also apply store/play/metadata (name, texts, icon, images, video)'
+        type: boolean
+        default: false
+      dry_run:
+        description: 'Rehearsal: everything, but the Play edit is validated then deleted (nothing published)'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: play-release
+  cancel-in-progress: false
+
+env:
+  FLUTTER_VERSION: '3.47.9'
+  PLAY_MIN_VERSION_CODE: '6230'
+  PRODUCTION_API: 'https://api.fyonacompany.com/api/v1'
+
+jobs:
+  preflight:
+    name: Play connection + version code
+    runs-on: ubuntu-latest
+    environment: google-play
+    timeout-minutes: 10
+    outputs:
+      version_code: ${{ steps.v.outputs.code }}
+      version_name: ${{ steps.v.outputs.name }}
+    env:
+      PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+    steps:
+      - name: Only from main
+        run: test "$GITHUB_REF" = refs/heads/main || { echo "Play releases run from main only"; exit 1; }
+      - uses: actions/checkout@v4
+      - run: pip install --quiet cryptography
+      - name: Play API check (read + dry-run write, nothing published)
+        run: python3 tools/play/play_api.py check
+      - id: v
+        name: Version code
+        env:
+          WANTED: ${{ inputs.version_code }}
+        run: |
+          next=$(python3 tools/play/play_api.py next-version-code --min "$PLAY_MIN_VERSION_CODE")
+          code=${WANTED:-$next}
+          [[ "$code" =~ ^[0-9]+$ ]] && [ "$code" -ge "$next" ] || { echo "version code $code must be ≥ $next"; exit 1; }
+          name=$(grep -E '^version:' pubspec.yaml | sed -E 's/version: *([^+]+).*/\1/')
+          echo "code=$code" >> "$GITHUB_OUTPUT"; echo "name=$name" >> "$GITHUB_OUTPUT"
+      - name: Telegram — started
+        env:
+          TRACK: ${{ inputs.track }}
+          LABEL: ${{ inputs.dry_run && ' (تجربة بلا نشر)' || '' }}
+        run: |
+          printf "Google Play — FYONA$LABEL\nبدأ تجهيز التحديث %s (كود %s) للمسار %s\nالتسلسل: الاختبارات ← التجميع والتوقيع ← الرفع ← المراجعة\n%s/%s/actions/runs/%s" \
+            "${{ steps.v.outputs.name }}" "${{ steps.v.outputs.code }}" "$TRACK" \
+            "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" | python3 tools/play/play_api.py telegram
+
+  tests:
+    name: Full test suite
+    needs: preflight
+    uses: ./.github/workflows/ci.yml
+    with:
+      builds: false
+      heavy: false
+
+  build:
+    name: Build + sign production bundle
+    needs: [preflight, tests]
+    runs-on: ubuntu-latest
+    environment: google-play
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - name: Upload key (runner temp only, deleted at the end)
+        env:
+          KEYSTORE_B64: ${{ secrets.PLAY_UPLOAD_KEYSTORE_B64 }}
+          KEY_PROPERTIES: ${{ secrets.PLAY_UPLOAD_KEY_PROPERTIES }}
+        run: |
+          umask 077; mkdir -p "$RUNNER_TEMP/play-key"
+          printf '%s' "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/play-key/upload-keystore.jks"
+          printf '%s\n' "$KEY_PROPERTIES" > "$RUNNER_TEMP/play-key/key.properties"
+      - name: Build, sign with the existing upload key, verify key + permissions
+        env:
+          FYONA_PLAY_KEY_DIR: ${{ runner.temp }}/play-key
+          FYONA_SERVER_BASE: ${{ env.PRODUCTION_API }}
+        run: |
+          mkdir -p out
+          bash tools/claude/build_play_aab.sh "${{ needs.preflight.outputs.version_code }}" \
+            "out/FYONA-${{ needs.preflight.outputs.version_name }}-${{ needs.preflight.outputs.version_code }}.aab"
+      - name: Remove the key
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/play-key"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: play-bundle
+          path: out/*.aab
+          retention-days: 7
+
+  publish:
+    name: Upload to Google Play + send for review
+    needs: [preflight, build]
+    runs-on: ubuntu-latest
+    environment: google-play
+    timeout-minutes: 30
+    env:
+      PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: play-bundle
+          path: out
+      - run: pip install --quiet cryptography
+      - name: Release notes
+        env:
+          NOTES_AR: ${{ inputs.notes_ar }}
+          NOTES_EN: ${{ inputs.notes_en }}
+        run: |
+          mkdir -p notes
+          [ -z "$NOTES_AR" ] || printf '%s' "$NOTES_AR" > notes/ar.txt
+          [ -z "$NOTES_EN" ] || printf '%s' "$NOTES_EN" > notes/en-US.txt
+      - name: Upload + commit (sent to Google review)
+        env:
+          TRACK: ${{ inputs.track }}
+          ROLLOUT: ${{ inputs.rollout }}
+          APPLY_LISTING: ${{ inputs.apply_listing }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          args=(--aab out/*.aab --track "$TRACK" --notes-dir notes
+                --name "${{ needs.preflight.outputs.version_code }} (${{ needs.preflight.outputs.version_name }})")
+          if [ "$ROLLOUT" != "1" ]; then args+=(--status inProgress --fraction "$ROLLOUT"); fi
+          if [ "$APPLY_LISTING" = "true" ] && [ -d store/play/metadata ]; then args+=(--metadata store/play/metadata); fi
+          if [ "$DRY_RUN" != "true" ]; then args+=(--commit); fi
+          python3 tools/play/play_api.py publish "${args[@]}" | tee publish.log
+      - name: Telegram — rehearsal passed
+        if: inputs.dry_run
+        env:
+          TRACK: ${{ inputs.track }}
+        run: |
+          printf 'Google Play — FYONA (تجربة بلا نشر) ✅\nنجحت الاختبارات، وجُمّع %s (كود %s) ووُقّع بمفتاح الرفع الحالي، وقبلت Google الحزمة للمسار %s، ثم حُذف التعديل دون اعتماد — لم يُنشر شيء.' \
+            "${{ needs.preflight.outputs.version_name }}" "${{ needs.preflight.outputs.version_code }}" "$TRACK" \
+            | python3 tools/play/play_api.py telegram
+      - name: Telegram — sent for review
+        if: ${{ !inputs.dry_run }}
+        env:
+          TRACK: ${{ inputs.track }}
+        run: |
+          printf 'Google Play — FYONA ✅\nنجحت كل الاختبارات، وجُمّع التحديث %s (كود %s) ووُقّع بمفتاح الرفع الحالي، ورُفع إلى المسار %s وأُرسل لمراجعة Google.\nسيصلك تقرير عند تغيّر حالة المراجعة (موافقة / نشر / رفض).' \
+            "${{ needs.preflight.outputs.version_name }}" "${{ needs.preflight.outputs.version_code }}" "$TRACK" \
+            | python3 tools/play/play_api.py telegram
+
+  stopped:
+    name: Report a stopped release
+    needs: [preflight, tests, build, publish]
+    if: failure() || cancelled()
+    runs-on: ubuntu-latest
+    environment: google-play
+    env:
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Telegram — stopped
+        env:
+          R_PRE: ${{ needs.preflight.result }}
+          R_TEST: ${{ needs.tests.result }}
+          R_BUILD: ${{ needs.build.result }}
+          R_PUB: ${{ needs.publish.result }}
+        run: |
+          printf 'Google Play — FYONA ⛔\nتوقف النشر تلقائياً. فحص Play: %s | الاختبارات: %s | التجميع والتوقيع: %s | الرفع والمراجعة: %s\n%s\n%s/%s/actions/runs/%s' \
+            "$R_PRE" "$R_TEST" "$R_BUILD" "$R_PUB" \
+            "$([ "$R_PUB" = failure ] && echo 'فشل أثناء الرفع: لم يُعتمد أي تعديل على Google Play (التعديل يُحذف قبل الاعتماد).' || echo 'لم يُرفع أي شيء إلى Google Play.')" \
+            "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" | python3 tools/play/play_api.py telegram

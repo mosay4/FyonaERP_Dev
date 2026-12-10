@@ -24,12 +24,24 @@ on:
         description: 'Large backup restores (100 MB + 500 MB, with process kills)'
         type: boolean
         default: false
+  # The Google Play release (play-release.yml) runs this whole suite first;
+  # any failure stops the release before anything is built or uploaded.
+  workflow_call:
+    inputs:
+      builds:
+        type: boolean
+        default: false
+      heavy:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  # Called by the Play release, github.workflow is the caller's name: its own
+  # group, so a push never cancels the release's tests (or the reverse).
+  group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 env:
