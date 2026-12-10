@@ -1290,6 +1290,166 @@ async def extend_request_subscription(
     })
 
 
+class ChangePlanBody(BaseModel):
+    # Request route: the target Plan row id. Org route: from/to package keys.
+    plan_id: Optional[str] = None
+    from_plan: Optional[str] = None
+    to_plan: Optional[str] = None
+
+
+async def _plan_row_for_key(db: AsyncSession, key: str):
+    """Active Plan row of a package type (for plan_id bookkeeping), or None."""
+    for p in (await db.execute(select(Plan).order_by(Plan.created_at.asc()))).scalars().all():
+        if p.is_active is not False and _plan_package_type(p) == key:
+            return p
+    return None
+
+
+async def _move_plan(db: AsyncSession, org: Organization, from_key: str, to_key: str, plan_row=None) -> dict:
+    """Move a running subscription from one package to another, keeping the
+    SAME remaining period (owner 10-12: change plan type from the admin).
+
+    Staged on the caller's locked org row, flush only; the caller commits.
+    No money moves: revenues and invoices stay as recorded.
+    """
+    from app.domain.services.section_entitlements import (
+        active_subscriptions, activate, aware, cancel, package_key,
+    )
+    from_key, to_key = package_key(from_key), package_key(to_key)
+    if to_key not in _PAID_PACKAGE_TYPES:
+        raise HTTPException(status_code=400, detail="اختر باقة مدفوعة (شخصية / أعمال / أعمال + شخصية)")
+    if from_key == to_key:
+        raise HTTPException(status_code=400, detail="الباقة الجديدة هي نفس الباقة الحالية")
+    now = datetime.now(timezone.utc)
+    active = active_subscriptions(org, now)
+    current = active.get(from_key)
+    if not current:
+        raise HTTPException(status_code=400, detail="لا يوجد اشتراك فعّال لهذه الباقة لتغييره")
+    if to_key in active:
+        raise HTTPException(status_code=400, detail=f"العميل لديه {_PLAN_AR.get(to_key, to_key)} فعّالة بالفعل")
+    if to_key != "premium" and "premium" in active and from_key != "premium":
+        raise HTTPException(status_code=400, detail="باقة الأعمال + الشخصية فعّالة وتشمل الباقتين — غيّرها هي بدلاً من ذلك")
+    start = aware(current.get("start_date")) or now
+    end = aware(current["end_date"])
+    if to_key == "premium":
+        # Premium replaces both sections: never cut the longer one short.
+        for k in ("personal", "business"):
+            if k in active and k != from_key:
+                end = max(end, aware(active[k]["end_date"]))
+    cancel(org, from_key)
+    try:
+        activate(org, to_key, start=start, end=end, now=now)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    plan_row = plan_row or await _plan_row_for_key(db, to_key)
+    for s in (await db.execute(select(StripeSubscription).where(
+        StripeSubscription.organization_id == org.id,
+        StripeSubscription.status == "active",
+        StripeSubscription.plan_name == from_key,
+    ))).scalars().all():
+        s.plan_name = to_key
+        if plan_row is not None:
+            s.plan_id = plan_row.id
+    moved = 0
+    for r in (await db.execute(select(SubscriptionRequest).where(
+        SubscriptionRequest.organization_id == org.id,
+        SubscriptionRequest.status == "approved",
+        SubscriptionRequest.plan_name == from_key,
+    ))).scalars().all():
+        r.plan_name = to_key
+        if plan_row is not None:
+            r.plan_id = str(plan_row.id)
+        moved += 1
+    await db.flush()
+    return {"from": from_key, "to": to_key, "start": start, "end": end, "requests": moved}
+
+
+async def _finish_plan_change(db: AsyncSession, org: Organization, user_id, out: dict) -> dict:
+    a, b = _PLAN_AR.get(out["from"], out["from"]), _PLAN_AR.get(out["to"], out["to"])
+    end_label = out["end"].date().isoformat()
+    await _notify_user(
+        db, org.id, user_id,
+        type_="success",
+        title="تم تغيير باقتك",
+        message=f"غيّرت الإدارة باقتك من ({a}) إلى ({b}) بنفس المدة المتبقية — تنتهي في {end_label}.",
+        payload="/subscription",
+    )
+    await db.commit()
+    logger.info("subscription_plan_changed org=%s from=%s to=%s end=%s requests=%s",
+                org.id, out["from"], out["to"], end_label, out["requests"])
+    await _signal_subscription_changed(db, org.id)
+    if user_id:
+        try:
+            from app.domain.services import push_service
+            await push_service.notify_user(
+                db, user_id=user_id, title="تم تغيير باقتك",
+                body=f"باقتك الآن: {b} — تنتهي في {end_label}.",
+                action="open_screen", action_payload="/subscription",
+            )
+        except Exception:  # noqa: BLE001 - best effort push
+            pass
+    return {"from": out["from"], "to": out["to"], "subscription_start_date": out["start"].isoformat(),
+            "subscription_end_date": out["end"].isoformat(), "organization_id": str(org.id)}
+
+
+async def _locked_org(db: AsyncSession, org_id) -> Organization:
+    try:
+        oid = uuid.UUID(str(org_id))
+    except (ValueError, TypeError):
+        raise HTTPException(status_code=404, detail="المؤسسة غير موجودة")
+    org = (await db.execute(select(Organization).where(Organization.id == oid).with_for_update())).scalar_one_or_none()
+    if org is None:
+        raise HTTPException(status_code=404, detail="المؤسسة غير موجودة")
+    return org
+
+
+@router.put("/admin/subscription-requests/{req_id}/change-plan")
+async def change_request_plan(
+    req_id: str,
+    body: ChangePlanBody,
+    db: AsyncSession = Depends(get_db),
+    _=Depends(require_admin_perm("subscription_requests", "update")),
+):
+    req = await _get_subscription_request(db, req_id)
+    if not req:
+        raise HTTPException(status_code=404, detail="الطلب غير موجود")
+    if req.status != "approved":
+        raise HTTPException(status_code=400, detail="يمكن تغيير الباقة للطلبات المعتمدة فقط")
+    plan = await _get_plan_by_id(db, body.plan_id or "")
+    if plan is None or plan.is_active is False:
+        raise HTTPException(status_code=400, detail="الباقة المختارة غير موجودة أو غير فعالة")
+    org = await _locked_org(db, req.organization_id)
+    try:
+        out = await _move_plan(db, org, req.plan_name or "", _plan_package_type(plan) or "", plan)
+    except HTTPException:
+        await db.rollback()
+        raise
+    return ok(await _finish_plan_change(db, org, req.user_id, out))
+
+
+@router.put("/admin/orgs/{org_id}/subscription/change-plan")
+async def change_org_plan(
+    org_id: str,
+    body: ChangePlanBody,
+    db: AsyncSession = Depends(get_db),
+    _=Depends(require_admin_perm("organizations", "update")),
+):
+    if not body.from_plan or not body.to_plan:
+        raise HTTPException(status_code=400, detail="حدد الباقة الحالية والباقة الجديدة")
+    org = await _locked_org(db, org_id)
+    try:
+        out = await _move_plan(db, org, body.from_plan, body.to_plan)
+    except HTTPException:
+        await db.rollback()
+        raise
+    user_id = (await db.execute(select(SubscriptionRequest.user_id).where(
+        SubscriptionRequest.organization_id == org.id).order_by(SubscriptionRequest.created_at.desc()).limit(1))).scalar()
+    if user_id is None:
+        user_id = (await db.execute(select(User.id).where(User.organization_id == org.id)
+                                    .order_by(User.created_at.asc()).limit(1))).scalar()
+    return ok(await _finish_plan_change(db, org, user_id, out))
+
+
 # ════════════════════════════════════════════════════════════
 #  PLATFORM ACCOUNTING (banks + subscription revenues)
 # ════════════════════════════════════════════════════════════
