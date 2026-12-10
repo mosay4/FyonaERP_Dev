@@ -22,7 +22,17 @@ https://qa.fyonacompany.com:18443 {
 	handle @health {
 		reverse_proxy {$FYONA_QA_UPSTREAM:127.0.0.1:18084}
 	}
-	@panel path /fyona-admin /fyona-admin/*
+	# Owner 10-12: no admin on the web. FYONA Control is bound to the
+	# production server; on this test server the panel is reachable only on
+	# the machine itself (loopback, not through this proxy).
+	@panel_hidden path /fyona-admin /fyona-admin/*
+	handle @panel_hidden {
+		respond 404
+	}
+	@panel {
+		path /fyona-admin /fyona-admin/*
+		remote_ip 127.0.0.1
+	}
 	handle @panel {
 		request_body {
 			max_size 60MB
@@ -34,6 +44,22 @@ https://qa.fyonacompany.com:18443 {
 			transport http {
 				dial_timeout 4s
 				response_header_timeout 120s
+			}
+		}
+	}
+	# Owner 08-12: chat attachments, pictures and backups the phone cannot
+	# send to R2 directly stream through the API (encrypted on the phone).
+	@relay path /api/v1/storage/relay
+	handle @relay {
+		request_body {
+			max_size 420MB
+		}
+		reverse_proxy {$FYONA_QA_UPSTREAM:127.0.0.1:18084} {
+			trusted_proxies 187.77.84.224/32
+			flush_interval -1
+			transport http {
+				dial_timeout 4s
+				response_header_timeout 30m
 			}
 		}
 	}

@@ -2,7 +2,6 @@
 # Same rules as the test server's proxy (10-12-2026), on the production name.
 # The certificate is obtained and renewed automatically: ports 80 and 443
 # must be reachable and api.fyonacompany.com must point at this server.
-# Not executed yet: checked for syntax only.
 {
 	admin off
 	servers {
@@ -25,7 +24,14 @@ https://api.fyonacompany.com {
 	handle @health {
 		reverse_proxy {$FYONA_UPSTREAM:127.0.0.1:18084}
 	}
-	@panel path /fyona-admin /fyona-admin/*
+	# Owner 10-12: no admin on the web. The panel answers only the admin
+	# server itself (FYONA Control reaches it from 187.77.84.224); that host's
+	# public forwards (api.dssdfs.fun) refuse the path in their own nginx.
+	# Everyone else gets 404, with or without a correct password.
+	@panel {
+		path /fyona-admin /fyona-admin/*
+		remote_ip 187.77.84.224
+	}
 	handle @panel {
 		request_body {
 			max_size 60MB
@@ -40,6 +46,10 @@ https://api.fyonacompany.com {
 				response_header_timeout 120s
 			}
 		}
+	}
+	@panel_hidden path /fyona-admin /fyona-admin/*
+	handle @panel_hidden {
+		respond 404
 	}
 	# Owner 08-12: chat attachments, pictures and backups the phone cannot
 	# send to R2 directly stream through the API (encrypted on the phone).
