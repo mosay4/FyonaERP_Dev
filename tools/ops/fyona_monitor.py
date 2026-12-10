@@ -22,6 +22,12 @@ UNITS = ["fyona-directory-qa-enroll", "fyona-directory-qa-tls", "fyona-directory
 URLS = {"api_local": "http://127.0.0.1:18085/api/v1/health/ready",
         "qa_public": "https://qa.fyonacompany.com:18443/api/v1/health",
         "production": "https://api.dssdfs.fun/api/v1/health"}
+# Another server (production) names its own services and addresses:
+#   FYONA_MONITOR_UNITS="unit-a unit-b"   FYONA_MONITOR_URLS="name=url,name=url"
+if os.environ.get("FYONA_MONITOR_UNITS", "").split():
+    UNITS = os.environ["FYONA_MONITOR_UNITS"].split()
+if os.environ.get("FYONA_MONITOR_URLS", "").strip():
+    URLS = dict(pair.split("=", 1) for pair in os.environ["FYONA_MONITOR_URLS"].split(",") if "=" in pair)
 PG = "/usr/lib/postgresql/18/bin/psql"
 
 

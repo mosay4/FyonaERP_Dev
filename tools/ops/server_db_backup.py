@@ -27,6 +27,10 @@ import tarfile
 import tempfile
 from pathlib import Path
 
+# Each server keeps its copies in its own folder of the bucket (the test
+# server and production share the bucket): FYONA_BACKUP_R2_PREFIX.
+R2_PREFIX = os.environ.get("FYONA_BACKUP_R2_PREFIX", "ops/server-backups/").strip("/") + "/"
+
 PG = Path(os.environ.get("FYONA_PG_BIN", "/usr/lib/postgresql/18/bin"))
 SECRET_NAMES = ("backup-master-key", "jwt-secret", "cloudflare.env", "auth-providers.env",
                 "apple-authkey.p8", "stripe.env", "db-password", "deepseek-key", "fixture.json")
@@ -124,7 +128,7 @@ async def to_r2(blob: bytes, key: str, env_file: str, backend: str, keep_days: i
     if size != len(blob):
         raise RuntimeError("R2 copy size mismatch")
     cutoff = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=keep_days)).strftime("%Y%m%d")
-    old = [k for k, _ in await r2.list_prefix(cfg, "ops/server-backups/")
+    old = [k for k, _ in await r2.list_prefix(cfg, R2_PREFIX)
            if k.rsplit("/", 1)[-1][:8].isdigit() and k.rsplit("/", 1)[-1][:8] < cutoff]
     if old:
         await r2.delete_many(cfg, old)
@@ -156,7 +160,7 @@ def main() -> int:
         status.update(file=str(f), bytes=len(blob), sha256=hashlib.sha256(blob).hexdigest())
         status["restore_test"] = restore_test(blob, o.pass_file)
         if o.r2_env and o.backend:
-            status["r2"] = asyncio.run(to_r2(blob, f"ops/server-backups/{f.name}", o.r2_env, o.backend,
+            status["r2"] = asyncio.run(to_r2(blob, f"{R2_PREFIX}{f.name}", o.r2_env, o.backend,
                                               o.keep_remote_days))
         for old in sorted(out.glob("*.fyona-server.tar.gz.gpg"))[:-o.keep_local]:
             old.unlink()

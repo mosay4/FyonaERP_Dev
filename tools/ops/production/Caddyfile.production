@@ -5,7 +5,6 @@
 # Not executed yet: checked for syntax only.
 {
 	admin off
-	email {$FYONA_ACME_EMAIL}
 	servers {
 		protocols h1 h2
 	}
@@ -32,6 +31,10 @@ https://api.fyonacompany.com {
 			max_size 60MB
 		}
 		reverse_proxy {$FYONA_UPSTREAM:127.0.0.1:18084} {
+			# The existing apps' address api.dssdfs.fun and the company site's
+			# checkout forward here from 187.77.84.224, whose nginx sets
+			# X-Forwarded-For to the real client; trusted from that host only.
+			trusted_proxies 187.77.84.224/32
 			transport http {
 				dial_timeout 4s
 				response_header_timeout 120s
@@ -46,6 +49,10 @@ https://api.fyonacompany.com {
 			max_size 420MB
 		}
 		reverse_proxy {$FYONA_UPSTREAM:127.0.0.1:18084} {
+			# The existing apps' address api.dssdfs.fun and the company site's
+			# checkout forward here from 187.77.84.224, whose nginx sets
+			# X-Forwarded-For to the real client; trusted from that host only.
+			trusted_proxies 187.77.84.224/32
 			flush_interval -1
 			transport http {
 				dial_timeout 4s
@@ -73,6 +80,10 @@ https://api.fyonacompany.com {
 			max_size 10MB
 		}
 		reverse_proxy {$FYONA_UPSTREAM:127.0.0.1:18084} {
+			# The existing apps' address api.dssdfs.fun and the company site's
+			# checkout forward here from 187.77.84.224, whose nginx sets
+			# X-Forwarded-For to the real client; trusted from that host only.
+			trusted_proxies 187.77.84.224/32
 			transport http {
 				dial_timeout 4s
 				response_header_timeout 25s

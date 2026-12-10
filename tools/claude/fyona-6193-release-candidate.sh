@@ -28,7 +28,10 @@ case "$arch" in
   arm64)
     export FYONA_DIRECTORY_PILOT_HTTPS=1
     unset FYONA_DIRECTORY_PILOT_EMULATOR
-    base=https://qa.fyonacompany.com:18443/api/v1
+    # The production hand-over build passes its address (as build_play_aab.sh
+    # does); the default stays the test server.
+    base="${FYONA_SERVER_BASE:-https://qa.fyonacompany.com:18443/api/v1}"
+    case "$base" in https://*.fyonacompany.com/api/v1|https://*.fyonacompany.com:*/api/v1) ;; *) echo "refused server address: $base"; exit 1;; esac
     ;;
   x64)
     export FYONA_DIRECTORY_PILOT_EMULATOR=1

@@ -20,7 +20,7 @@
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"; code="$(cd "$here/../../.." && pwd)"
 out="${1:-$code/../verification/capacity-$(date +%Y%m%d)}"; mkdir -p "$out"
-state="${FYONA_STATE_FILE:-/var/lib/private/fyona-directory-qa-enroll/run/write-freeze.json}"
+state="${FYONA_STATE_FILE:-/var/lib/private/fyona-directory-qa-enroll/run/write-freeze/write-freeze.json}"
 if [[ "${FYONA_CAP_ALLOW_OPEN:-0}" != 1 ]]; then
   python3 - "$state" <<'PY' || { echo "refused: the real server on this machine is OPEN for users (or its state is unknown)."; exit 4; }
 import json, sys, time

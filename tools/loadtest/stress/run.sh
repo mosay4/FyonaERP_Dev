@@ -6,6 +6,9 @@
 set -euo pipefail
 umask 077
 export TMPDIR=/tmp/opencode; mkdir -p /tmp/opencode
+# On a fresh machine the folder is created here under umask 077; the lab's
+# PostgreSQL user must be able to pass through it.
+chmod 755 /tmp/opencode 2>/dev/null || true
 here="$(cd "$(dirname "$0")" && pwd)"
 if [[ "${1:-}" != --isolated ]]; then
   # Never start on a short machine (production and other projects come first).
