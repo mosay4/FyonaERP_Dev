@@ -570,8 +570,19 @@ class CentralFXEngine:
                 logger.warning("fx_provider_error", provider=name, error=str(e))
                 rates = None
             if rates:
+                self._normalise_syp(rates, name)
                 return rates, name
         return {}, None
+
+    def _normalise_syp(self, rates: Dict[str, float], source: str = "") -> None:
+        """SYP always means the NEW pound in the store. The primary source
+        quotes the new pound; one backup table (currency-api) still quotes the
+        old one — 100 times larger. Without this a switch of source would move
+        every SYP conversion by a factor of 100."""
+        syp = rates.get('SYP')
+        if self._validate_rate(syp, 'SYP') and syp >= self._SYP_OLD_FLOOR:
+            rates['SYP'] = round(syp / self._SYP_FACTOR, 6)
+            logger.info('syp_quoted_in_old_pounds', source=source, quoted=syp, stored=rates['SYP'])
 
     async def _fetch_exchangerate_api(self) -> Optional[Dict[str, float]]:
         """exchangerate-api.com — the user-requested source for global currencies.

@@ -34,3 +34,25 @@ def test_admin_figures_win_and_missing_source_invents_nothing():
     empty = {"USD": 1.0}
     _engine()._derive_syrian_pounds(empty)
     assert "SYP_OLD" not in empty and "SYP_NEW" not in empty
+
+
+import pytest
+
+
+@pytest.mark.asyncio
+async def test_a_backup_source_quoting_old_pounds_never_moves_syp_100_times(monkeypatch):
+    """currency-api quotes SYP in old pounds (13,008) while the primary quotes
+    new pounds (121.7): the stored SYP stays the new pound whichever answers."""
+    e = _engine()
+    async def down(): return None
+    async def table(url, shape): return {"USD": 1.0, "EUR": 0.92, "SYP": 13008.065}
+    monkeypatch.setattr(e, "_fetch_exchangerate_api", down)
+    monkeypatch.setattr(e, "_fetch_public_table", table)
+    rates, source = await e._fetch_global_rates()
+    assert source == "currency-api" and abs(rates["SYP"] - 130.08065) < 1e-6
+    e._derive_syrian_pounds(rates)
+    assert abs(rates["SYP_OLD"] - 13008.065) < 1e-3 and abs(rates["SYP_NEW"] - 130.08065) < 1e-6
+    async def primary(): return {"USD": 1.0, "SYP": 121.738615}
+    monkeypatch.setattr(e, "_fetch_exchangerate_api", primary)
+    rates, source = await e._fetch_global_rates()
+    assert rates["SYP"] == 121.738615

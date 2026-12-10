@@ -123,13 +123,27 @@ async def test_yemen_failed_refresh_cannot_replace_good_cache(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_exchangerate_api_is_the_only_global_network_source(monkeypatch):
+async def test_exchangerate_api_first_then_backup_sources_and_no_invented_rates(monkeypatch):
+    """exchangerate-api is the primary source; the public backup tables answer
+    only when it is down (commit 39e98da); with every source down nothing is
+    invented. No network is used here."""
     engine=CentralFXEngine()
+    calls=[]
     async def primary(): return {'USD':1,'SAR':3.75}
+    async def backup(url, shape):
+        calls.append(shape)
+        return None
     monkeypatch.setattr(engine,'_fetch_exchangerate_api',primary)
+    monkeypatch.setattr(engine,'_fetch_public_table',backup)
     rates,source=await engine._fetch_global_rates()
-    assert rates['SAR']==3.75 and source=='exchangerate-api.com'
+    assert rates['SAR']==3.75 and source=='exchangerate-api.com' and calls==[]
     async def unavailable(): return None
     monkeypatch.setattr(engine,'_fetch_exchangerate_api',unavailable)
     rates,source=await engine._fetch_global_rates()
     assert rates=={} and source is None
+    assert calls==['fawaz','fawaz','floatrates','frankfurter']
+    async def second(url, shape):
+        return {'USD':1,'SAR':3.76} if shape=='floatrates' else None
+    monkeypatch.setattr(engine,'_fetch_public_table',second)
+    rates,source=await engine._fetch_global_rates()
+    assert rates['SAR']==3.76 and source=='floatrates'
