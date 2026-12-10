@@ -1,9 +1,6 @@
 # FYONA ERP — production server (Hostinger KVM 4)
 
-Prepared 10-12-2026. **Not executed**: the production server was not
-available when this was written. Every file here was checked on the test
-machine as far as that is possible (stated per file); nothing is proven on
-the real machine yet.
+Prepared and executed 10-12-2026 (see "What was done" at the end).
 
 - Address: `https://api.fyonacompany.com` (HTTPS, port 443).
 - Machine: 4 vCPU, 16 GB RAM, 200 GB NVMe, Ubuntu 26.04 LTS.
@@ -16,7 +13,8 @@ the real machine yet.
 |---|---|---|
 | `90-production.conf` | systemd drop-in: sizing, public address, environment label, no e-mail sign-in, memory protected from swap | values read by the launcher (unit tests of the launcher options); not started on a 16 GB machine |
 | `Caddyfile.production` | reverse proxy for `api.fyonacompany.com:443`, same rules as the test proxy, automatic certificate | `caddy validate` passes |
-| `purge_test_accounts.py` | removes the automated test accounts from the restored database | run on a private copy of the test database: 27 test users and organizations removed, the 9 real ones byte-identical, guards back on |
+| `purge_test_accounts.py` | removes the automated test accounts from the restored database; `--all-except-admin` removes every account except the internal platform identity | run on the production copy 10-12 with `--all-except-admin` (owner's decision): 35 users and organizations removed, 1 kept, guards on |
+| `switch.sh`, `write_freeze.py` | moving the writer from the test server (hold, final copy, retire, open, forwards) | only `status` was run; the move of data was dropped when the owner declared all accounts trial |
 | `capacity_test.sh` | load + integrity test of the new machine before it opens | harness is the one used on 03/04/10-12; the wrapper was run here at a small size |
 
 ## Order of work on the new server
@@ -71,3 +69,26 @@ Measured on a capped core of the shared test machine (10-12): about 1,000
 connected devices per core with 100,000 registered accounts and nothing
 lost. The figure for this machine comes from step 7, not from arithmetic.
 KVM 8 (8 vCPU, 32 GB): see the note inside `90-production.conf`.
+
+## What was done (10-12-2026)
+
+- KVM 4 (201.58.225.82): base packages, release `business-6193-relay.9330b596`,
+  database restored from the off-site backup (starts on hold), drop-ins,
+  Caddy with certificate for `api.fyonacompany.com`, firewall 22/80/443.
+- Capacity (step 7): 1,002 / 2,001 / 4,002 connected devices passed with
+  100,000 accounts; 6,000 failed on response time only. Proven: 4,002.
+- Owner's decision: every account on the old server was a trial. On the
+  production copy: `purge_test_accounts.py --all-except-admin --apply`, then
+  the account-less leftovers were emptied (notifications, OTP rows, relay
+  inboxes, chat, local-cash and merchant links, platform notices, admin
+  operations). Kept: plans, app settings, banners, exchange rates, bank
+  directory, platform bank accounts. Trial uploads moved to
+  `/root/quarantine-trial-uploads-20261210` (banners stay).
+- A separate admin-panel password for production (the test server keeps its
+  own); the backup agent and FYONA Control use it.
+- Monitor, daily encrypted backup, the FYONA Control probe and the hourly
+  off-site backup agent run on KVM 4 (stopped on the test server); full
+  restore drill passed there.
+- The test server keeps running unchanged for the iPhone build. Because it is
+  not retired, opening production for writes is NOT covered by the "old
+  writer is retired" proof and waits for the owner's explicit decision.

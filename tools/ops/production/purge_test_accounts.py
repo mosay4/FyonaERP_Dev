@@ -35,6 +35,9 @@ import sys
 import time
 
 TEST_USER = "(lower(coalesce(u.email, '')) LIKE '%@example.test' OR coalesce(u.phone_e164, u.phone, '') LIKE '+1202555%')"
+# --all-except-admin (owner's decision 10-12-2026: every account on the old
+# server was a trial): everyone goes except the internal platform identity.
+ALL_BUT_ADMIN = "(u.is_platform_admin IS NOT TRUE)"
 GUARDS = ("qa_ledger_guard", "fyona_qa_directory_guard")
 LOOSE_COLUMNS = ("user_id", "organization_id")  # followed even without a foreign key
 
@@ -60,7 +63,8 @@ def q(name: str) -> str:
     return '"' + name.replace('"', '""') + '"'
 
 
-async def run(conn, apply: bool, out=print) -> int:
+async def run(conn, apply: bool, out=print, everyone: bool = False) -> int:
+    who = ALL_BUT_ADMIN if everyone else TEST_USER
     tables = [r["t"] for r in await conn.fetch(
         "SELECT c.relname t FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
         "WHERE n.nspname = 'public' AND c.relkind = 'r' ORDER BY 1")]
@@ -86,10 +90,12 @@ async def run(conn, apply: bool, out=print) -> int:
         before = {t: await conn.fetchval(f"SELECT count(*) FROM {q(t)}") for t in tables}
         for t in tables:
             await conn.execute(f"CREATE TEMP TABLE {q('doomed_' + t)} (tid tid PRIMARY KEY) ON COMMIT DROP")
-        await conn.execute(f"CREATE TEMP TABLE doomed_user_ids ON COMMIT DROP AS SELECT u.id FROM users u WHERE {TEST_USER}")
-        await conn.execute("""CREATE TEMP TABLE doomed_org_ids ON COMMIT DROP AS
+        await conn.execute(f"CREATE TEMP TABLE doomed_user_ids ON COMMIT DROP AS SELECT u.id FROM users u WHERE {who}")
+        # In the "everyone" mode an organization with no users at all goes too.
+        has_users = "TRUE" if everyone else "EXISTS (SELECT 1 FROM users u WHERE u.organization_id = o.id)"
+        await conn.execute(f"""CREATE TEMP TABLE doomed_org_ids ON COMMIT DROP AS
             SELECT o.id FROM organizations o
-            WHERE EXISTS (SELECT 1 FROM users u WHERE u.organization_id = o.id)
+            WHERE {has_users}
               AND NOT EXISTS (SELECT 1 FROM users u WHERE u.organization_id = o.id
                               AND u.id NOT IN (SELECT id FROM doomed_user_ids))""")
         users = await conn.fetchval("SELECT count(*) FROM doomed_user_ids")
@@ -147,7 +153,7 @@ async def run(conn, apply: bool, out=print) -> int:
                         f"AND (x.user_id IS NULL OR x.user_id NOT IN (SELECT id FROM doomed_user_ids))")
                 if n:
                     stop.append(f"{t}: {n} row(s) of a real organization")
-        if "stripe_payments" in columns and doomed.get("stripe_payments"):
+        if not everyone and "stripe_payments" in columns and doomed.get("stripe_payments"):
             paid = await conn.fetchval(
                 "SELECT count(*) FROM stripe_payments x JOIN doomed_stripe_payments d ON d.tid = x.ctid WHERE x.status = 'paid'")
             if paid:
@@ -174,9 +180,17 @@ async def run(conn, apply: bool, out=print) -> int:
             if r["t"] in left]
         for t, g in guards:
             await conn.execute(f"ALTER TABLE {q(t)} DISABLE TRIGGER {q(g)}")
+        # A listed row is found again by its physical address. Deleting a
+        # parent whose child uses ON DELETE SET NULL rewrites the child (new
+        # address), so such a child is always deleted BEFORE its parent.
+        cleared_by_parent = {(f["child"], f["parent"]) for f in fks
+                             if f["rule"] in ("n", "d") and f["child"] != f["parent"]
+                             and doomed[f["child"]] and doomed[f["parent"]]}
         for _ in range(len(tables) + 2):
             progressed = False
             for t in sorted(left):
+                if any(parent == t and child in left for child, parent in cleared_by_parent):
+                    continue  # its SET NULL children go first (see above)
                 sp = conn.transaction()
                 await sp.start()
                 try:
@@ -208,7 +222,7 @@ async def run(conn, apply: bool, out=print) -> int:
             wrong.append("users: a real user is missing")
         if await conn.fetchval("SELECT count(*) FROM organizations") != real_orgs:
             wrong.append("organizations: a real organization is missing")
-        if await conn.fetchval(f"SELECT count(*) FROM users u WHERE {TEST_USER}"):
+        if await conn.fetchval(f"SELECT count(*) FROM users u WHERE {who}"):
             wrong.append("users: a test user is still there")
         if wrong:
             out("ROLLED BACK — the result did not match the list:")
@@ -232,6 +246,8 @@ async def main() -> int:
     ap.add_argument("--database-url", required=True)
     ap.add_argument("--state-file", required=True, help="the server's write-freeze.json")
     ap.add_argument("--apply", action="store_true")
+    ap.add_argument("--all-except-admin", action="store_true",
+                    help="remove EVERY account except the internal platform admin identity (needs the owner's decision)")
     args = ap.parse_args()
     if not closed_for_writes(args.state_file):
         print("refused: this server is OPEN for writes. The tool only runs on a server that is on hold "
@@ -240,7 +256,7 @@ async def main() -> int:
     import asyncpg
     conn = await asyncpg.connect(args.database_url.replace("postgresql+asyncpg", "postgresql"))
     try:
-        return await run(conn, args.apply)
+        return await run(conn, args.apply, everyone=args.all_except_admin)
     finally:
         await conn.close()
 
