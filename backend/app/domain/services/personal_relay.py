@@ -136,6 +136,13 @@ async def register(conn: AsyncConnection, *, user: UUID,
     if not await _active_user(conn, user):
         raise RelayAccessDenied
     stamp = _now_us(now)
+    # One registration at a time per device id (admin monitor 10-12: a new
+    # phone that registered twice at the same instant found no row to lock,
+    # so both inserted and the second answered 500). The second now waits
+    # and takes the "already registered" path.
+    if conn.dialect.name == "postgresql":
+        await conn.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 6194))"),
+                           {"k": "personal-replica:" + str(replica_id)})
     existing = (await conn.execute(select(replicas).where(
         replicas.c.id == replica_id,
     ).with_for_update())).mappings().one_or_none()

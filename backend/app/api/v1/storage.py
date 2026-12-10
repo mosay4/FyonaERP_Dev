@@ -403,9 +403,20 @@ async def relay_upload(request: Request, user_id: UUID = Depends(get_current_use
                 raise HTTPException(400, detail={"code": "size_mismatch", "message": "حجم غير مطابق"})
             yield chunk
 
-    async with _relay_client(900.0) as client:
-        r = await client.put(url, content=body(),
-                             headers={"content-type": content_type, "content-length": str(length)})
+    import httpx
+    from starlette.requests import ClientDisconnect
+
+    try:
+        async with _relay_client(900.0) as client:
+            r = await client.put(url, content=body(),
+                                 headers={"content-type": content_type, "content-length": str(length)})
+    except ClientDisconnect:
+        # The phone left mid-upload (admin monitor 10-12: this was a 500).
+        raise HTTPException(400, detail={"code": "upload_interrupted", "message": "انقطع الرفع"})
+    except httpx.HTTPError as exc:
+        # The storage side dropped the connection: the phone retries.
+        logger.warning("relay upload: storage connection failed: %s", type(exc).__name__)
+        raise HTTPException(502, detail={"code": "storage_unreachable", "message": "التخزين غير متاح"})
     if r.status_code != 200:
         logger.warning("relay upload refused by storage: %s", r.status_code)
         raise HTTPException(502 if r.status_code >= 500 else 409,

@@ -332,3 +332,26 @@ def test_relay_upload_streams_the_signed_request(monkeypatch):
     assert r.json()["data"]["stored"] == 3
     assert sent == {"url": url, "body": b"abc",
                     "headers": {"content-type": "video/mp4", "content-length": "3"}}
+
+
+def test_relay_upload_answers_502_when_storage_drops_the_connection(monkeypatch):
+    """Admin monitor 10-12: a connection cut by the storage side was a 500."""
+    client = _relay_app(monkeypatch)
+
+    class FakeClient:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def put(self, url, content, headers):
+            raise httpx.ReadError("cut")
+
+    monkeypatch.setattr(storage, "_relay_client", lambda t: FakeClient())
+    url = r2.presign(FAKE, "PUT", f"t/u_{uuid4().hex}/m/{SHA}", expires=600,
+                     headers={"content-type": "video/mp4", "content-length": "3"})
+    r = client.put("/api/v1/storage/relay", content=b"abc",
+                   headers={"x-relay-url": url, "content-type": "video/mp4"})
+    assert r.status_code == 502, r.text
+    assert r.json()["detail"]["code"] == "storage_unreachable"

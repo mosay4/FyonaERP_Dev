@@ -1,0 +1,85 @@
+# FYONA ERP — production reverse proxy: https://api.fyonacompany.com (443).
+# Same rules as the test server's proxy (10-12-2026), on the production name.
+# The certificate is obtained and renewed automatically: ports 80 and 443
+# must be reachable and api.fyonacompany.com must point at this server.
+# Not executed yet: checked for syntax only.
+{
+	admin off
+	email {$FYONA_ACME_EMAIL}
+	servers {
+		protocols h1 h2
+	}
+}
+
+https://api.fyonacompany.com {
+	tls {
+		protocols tls1.2 tls1.3
+	}
+	header {
+		-Server
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+	}
+	@blocked path /metrics /docs /docs/* /redoc /redoc/* /openapi.json /api/v1/admin /api/v1/admin/* /api/v1/payments /api/v1/payments/*
+	respond @blocked 404
+	@health path /version /health /api/v1/health/ready
+	handle @health {
+		reverse_proxy {$FYONA_UPSTREAM:127.0.0.1:18084}
+	}
+	@panel path /fyona-admin /fyona-admin/*
+	handle @panel {
+		request_body {
+			max_size 60MB
+		}
+		reverse_proxy {$FYONA_UPSTREAM:127.0.0.1:18084} {
+			transport http {
+				dial_timeout 4s
+				response_header_timeout 120s
+			}
+		}
+	}
+	# Owner 08-12: chat attachments, pictures and backups the phone cannot
+	# send to R2 directly stream through the API (encrypted on the phone).
+	@relay path /api/v1/storage/relay
+	handle @relay {
+		request_body {
+			max_size 420MB
+		}
+		reverse_proxy {$FYONA_UPSTREAM:127.0.0.1:18084} {
+			flush_interval -1
+			transport http {
+				dial_timeout 4s
+				response_header_timeout 30m
+			}
+		}
+	}
+	# Delivery receipts of the message providers (on the test server these
+	# arrive on a separate listener; here the one public name serves them).
+	@hook path /api/v1/webhooks/whatsapp /api/v1/webhooks/smsto/*
+	handle @hook {
+		request_body {
+			max_size 1MB
+		}
+		reverse_proxy {$FYONA_UPSTREAM:127.0.0.1:18084} {
+			transport http {
+				dial_timeout 4s
+				response_header_timeout 15s
+			}
+		}
+	}
+	@app path /api/v1 /api/v1/* /uploads/*
+	handle @app {
+		request_body {
+			max_size 10MB
+		}
+		reverse_proxy {$FYONA_UPSTREAM:127.0.0.1:18084} {
+			transport http {
+				dial_timeout 4s
+				response_header_timeout 25s
+			}
+		}
+	}
+	handle {
+		respond 404
+	}
+}

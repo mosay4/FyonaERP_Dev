@@ -371,7 +371,9 @@ async def test_ending_soon_notice_is_sent_once_per_step(world, monkeypatch):
         per_user[n.user_id] = per_user.get(n.user_id, 0) + 1
     assert set(per_user.values()) == {1}
     assert "خلال 3 أيام" in rows[0].message and "جدّد" in rows[0].message
-    assert len(pushed) == len(rows)
+    # Only this organization's users: the job also serves whatever other
+    # organizations share the test database (unit + red-team in one run).
+    assert len([p for p in pushed if p[0] in per_user]) == len(rows)
     await job.run_once(now + timedelta(days=1, hours=12))   # next step (1 day)
     async with async_session_factory() as db:
         again = (await db.execute(select(func.count()).select_from(AppNotification).where(

@@ -137,3 +137,27 @@ async def test_personal_delivered_leftovers_go_but_waiting_operations_stay(engin
         kept = (await conn.execute(text("SELECT id FROM personal_relay_ops WHERE user_id = :u"),
                                    {"u": user})).scalars().all()
     assert kept == [UUID(waiting["id"])]
+
+
+@pytest.mark.asyncio
+async def test_a_new_device_registering_twice_at_once_is_registered_once(engine):
+    """Admin monitor 10-12: the second of two simultaneous first registrations
+    hit the primary key and answered 500."""
+    org, owner, _, _ = await _account(engine, 1)
+    user = await _user(engine)
+    for register, kw in ((relay.register, dict(org=org, user=owner)), (prelay.register, dict(user=user))):
+        rid = uuid4()
+
+        async def one():
+            async with engine.begin() as conn:
+                return await register(conn, session=None, replica_id=rid, **kw)
+
+        async with engine.connect() as first:
+            tx = await first.begin()
+            a = await register(first, session=None, replica_id=rid, **kw)
+            second = asyncio.create_task(one())  # same moment, first not committed yet
+            await asyncio.sleep(0.3)
+            await tx.commit()
+            b = await second
+        assert a["replica_id"] == b["replica_id"] == str(rid)
+        assert a["resync_required"] == b["resync_required"]

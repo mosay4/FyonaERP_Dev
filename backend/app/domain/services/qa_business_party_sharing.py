@@ -188,10 +188,17 @@ async def invite(db, org, branch, actor, session_id, kind, key, phone, code, cou
     await lock_organization(db, org)
     share, previous = await _locked_party(db, org, branch, kind, key)
     if share is None:
-        await db.execute(text(f"""
-            INSERT INTO {_SHARES} (id, organization_id, branch_id, kind, party_key, publisher_session_id)
-            VALUES (:share, :org, :branch, :kind, :key, :session)
-        """), dict(share=uuid4(), org=org, branch=branch, kind=kind, key=key, session=session_id))
+        from sqlalchemy.exc import IntegrityError
+        try:
+            # Savepoint: a refused insert (a branch that no longer exists)
+            # answers 400 instead of a 500 (admin monitor 10-12).
+            async with db.begin_nested():
+                await db.execute(text(f"""
+                    INSERT INTO {_SHARES} (id, organization_id, branch_id, kind, party_key, publisher_session_id)
+                    VALUES (:share, :org, :branch, :kind, :key, :session)
+                """), dict(share=uuid4(), org=org, branch=branch, kind=kind, key=key, session=session_id))
+        except IntegrityError as exc:
+            raise ValueError("الفرع غير موجود") from exc
         share = await _party(db, org, branch, kind, key, lock=True)
     share = await _require_publisher(db, share, session_id)
     target = await links.lookup_user(db, phone, code, country)

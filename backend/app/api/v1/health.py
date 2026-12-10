@@ -10,11 +10,21 @@ from ...core.redis import get_redis
 from ...core.database import engine
 
 
+_DB_PING_SECONDS = 2.0
+
+
 async def _check_db() -> tuple[str, str]:
-    try:
+    # A pooled connection (never a new one per probe) and a short limit: the
+    # monitor asks every 2 seconds and must not queue behind a busy database.
+    async def ping():
         async with engine.connect() as conn:
             await conn.execute(text("SELECT 1"))
+
+    try:
+        await asyncio.wait_for(ping(), timeout=_DB_PING_SECONDS)
         return "database", "ok"
+    except asyncio.TimeoutError:
+        return "database", f"error: timeout {_DB_PING_SECONDS}s"
     except Exception as e:
         return "database", f"error: {e}"
 

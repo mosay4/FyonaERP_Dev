@@ -676,7 +676,9 @@ def main():
     for name in ("FYONA_ADMIN_PANEL_USER", "FYONA_ADMIN_PANEL_HASH"):
         if os.environ.get(name):
             env[name] = os.environ[name]
-    env["AUTH_LEGACY_EMAIL_ROUTES"] = "login"
+    # Production sets FYONA_LEGACY_EMAIL_ROUTES=none: no e-mail sign-in at all
+    # (its test accounts are removed, nothing needs it).
+    env["AUTH_LEGACY_EMAIL_ROUTES"] = os.environ.get("FYONA_LEGACY_EMAIL_ROUTES", "").strip() or "login"
     # Voice messages are turned into text on this server (Whisper, offline
     # model folder; no download at run time).
     stt_model = Path("/opt/fyona-directory-qa/sara-stt/model-small")
@@ -801,7 +803,9 @@ def main():
         # Preserve tester login on an intentional sandbox restart. The lab
         # PostgreSQL data is disposable; the on-device directory is not.
         fixture = json.loads(fixture_path.read_text())
-        assert fixture["base"] == public_base
+        # A server moved to its production name keeps the fixture file it was
+        # restored with (written under the test name).
+        assert fixture["base"] in (public_base, f"{QA_ORIGIN}/api/v1")
         assert all(fixture[key] == value for key, value in PILOT.items())
         if any("phone" not in fixture[role] for role in ("owner", "staff")):
             for index, role in enumerate(("owner", "staff"), start=1):
