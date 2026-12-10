@@ -164,6 +164,7 @@ class CentralFXEngine:
             manual_pairs = {r['currency_code'] for r in admin if r.get('base_currency') == 'SAR'}
             for code in cities:
                 if code not in manual_pairs: cities[code].pop('SAR', None)
+        self._derive_syrian_pounds(global_rates, observations)
         dates = [v['observed_at'] for v in observations.values() if v.get('observed_at')]
         observed = max(dates) if dates else None
         global_rates['USD'] = 1.0
@@ -178,6 +179,26 @@ class CentralFXEngine:
                      'observations':observations},
             'admin_rates':admin,
         }
+
+    # Syria's 2026 redenomination removed two zeros: 1 new pound = 100 old pounds
+    # (fixed by law, not a market rate). Providers publish one figure under the
+    # ISO code SYP; the two pounds the apps offer are derived from it so each
+    # always has today's rate. A figure in the thousands is still the old pound.
+    _SYP_FACTOR = 100.0
+    _SYP_OLD_FLOOR = 2000.0
+
+    def _derive_syrian_pounds(self, global_rates: Dict[str, float], observations: Optional[Dict[str, Any]] = None) -> None:
+        syp = global_rates.get('SYP')
+        if not self._validate_rate(syp, 'SYP'):
+            return
+        new = syp / self._SYP_FACTOR if syp >= self._SYP_OLD_FLOOR else syp
+        derived = {'SYP_NEW': new, 'SYP_OLD': new * self._SYP_FACTOR}
+        for code, rate in derived.items():
+            if code in global_rates:      # set by the admin: the admin's figure wins
+                continue
+            global_rates[code] = round(rate, 6)
+            if observations is not None and 'SYP' in observations:
+                observations[code] = {**observations['SYP'], 'derived_from': 'SYP'}
 
     async def get_all_rates(self, force_refresh: bool = False) -> Dict[str, Any]:
         """Ordinary readers use storage; only the refresh coordinator fetches."""
