@@ -143,10 +143,11 @@ class Play:
     def validate(self, edit: str) -> None:
         self.call("POST", f"/edits/{edit}:validate")
 
-    def commit(self, edit: str) -> dict:
-        # changesNotSentForReview=false → Google sends the changes to review now.
+    def commit(self, edit: str, review: bool = True) -> dict:
+        # changesNotSentForReview=false → Google sends the changes to review now;
+        # true → saved in Play Console only (owner sends them later).
         return self.call("POST", f"/edits/{edit}:commit",
-                         query={"changesNotSentForReview": "false"})
+                         query={"changesNotSentForReview": "false" if review else "true"})
 
     def upload_bundle(self, edit: str, aab: Path) -> int:
         result = self.call("POST", f"/edits/{edit}/bundles", data=aab.read_bytes(),
@@ -366,7 +367,20 @@ def cmd_next(play: Play, args) -> int:
     return 0
 
 
-def _finish(play: Play, edit: str, commit: bool, log) -> None:
+def _finish(play: Play, edit: str, commit: bool, log, review: bool = True) -> None:
+    if not review:
+        # Save as a draft in Play Console, NOT sent for review (owner 10-12:
+        # needed so Console shows the declarations a new bundle requires).
+        try:
+            play.commit(edit, review=False)
+        except PlayError as e:
+            # Apps without managed publishing refuse the flag; a release in
+            # «draft» status is still never reviewed or rolled out.
+            if "changesNotSentForReview must not be set" not in str(e):
+                raise
+            play.call("POST", f"/edits/{edit}:commit")
+        log("SAVED in Play Console as a DRAFT release — not rolled out, not sent for review")
+        return
     play.validate(edit)
     log("validate: OK")
     if commit:
@@ -398,7 +412,7 @@ def cmd_publish(play: Play, args) -> int:
         log(f"track {args.track}: {args.status}")
         if args.metadata:
             play.apply_metadata(edit, Path(args.metadata), log)
-        _finish(play, edit, args.commit, log)
+        _finish(play, edit, args.commit or args.save_only, log, review=not args.save_only)
     except Exception:
         play.delete_edit(edit)
         raise
@@ -434,6 +448,8 @@ def main() -> int:
     p.add_argument("--notes-dir")
     p.add_argument("--metadata")
     p.add_argument("--commit", action="store_true")
+    p.add_argument("--save-only", action="store_true",
+                   help="commit as saved changes WITHOUT sending for review (use with --status draft)")
     rl = sub.add_parser("releases")
     rl.add_argument("--tracks", nargs="*")
     w = sub.add_parser("watch")
@@ -445,6 +461,8 @@ def main() -> int:
     l.add_argument("--metadata", required=True)
     l.add_argument("--commit", action="store_true")
     args = parser.parse_args()
+    if getattr(args, "save_only", False) and args.status != "draft":
+        parser.error("--save-only needs --status draft")
     handlers = {"check": cmd_check, "status": cmd_status, "next-version-code": cmd_next,
                 "publish": cmd_publish, "listing": cmd_listing,
                 "releases": cmd_releases, "watch": cmd_watch}
