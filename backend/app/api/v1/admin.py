@@ -1875,6 +1875,137 @@ async def list_admin_operations(
     })
 
 
+@router.delete("/admin/accounting/operations/{op_id}")
+async def delete_admin_operation(
+    op_id: str,
+    db: AsyncSession = Depends(get_db),
+    _=Depends(require_admin_perm("accounting", "delete")),
+):
+    """Remove a manual deposit / withdrawal from a platform bank. Balances are
+    sums of the rows, so the bank's totals follow at once."""
+    try:
+        op_uuid = uuid.UUID(str(op_id))
+    except (ValueError, TypeError):
+        raise HTTPException(status_code=404, detail="العملية غير موجودة")
+    op = (await db.execute(select(AdminOperation).where(AdminOperation.id == op_uuid).with_for_update())).scalar_one_or_none()
+    if op is None:
+        raise HTTPException(status_code=404, detail="العملية غير موجودة")
+    logger.info("admin_operation_deleted op_id=%s type=%s amount=%s currency=%s bank_id=%s", op.id, op.type, op.amount,
+                op.currency, op.bank_account_id)
+    await db.delete(op)
+    await db.commit()
+    return ok({"deleted": True, "kind": "operation"})
+
+
+@router.delete("/admin/accounting/entries/{entry_id}")
+async def delete_accounting_entry(
+    entry_id: str,
+    db: AsyncSession = Depends(get_db),
+    _=Depends(require_admin_perm("accounting", "delete")),
+):
+    """Undo a bank-transfer subscription payment (owner 10-12): the revenue row
+    leaves the bank, the subscription it activated stops, its invoice goes, and
+    the request returns to "pending" in the requests list so it can be approved
+    again or rejected. One transaction; nothing changes if any step fails.
+
+    Card payments (Stripe) are refused: they are undone by a refund at Stripe,
+    which already writes its own reversal."""
+    try:
+        entry_uuid = uuid.UUID(str(entry_id))
+    except (ValueError, TypeError):
+        raise HTTPException(status_code=404, detail="العملية غير موجودة")
+    rev = (
+        await db.execute(select(SubscriptionRevenue).where(SubscriptionRevenue.id == entry_uuid).with_for_update())
+    ).scalar_one_or_none()
+    if rev is None:
+        raise HTTPException(status_code=404, detail="العملية غير موجودة")
+    if rev.provider_payment_id:
+        raise HTTPException(status_code=400, detail="هذه عملية دفع إلكتروني (Stripe) — تُلغى بالاسترداد من Stripe وليس بالحذف")
+    out = {"deleted": True, "kind": "entry", "subscription": "none", "request_id": None}
+    user_id = org_id = None
+    plan_label = rev.plan_name or ""
+    try:
+        req = None
+        if rev.request_id:
+            req = (
+                await db.execute(
+                    select(SubscriptionRequest).where(SubscriptionRequest.id == rev.request_id).with_for_update()
+                )
+            ).scalar_one_or_none()
+        if req is not None and req.status == "approved":
+            from app.domain.services.section_entitlements import cancel, package_key, subscriptions as _subs
+            org = (
+                await db.execute(select(Organization).where(Organization.id == uuid.UUID(str(req.organization_id))).with_for_update())
+            ).scalar_one_or_none()
+            invoice = (
+                await db.execute(select(SubscriptionInvoice).where(SubscriptionInvoice.request_id == req.id))
+            ).scalars().first()
+            now = datetime.now(timezone.utc)
+            if org is not None:
+                key = package_key(req.plan_name)
+                entry = _subs(org).get(key)
+                added_from = _aware_dt(invoice.subscription_start_date) if invoice is not None else None
+                entry_start = _aware_dt(datetime.fromisoformat(entry["start_date"])) if entry and entry.get("start_date") else None
+                renewal = bool(entry and entry.get("status") == "active" and added_from and entry_start
+                               and added_from > entry_start + timedelta(minutes=5))
+                if renewal:
+                    # this payment only EXTENDED a period paid for earlier: take back the added part only
+                    entries = _subs(org)
+                    entries[key] = {**entries[key], "end_date": added_from.isoformat()}
+                    org.section_subscriptions = entries
+                    if (org.subscription_plan or "") == key:
+                        org.subscription_end_date = added_from
+                    for srow in (await db.execute(select(StripeSubscription).where(
+                            StripeSubscription.organization_id == org.id, StripeSubscription.status == "active",
+                            StripeSubscription.plan_name == req.plan_name))).scalars().all():
+                        srow.current_period_end = added_from
+                    out["subscription"] = "shortened" if added_from > now else "ended"
+                else:
+                    cancel(org, key)
+                    for srow in (await db.execute(select(StripeSubscription).where(
+                            StripeSubscription.organization_id == org.id, StripeSubscription.status == "active",
+                            StripeSubscription.plan_name == req.plan_name))).scalars().all():
+                        srow.status = "cancelled"
+                        srow.current_period_end = now
+                    out["subscription"] = "cancelled"
+            if invoice is not None:
+                await db.delete(invoice)
+            # back to the requests list, as it was before the approval
+            req.status = "pending"
+            req.reviewed_at = None
+            req.reviewed_by = None
+            out["request_id"] = str(req.id)
+            user_id, org_id = req.user_id, req.organization_id
+            plan_label = _PLAN_AR.get(package_key(req.plan_name), req.plan_name or "")
+            await _notify_user(
+                db, org_id, user_id, type_="warning", title="تم إلغاء تفعيل الاشتراك",
+                message=f"ألغت إدارة المنصة تفعيل اشتراك ({plan_label}) وأعادت طلبك للمراجعة. للاستفسار تواصل مع الدعم.",
+                payload="/subscription",
+            )
+        logger.info("accounting_entry_deleted entry_id=%s amount=%s currency=%s bank_id=%s request_id=%s subscription=%s",
+                    rev.id, rev.amount, rev.currency, rev.bank_account_id, out["request_id"], out["subscription"])
+        await db.delete(rev)
+        await db.commit()
+    except HTTPException:
+        await db.rollback()
+        raise
+    except Exception:
+        await db.rollback()
+        logger.exception("accounting_entry_delete_failed entry_id=%s", entry_id)
+        raise HTTPException(status_code=500, detail="تعذر حذف العملية — لم يتغير أي شيء")
+    if user_id is not None:
+        try:
+            from app.domain.services import push_service
+            await push_service.notify_user(
+                db, user_id=user_id, title="تم إلغاء تفعيل الاشتراك",
+                body="ألغت الإدارة تفعيل اشتراكك وأعادت طلبك للمراجعة.",
+                action="open_screen", action_payload="/subscription",
+            )
+        except Exception:  # noqa: BLE001 - best effort push
+            pass
+    return ok(out)
+
+
 # ════════════════════════════════════════════════════════════
 #  PLATFORM CONTROLS — maintenance / disabled buttons / trial / force-paywall
 # ════════════════════════════════════════════════════════════

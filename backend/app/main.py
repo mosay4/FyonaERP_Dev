@@ -160,6 +160,9 @@ async def lifespan(app: FastAPI):
     # on hold until the Recovery Center opens it).
     from app.core import write_freeze as _write_freeze
     _write_freeze.task = asyncio.create_task(_write_freeze.ownership_loop(async_session_factory))
+    # Connected-now counter for capacity planning (10-12): one small write per worker, twice a minute.
+    from app.core import online_presence as _online_presence
+    _online_presence.task = asyncio.create_task(_online_presence.loop(async_session_factory))
     initialize_firebase()
     try:
         async with async_session_factory() as session:
@@ -348,6 +351,8 @@ app.add_middleware(AllBranchesReadOnlyMiddleware)
 app.add_middleware(EmployeeBankResponseGuard)
 app.add_middleware(_asgi_layers.SecurityHeaders)
 app.add_middleware(PrometheusMiddleware)
+from app.core import online_presence as _online_presence_layer  # noqa: E402
+app.add_middleware(_online_presence_layer.Layer)
 if settings.RATE_LIMIT_ENABLED:
     app.add_middleware(
         RateLimitMiddleware,
