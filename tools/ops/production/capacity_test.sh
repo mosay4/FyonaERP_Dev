@@ -8,11 +8,12 @@
 #
 # Each step: 100,000 registered accounts, N connected devices, a rising rate
 # of financial operations, random disconnects and lost replies, one worker
-# killed and one full restart. A step PASSES only when
+# killed, one full restart, one undisturbed step and one overload step. A step PASSES only when
 #   * no operation is lost, none is applied twice, sequence has no gap;
 #   * every device's ledger equals the server's order;
 #   * no operation is left waiting on the server at the end;
-#   * 95% of pushes answer within FYONA_CAP_P95_MS (default 3000 ms).
+#   * in the undisturbed step, 95% of pushes answer within FYONA_CAP_P95_MS
+#     (default 3000 ms).
 # The last passing step is the PROVEN capacity. Nothing here is an estimate.
 #
 # Never run this after the server is opened to users.
@@ -48,8 +49,8 @@ proven=0
 for active in $steps; do
   name="$out/cap-100k-$((active * 3))"
   rate=$((active * 3 / 100)); ((rate < 5)) && rate=5      # ~1 operation per device every 100 s
-  cfg=$(printf '{"registered":100000,"active":%d,"steps":[[%d,120],[%d,120],[%d,120]],"kill_worker":true,"restart_all":true}' \
-        "$active" "$rate" "$rate" "$((rate * 2))")
+  cfg=$(printf '{"registered":100000,"active":%d,"steps":[[%d,120],[%d,120],[%d,120],[%d,120]],"kill_worker":true,"restart_all":true}' \
+        "$active" "$rate" "$rate" "$rate" "$((rate * 2))")
   echo "== $((active * 3)) connected devices, $rate then $((rate * 2)) operations/s"
   if ! STRESS_CFG="$cfg" timeout 3600 "$code/tools/loadtest/stress/run.sh" "$code" "$name.json" "$workers" 8000 >"$name.log" 2>&1; then
     echo "   run failed — see $name.log"; break
@@ -58,7 +59,10 @@ for active in $steps; do
 import json, sys
 d = json.load(open(sys.argv[1])); limit = float(sys.argv[2])
 i, left = d["integrity"], d["server_left_for_test_ops"]
-p95 = max(s["push_ms_p95"] for s in d["steps"][:2])   # the third step is deliberate overload
+# Step 1 kills one worker and step 2 restarts the whole server on purpose
+# (their delays are the outage itself); step 3 is the same rate undisturbed
+# and is the one judged for speed; step 4 is deliberate overload.
+p95 = d["steps"][2]["push_ms_p95"]
 bad = [k for k in ("missing_ops", "extra_ops", "seq_mismatch", "seq_gaps_or_dupes",
                    "ledger_mismatch_devices", "price_conflicts_disagree") if i[k]]
 bad += [k for k in ("inbox_rows", "ops_without_inbox") if left.get(k)]
