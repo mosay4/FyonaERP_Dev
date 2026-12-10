@@ -1,3 +1,4 @@
+import 'core/logging/release_output.dart';
 import 'package:fyona_flutter/features/subscription/presentation/providers/apple_iap_provider.dart';
 import 'features/gold/data/gold_background.dart';
 import 'features/gold/gold_feature.dart';
@@ -49,6 +50,7 @@ import 'package:image_picker_platform_interface/image_picker_platform_interface.
 
 @pragma('vm:entry-point')
 Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
+  quietReleaseOutput();
   try {
     await _showBackgroundPush(message);
   } catch (_) {}
@@ -204,6 +206,7 @@ Future<void> _showBackgroundPush(RemoteMessage message) async {
 String _savedLocale = 'ar';
 
 Future<void> main() async {
+  quietReleaseOutput();
   StartupLogger.log('STARTUP_BEGIN');
   WidgetsFlutterBinding.ensureInitialized();
   // Owner 08-12: this isolate runs the screens; a background run that lands

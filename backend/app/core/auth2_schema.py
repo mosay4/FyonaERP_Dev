@@ -25,6 +25,15 @@ async def _has_table(engine, name: str) -> bool:
             sa.text("SELECT to_regclass(:n) IS NOT NULL"), {"n": f"public.{name}"}))
 
 
+SCALE_INDEXES = (
+    ("users", "ix_users_organization_id", "organization_id"),
+    ("user_sessions", "ix_user_sessions_user_active", "user_id, is_active"),
+    ("roles", "ix_roles_organization_id", "organization_id"),
+    ("role_permissions", "ix_role_permissions_role_id", "role_id"),
+    ("apple_iap_transactions", "ix_apple_iap_transactions_user_id", "user_id"),
+)
+
+
 async def install(engine) -> None:
     import app.domain.entities.auth_entities  # noqa: F401
     from app.domain.entities import auth2_entities as m
@@ -88,3 +97,13 @@ async def install(engine) -> None:
                 await conn.execute(sa.text(
                     "CREATE UNIQUE INDEX IF NOT EXISTS ux_device_tokens_user_token "
                     "ON device_tokens (user_id, token)"))
+            # Production readiness (10-12): look-ups that grow with the
+            # number of accounts had no index (found from the live scan
+            # counters: users by organization 1.2 M scans, sessions by user
+            # 228 k). Harmless on 36 accounts, a full table read per request
+            # on 100,000. Only indexes: no data and no behaviour changes.
+            for table, name, columns in SCALE_INDEXES:
+                if await conn.scalar(sa.text("SELECT to_regclass(:t) IS NOT NULL"),
+                                     {"t": f"public.{table}"}):
+                    await conn.execute(sa.text(
+                        f"CREATE INDEX IF NOT EXISTS {name} ON {table} ({columns})"))

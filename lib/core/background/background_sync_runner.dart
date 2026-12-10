@@ -26,6 +26,7 @@ import '../../features/personal/data/peer_store.dart';
 import '../../features/personal/presentation/providers/peer_relay_provider.dart';
 import '../../features/personal/presentation/providers/personal_relay_provider.dart';
 import '../config/app_config.dart';
+import '../logging/release_output.dart';
 import '../di/providers.dart' show apiClientProvider, secureStorageProvider;
 import '../services/connectivity_service.dart';
 import 'background_sync.dart';
@@ -34,6 +35,7 @@ import 'background_sync.dart';
 /// tasks). Registered by main() through [BackgroundSync.init].
 @pragma('vm:entry-point')
 void fyonaBackgroundDispatcher() {
+  quietReleaseOutput();
   WidgetsFlutterBinding.ensureInitialized();
   Workmanager().executeTask(
     (task, inputData) => BackgroundSyncRunner.run(task),

@@ -27,6 +27,38 @@ SERVE_PORT = 18084
 ENROLL_PORT = 18085
 API_PORT = 18083
 QA_ORIGIN = "https://qa.fyonacompany.com:18443"
+
+
+def public_origin():
+    """Production readiness (10-12): the public address of this server. The
+    production unit sets FYONA_PUBLIC_ORIGIN (HTTPS, a fyonacompany.com host);
+    unset, everything stays exactly as on the test server."""
+    origin = os.environ.get("FYONA_PUBLIC_ORIGIN", "").strip().rstrip("/")
+    if not origin:
+        return QA_ORIGIN
+    if not re.fullmatch(r"https://[a-z0-9-]+(\.[a-z0-9-]+)*\.fyonacompany\.com(:\d{2,5})?", origin):
+        sys.exit("FYONA_PUBLIC_ORIGIN must be an HTTPS fyonacompany.com address.")
+    return origin
+
+
+def public_hosts():
+    """Host names this server answers to: the test name (kept, so installed
+    apps and the providers' registered webhooks keep working after a move)
+    plus the production one."""
+    hosts = ["qa.fyonacompany.com"]
+    host = public_origin().split("://", 1)[1].split(":", 1)[0]
+    if host not in hosts:
+        hosts.append(host)
+    return hosts
+
+
+def trusted_proxies():
+    """Addresses whose X-Forwarded-For is believed (loopback Caddy and the
+    forwarding front server). FYONA_TRUSTED_PROXIES replaces the list."""
+    value = os.environ.get("FYONA_TRUSTED_PROXIES", "").strip() or "127.0.0.1,187.77.84.224"
+    if not re.fullmatch(r"[0-9a-fA-F:.,]+", value):
+        sys.exit("FYONA_TRUSTED_PROXIES must be a list of addresses.")
+    return value
 MANAGED_ENROLL_ROOT = Path("/var/lib/private/fyona-directory-qa-enroll/run")
 BUSINESS_FLAGS = (
     "FYONA_QA_ENROLL_NEW_LEDGER",
@@ -123,6 +155,7 @@ import uvicorn
 from app.core import version
 from starlette.responses import JSONResponse
 managed = os.environ['FYONA_QA_REMOTE'] == '1'
+PUBLIC_HOSTS = frozenset(h for h in os.environ.get('FYONA_PUBLIC_HOSTS', 'qa.fyonacompany.com').split(',') if h)
 WORKERS = max(1, int(os.environ.get('FYONA_QA_API_WORKERS', '1')))
 scenarios = os.environ.get('FYONA_QA_BUSINESS_SCENARIOS') == '1'
 existing_business_qa = os.environ.get('FYONA_QA_KEEP_EXISTING_DATA') == '1'
@@ -132,7 +165,8 @@ if managed or scenarios:
 if managed:
     release_info = version.get_version_info
     def qa_version_info():
-        return {**release_info(), 'environment': 'phase-one-qa'}
+        return {**release_info(),
+                'environment': os.environ.get('FYONA_ENVIRONMENT_LABEL') or 'phase-one-qa'}
     # Health caches version information at import.
     version.get_version_info = qa_version_info
 from app import main
@@ -201,7 +235,7 @@ def _http_guard(f):
 async def qa_private_accounts_only(request, call_next):
     if not managed and not qa_directory.INVITES:
         return await call_next(request)
-    if request.url.hostname == 'qa.fyonacompany.com' and not Path('ready').is_file():
+    if request.url.hostname in PUBLIC_HOSTS and not Path('ready').is_file():
         return JSONResponse({'status': 'starting'}, status_code=503)
     path = request.url.path.rstrip('/')
     invite_routes = frozenset(('/api/v1/auth/register',
@@ -366,11 +400,23 @@ if __name__ in ('__main__', '<string>') and WORKERS == 1:
                         out.writelines(f'{c} {k}\\n' for k, c in _stall.most_common(25))
         threading.Thread(target=_sample, daemon=True).start()
     uvicorn.run(main.app, host='127.0.0.1', port=int(os.environ['FYONA_QA_API_PORT']),
-                forwarded_allow_ips='127.0.0.1,187.77.84.224',
+                forwarded_allow_ips=os.environ.get('FYONA_TRUSTED_PROXIES') or '127.0.0.1,187.77.84.224',
                 limit_concurrency=int(os.environ.get('FYONA_QA_API_CONCURRENCY', '40')),
                 timeout_keep_alive=10,
                 timeout_graceful_shutdown=int(os.environ.get('FYONA_QA_GRACEFUL_SECONDS', '3')))
 """
+
+
+def pg_extra():
+    """More PostgreSQL settings for a larger machine, e.g.
+    FYONA_QA_PG_EXTRA="effective_cache_size=6GB,work_mem=8MB". Names and
+    plain values only; unset changes nothing."""
+    out = ""
+    for pair in filter(None, os.environ.get("FYONA_QA_PG_EXTRA", "").split(",")):
+        if not re.fullmatch(r"[a-z_]{3,40}=[A-Za-z0-9.]{1,16}", pair.strip()):
+            sys.exit("FYONA_QA_PG_EXTRA: name=value pairs only.")
+        out += f" -c {pair.strip()}"
+    return out
 
 
 def port():
@@ -484,7 +530,8 @@ def main():
     postgres("pg_ctl", "-D", str(cluster / "data"), "-l", str(cluster / "pg.log"),
              "-o", (f"-p {pg} -h 127.0.0.1 -k {cluster} "
                     f"-c shared_buffers={os.environ.get('FYONA_QA_PG_SHARED_BUFFERS', '32MB')} "
-                    f"-c max_connections={os.environ.get('FYONA_QA_PG_MAX_CONNECTIONS', '24')}"),
+                    f"-c max_connections={os.environ.get('FYONA_QA_PG_MAX_CONNECTIONS', '24')}"
+                    + pg_extra()),
              "-w", "start")
 
     def close_pg():
@@ -525,8 +572,12 @@ def main():
         "HTTP_PROXY": "http://127.0.0.1:1",
         "NO_PROXY": "127.0.0.1,localhost",
         "ALLOWED_HOSTS": json.dumps(["127.0.0.1", "localhost"] +
-                                   (["qa.fyonacompany.com"] if managed else [])),
-        "API_BASE_URL": QA_ORIGIN if managed else f"http://127.0.0.1:{api_port}",
+                                   (public_hosts() if managed else [])),
+        "FYONA_PUBLIC_HOSTS": ",".join(public_hosts()),
+        "FYONA_TRUSTED_PROXIES": trusted_proxies(),
+        **({"FYONA_ENVIRONMENT_LABEL": os.environ["FYONA_ENVIRONMENT_LABEL"]}
+           if re.fullmatch(r"[a-z0-9-]{3,32}", os.environ.get("FYONA_ENVIRONMENT_LABEL", "")) else {}),
+        "API_BASE_URL": public_origin() if managed else f"http://127.0.0.1:{api_port}",
         "DEPLOY_SHA": ("phase-one-qa-enroll-6193-link" if link_probes else
                        "phase-one-qa-enroll-6193-business" if managed and business_flags else
                        "phase-one-qa-enroll-6193" if invites else "phase-one-qa-6193"),
@@ -724,7 +775,7 @@ def main():
         (root / "fyona_qa_server.py").write_text(SERVER)
         api = spawn("api", [python, "-m", "uvicorn", "fyona_qa_server:app", "--app-dir", str(root),
                             "--workers", str(workers), "--host", "127.0.0.1", "--port", str(api_port),
-                            "--forwarded-allow-ips", "127.0.0.1,187.77.84.224",
+                            "--forwarded-allow-ips", trusted_proxies(),
                             "--limit-concurrency", os.environ.get("FYONA_QA_API_CONCURRENCY", "40"),
                             "--timeout-keep-alive", "10",
                             # A stop waits for running requests, not for
@@ -745,7 +796,7 @@ def main():
     else:
         sys.exit(f"Unreachable test API. See {root / 'api.log'}")
     fixture_path = root / "fixture.json"
-    public_base = f"{QA_ORIGIN}/api/v1" if managed else base
+    public_base = f"{public_origin()}/api/v1" if managed else base
     if managed and fixture_path.is_file():
         # Preserve tester login on an intentional sandbox restart. The lab
         # PostgreSQL data is disposable; the on-device directory is not.

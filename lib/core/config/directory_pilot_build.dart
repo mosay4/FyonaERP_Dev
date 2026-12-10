@@ -16,9 +16,24 @@ abstract final class DirectoryPilotBuild {
   static String get baseUrl => setupUri?.toString() ?? loopbackBase;
 
   static Uri? get setupUri =>
-      const {loopbackBase, stagingBase}.contains(setupUrl)
+      const {loopbackBase, stagingBase}.contains(setupUrl) || approved(setupUrl)
       ? Uri.parse(setupUrl)
       : null;
+
+  /// Production readiness (10-12): the public release names its own server
+  /// at build time. Only an encrypted address on the company's own domain is
+  /// accepted — anything else falls back to the loopback lab, as before.
+  static bool approved(String url) {
+    final uri = Uri.tryParse(url);
+    return uri != null &&
+        uri.scheme == 'https' &&
+        uri.userInfo.isEmpty &&
+        !uri.hasQuery &&
+        !uri.hasFragment &&
+        uri.path == '/api/v1' &&
+        uri.host.endsWith('.fyonacompany.com') &&
+        RegExp(r'^[a-z0-9-]+(\.[a-z0-9-]+)*$').hasMatch(uri.host);
+  }
 
   static bool allows(Uri uri) {
     final origin = setupUri ?? Uri.parse(loopbackBase);

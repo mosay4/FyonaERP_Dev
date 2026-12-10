@@ -63,10 +63,21 @@ async def test_debt_copies_cannot_leave_readable_or_reach_the_wrong_people(world
                            json={"device_id": phone, "public_key": b64(raw_public(key))}),
            "steal device id", {403})
     # Only the merchant side may list the customer's keys.
-    for who, dev in (("customer", phone), ("rival", phone), ("worker", staff)):
+    for who, dev in (("customer", phone), ("rival", phone)):
         _check(await http.post(f"{relay}/keys", headers=p[who].headers(branch=False),
                                json={"device_id": dev, "link_id": str(link)}),
                f"keys as {who}", {403})
+    # Test logic corrected 10-12 (the nightly red team failed on it since
+    # 07-12): by the owner's decision of 07-12h an ACTIVE employee of the
+    # merchant is on the merchant side — his phone publishes the sealed debt
+    # copy of a customer he linked, so he reads that customer's PUBLIC keys
+    # (business_peer_relay._active_employee). He still gets them only with
+    # his own device, and only the customer's devices are listed.
+    staff_keys = _check(await http.post(f"{relay}/keys", headers=w, json={
+        "device_id": staff, "link_id": str(link)}), "keys as worker", {200}).json()["data"]["devices"]
+    assert [k["device_id"] for k in staff_keys] == [phone]
+    _check(await http.post(f"{relay}/keys", headers=w, json={
+        "device_id": shop, "link_id": str(link)}), "keys as worker with the shop's device", {403})
     keys = _check(await http.post(f"{relay}/keys", headers=m, json={
         "device_id": shop, "link_id": str(link)}), "keys", {200}).json()["data"]["devices"]
     assert [k["device_id"] for k in keys] == [phone]

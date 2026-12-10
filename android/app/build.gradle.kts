@@ -55,8 +55,12 @@ android {
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        // Production readiness (10-12): the store bundle is built with
+        // FYONA_HTTPS_ONLY=1 — it talks to its HTTPS server only, so the
+        // platform refuses any unencrypted web request.
         manifestPlaceholders["fyonaCleartext"] =
-            if (directoryPilot && System.getenv("FYONA_DIRECTORY_PILOT_HTTPS") == "1") "false" else "true"
+            if (System.getenv("FYONA_HTTPS_ONLY") == "1" ||
+                (directoryPilot && System.getenv("FYONA_DIRECTORY_PILOT_HTTPS") == "1")) "false" else "true"
         resourceConfigurations.addAll(listOf("ar", "en"))
         // Release ships arm64 only (smaller APK, fits Telegram's 50MB limit).
         ndk {

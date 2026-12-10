@@ -731,3 +731,8 @@ CREATE TABLE IF NOT EXISTS business_relay_delivered (
 async def install(conn: AsyncConnection) -> None:
     await conn.run_sync(metadata.create_all)
     await conn.execute(text(DELIVERED_DDL))
+    # Production readiness (10-12): the periodic purge of this list read the
+    # whole table every time (one row per delivered operation, 90 days).
+    await conn.execute(text(
+        "CREATE INDEX IF NOT EXISTS business_relay_delivered_created "
+        "ON business_relay_delivered (created_us)"))

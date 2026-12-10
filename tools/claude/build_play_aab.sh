@@ -10,7 +10,11 @@ props="$keydir/key.properties"; store="$keydir/upload-keystore.jks"
 expected='2B:8F:0F:B3:0A:60:80:53:FF:4D:22:EC:A0:E2:D5:60:40:80:D1:F0:2C:F5:B2:6E:A3:B8:DE:4E:55:4D:B2:88'
 export ANDROID_HOME=${ANDROID_HOME:-/opt/fyona/android-sdk} JAVA_HOME=${JAVA_HOME:-/opt/fyona/java17}
 export PATH=/opt/fyona/flutter/bin:$JAVA_HOME/bin:$PATH
-base=https://qa.fyonacompany.com:18443/api/v1
+# The server this bundle talks to (HTTPS, a fyonacompany.com host). The
+# public release passes the production address; the default is the test server.
+base="${FYONA_SERVER_BASE:-https://qa.fyonacompany.com:18443/api/v1}"
+case "$base" in https://*.fyonacompany.com/api/v1|https://*.fyonacompany.com:*/api/v1) ;; *) echo "refused server address: $base"; exit 1;; esac
+export FYONA_HTTPS_ONLY=1
 # Obfuscated (security round 06-12); the symbols stay here, never in the
 # bundle — upload them to Play Console only for readable crash reports.
 nice -n 10 flutter build appbundle --release --no-pub --build-number="$build" \
