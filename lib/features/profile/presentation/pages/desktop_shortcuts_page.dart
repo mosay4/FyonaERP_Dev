@@ -378,9 +378,12 @@ class _Cap extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
+    // A fixed height: `alignment` would otherwise stretch the cap to fill a
+    // taller parent (the capture box in the edit dialog).
     return Container(
+      height: 30,
       constraints: const BoxConstraints(minWidth: 30),
-      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 9),
       decoration: BoxDecoration(
         color: dark ? const Color(0xFF2A2C33) : Colors.white,
         borderRadius: BorderRadius.circular(8),

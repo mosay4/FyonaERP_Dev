@@ -1297,12 +1297,16 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
     // renders — subscription + live countdown included.
     Widget renderFrom(Map<String, dynamic> s) {
       final status = s['status'] as String? ?? 'none';
-      final plan =
+      final rawPlan =
           s['plan_name'] as String? ??
           (user?.subscriptionPlan != null &&
                   (user!.subscriptionPlan!.isNotEmpty)
               ? user!.subscriptionPlan!
               : l10n.translate('profilePlanTrial'));
+      // The computer plan's id is «desktop»: show its name (owner 11-12).
+      final plan = rawPlan.toLowerCase() == 'desktop'
+          ? l10n.translate('deskPlanName')
+          : rawPlan;
       final badgeText = status == 'active'
           ? l10n.translate('status_active')
           : (status == 'trial'
@@ -1310,7 +1314,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
                 : l10n.translate('profileExpiredBadge'));
       final identity = status == 'trial'
           ? AppColors.success
-          : subscriptionIdentityColor(plan);
+          : subscriptionIdentityColor(rawPlan);
       final endDate =
           s['end_date']?.toString() ??
           (status == 'trial'
@@ -4948,6 +4952,7 @@ class _SubscriptionDetailsSheetState extends State<_SubscriptionDetailsSheet> {
       'personal' => AppLocalizations.t('planPersonal'),
       'business' => AppLocalizations.t('planBusiness'),
       'premium' => AppLocalizations.t('planPremium'),
+      'desktop' => AppLocalizations.t('deskPlanName'),
       'trial' => AppLocalizations.t('profilePlanTrial'),
       _ => p ?? '—',
     };

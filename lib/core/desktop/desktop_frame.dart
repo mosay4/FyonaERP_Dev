@@ -94,6 +94,7 @@ abstract final class DeskColors {
 
 class _DesktopFrameState extends ConsumerState<DesktopFrame> {
   String? _reported;
+  GoRouterDelegate? _delegate;
 
   @override
   void initState() {
@@ -102,7 +103,33 @@ class _DesktopFrameState extends ConsumerState<DesktopFrame> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Pages opened with push (the profile from the top bar) leave the shell
+    // location unchanged: the side menu follows the router's real location.
+    final delegate = GoRouter.maybeOf(context)?.routerDelegate;
+    if (delegate != _delegate) {
+      _delegate?.removeListener(_onRoute);
+      _delegate = delegate?..addListener(_onRoute);
+    }
+  }
+
+  void _onRoute() {
+    if (mounted) setState(() {});
+  }
+
+  /// The screen really on top (including pushed pages).
+  String _liveLocation() {
+    try {
+      final path = _delegate?.currentConfiguration.uri.path;
+      if (path != null && path.isNotEmpty) return path;
+    } catch (_) {}
+    return widget.location;
+  }
+
+  @override
   void dispose() {
+    _delegate?.removeListener(_onRoute);
     HardwareKeyboard.instance.removeHandler(_onKey);
     super.dispose();
   }
@@ -263,7 +290,7 @@ class _DesktopFrameState extends ConsumerState<DesktopFrame> {
       children: [
         _SideMenu(
           width: width,
-          location: location,
+          location: _liveLocation(),
           activeSession: sessions.active,
           onHome: () => _workspace(RouteNames.dashboard),
           onService: _service,
