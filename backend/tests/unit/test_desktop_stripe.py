@@ -195,3 +195,55 @@ async def test_cancelled_subscription_turns_auto_renew_off():
                                  metadata={"fyona_kind": "desktop", "fyona_org_id": str(org.id)})
     await service.subscription_changed(stripe_sub, "canceled")
     assert await service.auto_renew_state(org) is None
+
+
+@pytest.mark.asyncio
+async def test_in_app_intent_activates_through_the_status_poll():
+    """Round 3 (owner 11-12): the computer pays inside the app — the poll
+    asks Stripe and only ITS «succeeded» (right amount) activates."""
+    org, payment, db, service, fake, _session = _setup(status="pending")
+    intent = SimpleNamespace(id="pi_1", status="succeeded", amount=12000, currency="usd",
+                             metadata={"fyona_kind": "desktop", "fyona_payment_id": str(payment.id),
+                                       "fyona_org_id": str(org.id)})
+    fake.PaymentIntent.retrieve = staticmethod(lambda _id: intent)
+
+    async def _by_intent(_id):
+        return payment
+    service._payment_by_intent = _by_intent
+
+    async def _renewal(*_a):
+        return None
+    service._start_renewal = _renewal
+
+    async def _no_renew(_org):
+        return None
+    service.auto_renew_state = _no_renew
+    result = await service.payment_status(str(payment.id), org)
+    assert result["status"] == "paid" and result["activated"] is True
+    assert desk.paid_entry(org) is not None
+
+
+@pytest.mark.asyncio
+async def test_in_app_intent_not_succeeded_stays_pending():
+    org, payment, _db, service, fake, _session = _setup(status="pending")
+    fake.PaymentIntent.retrieve = staticmethod(
+        lambda _id: SimpleNamespace(id="pi_1", status="requires_payment_method", amount=12000, currency="usd"))
+
+    async def _no_renew(_org):
+        return None
+    service.auto_renew_state = _no_renew
+    result = await service.payment_status(str(payment.id), org)
+    assert result["status"] == "pending" and desk.paid_entry(org) is None
+
+
+def test_card_frame_page_holds_no_secret():
+    from app.domain.services.desktop_card_frame import PAGE
+    assert "js.stripe.com/v3" in PAGE and "confirmCardPayment" in PAGE
+    assert "pk_live" not in PAGE and "sk_" not in PAGE
+
+
+def test_card_frame_policy_pins_its_script_and_stripe_only():
+    from app.domain.services.desktop_card_frame import CSP
+    assert "'sha256-" in CSP and "https://js.stripe.com" in CSP
+    assert "'unsafe-inline'" not in CSP.split("script-src", 1)[1].split(";", 1)[0]
+    assert "frame-ancestors 'none'" in CSP

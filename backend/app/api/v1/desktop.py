@@ -25,6 +25,7 @@ from app.core.logging import get_logger
 from app.core.paths import UPLOAD_ROOT
 from app.domain.entities.auth_entities import Organization, User
 from app.domain.entities.notification_entities import AppNotification
+from app.domain.services import desktop_card_frame as desk_card_frame
 from app.domain.services import desktop_edition as desk
 
 logger = get_logger(__name__)
@@ -57,7 +58,11 @@ async def desktop_plan(db: AsyncSession = Depends(get_db)):
         stripe_on = await PaymentService(db)._enabled()
     except Exception:  # noqa: BLE001 - shown as «card unavailable»
         stripe_on = False
-    return ok({**desk.public_plan(await desk.load_config(db)), "stripe": bool(stripe_on)})
+    from app.core.config import settings
+    pk = settings.STRIPE_PUBLISHABLE_KEY if stripe_on else None
+    # The publishable key is public by design (the in-app card fields need it).
+    return ok({**desk.public_plan(await desk.load_config(db)), "stripe": bool(stripe_on and pk),
+               "stripe_pk": pk or ""})
 
 
 @router.post("/trial")
@@ -185,6 +190,47 @@ async def desktop_stripe_checkout(request: Request,
         logger.warning("desktop_checkout_failed", org_id=str(org.id), error=str(exc))
         raise HTTPException(502, detail="تعذّر فتح صفحة الدفع الآن، حاول بعد قليل")
     return ok(result)
+
+
+@router.post("/stripe/intent")
+async def desktop_stripe_intent(request: Request,
+                                user_id: UUID = Depends(get_current_user_uuid),
+                                org_id: str = Depends(get_current_org_id),
+                                db: AsyncSession = Depends(get_db)):
+    """In-app card payment (owner 11-12, round 3: never out to a website):
+    a PaymentIntent at the admin price the app confirms with Stripe's own
+    card fields inside the app; the card is saved for the yearly renewal."""
+    _require_computer(request)
+    org = await _own_org(db, org_id, user_id)
+    cfg = await desk.load_config(db)
+    if not cfg.get("enabled", True):
+        raise HTTPException(400, detail="بيع اشتراك الكمبيوتر متوقف حالياً من الإدارة")
+    from app.domain.services.desktop_stripe import DesktopStripe
+    from app.domain.services.payment_service import StripeNotConfiguredError
+    try:
+        result = await DesktopStripe(db).create_intent(await db.get(User, user_id), org, cfg)
+    except StripeNotConfiguredError:
+        raise HTTPException(400, detail="الدفع بالبطاقة متوقف حالياً")
+    except ValueError as exc:
+        raise HTTPException(400, detail=str(exc))
+    except Exception as exc:  # noqa: BLE001 - Stripe unreachable / refused
+        logger.warning("desktop_intent_failed", org_id=str(org.id), error=str(exc))
+        raise HTTPException(502, detail="تعذّر بدء الدفع الآن، حاول بعد قليل")
+    if not result.get("publishable_key"):
+        raise HTTPException(400, detail="الدفع بالبطاقة متوقف حالياً")
+    return ok(result)
+
+
+@router.get("/stripe/card-frame", include_in_schema=False)
+async def desktop_card_frame():
+    """Stripe's secure card fields for the app's embedded view (no data,
+    no secrets: the app hands the key and the payment to it in memory)."""
+    from fastapi.responses import HTMLResponse
+    return HTMLResponse(desk_card_frame.PAGE, headers={
+        "Cache-Control": "no-store",
+        "Content-Security-Policy": desk_card_frame.CSP,
+        "X-Robots-Tag": "noindex",
+    })
 
 
 @router.get("/stripe/payments/{payment_id}")

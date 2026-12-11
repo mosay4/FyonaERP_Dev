@@ -12,6 +12,7 @@ import '../../../../core/desktop/desk_glass.dart';
 import '../../../../core/desktop/desktop_frame.dart' show DeskColors;
 import '../../../../core/localization/app_localizations.dart';
 import '../../../../core/network/api_exceptions.dart';
+import '../../../../core/network/api_client.dart' show serverBaseUrlProvider;
 import '../../../../core/network/dio_provider.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../shared/providers/platform_controls_provider.dart';
@@ -19,11 +20,12 @@ import '../../../../shared/widgets/payment_method_icons.dart';
 import '../../../auth/presentation/providers/auth_provider.dart';
 import '../../data/payment_methods_config.dart';
 import '../providers/subscription_providers.dart';
+import '../widgets/desk_card_fields.dart';
 import 'desktop_plan_page.dart' show DeskGlassTopBar, deskAmount;
 
 enum _Method { bank, card }
 
-enum _CardStage { idle, opening, waiting, done, failed }
+enum _CardStage { idle, opening, paying, waiting, done, failed }
 
 /// «تفعيل الاشتراك» on the computer (owner 11-12): its own page in the
 /// liver glass design, two ways to pay like the phones — bank transfer
@@ -57,6 +59,15 @@ class _DesktopSubscribePageState extends ConsumerState<DesktopSubscribePage> {
   Timer? _poll;
   DateTime? _pollUntil;
 
+  // In-app card payment (owner 11-12, round 3: never out to a website).
+  final _cardCtl = DeskCardFieldsController();
+  String _pk = '';
+  String? _clientSecret;
+  bool _cardComplete = false;
+  String? _cardError;
+  // No WebView2 on this PC: Stripe's secure page is the fallback.
+  bool _noWebview = !DeskCardFields.supported;
+
   ApiClient get _api => ref.read(apiClientProvider);
 
   @override
@@ -74,6 +85,7 @@ class _DesktopSubscribePageState extends ConsumerState<DesktopSubscribePage> {
         setState(() {
           _plan = {..._plan, ...data};
           _stripe = data['stripe'] == true;
+          _pk = '${data['stripe_pk'] ?? ''}';
         });
       } catch (_) {
         /* the plan passed in stays */
@@ -168,7 +180,56 @@ class _DesktopSubscribePageState extends ConsumerState<DesktopSubscribePage> {
     }
   }
 
-  // ── Card (Stripe) ──
+  // ── Card (Stripe), inside the app ──
+  Future<void> _payInApp() async {
+    if (_stage != _CardStage.idle && _stage != _CardStage.failed) return;
+    setState(() {
+      _stage = _CardStage.opening;
+      _cardError = null;
+    });
+    try {
+      // One PaymentIntent per visit: a declined card retries on the same one.
+      if (_clientSecret == null) {
+        final res = await _api.postSafe<Map<String, dynamic>>(
+          '/desktop/stripe/intent',
+          data: const {},
+          fromJson: (d) => Map<String, dynamic>.from(d as Map),
+        );
+        final data = res.data ?? const <String, dynamic>{};
+        _paymentId = '${data['payment_id']}';
+        _clientSecret = '${data['client_secret']}';
+      }
+      if (!mounted) return;
+      setState(() => _stage = _CardStage.paying);
+      await _cardCtl.pay(_clientSecret!);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _stage = _CardStage.idle;
+        _cardError = _error(e);
+      });
+    }
+  }
+
+  void _onCardResult(bool ok, String message) {
+    if (!mounted) return;
+    if (!ok) {
+      setState(() {
+        _stage = _CardStage.idle;
+        _cardError = message.isEmpty ? AppLocalizations.of(context).translate('deskCardFailed') : message;
+      });
+      return;
+    }
+    // Stripe took the payment: the server confirms it with Stripe and
+    // activates (the webhook may come first — one activation either way).
+    setState(() => _stage = _CardStage.waiting);
+    _pollUntil = DateTime.now().add(const Duration(minutes: 10));
+    _poll?.cancel();
+    _poll = Timer.periodic(const Duration(seconds: 2), (_) => _check());
+    unawaited(_check());
+  }
+
+  // Fallback (no WebView2): Stripe's secure page.
   Future<void> _payByCard() async {
     if (_stage == _CardStage.opening) return;
     setState(() => _stage = _CardStage.opening);
@@ -554,226 +615,261 @@ class _DesktopSubscribePageState extends ConsumerState<DesktopSubscribePage> {
 
   // ── Card section ──
   Widget _cardSection(AppLocalizations l10n) {
-    Widget step(int n, String key) => Padding(
-      padding: const EdgeInsets.symmetric(vertical: 6),
+    final ar = l10n.locale.languageCode == 'ar';
+    final plan = _plan;
+    final name = '${plan[ar ? 'name_ar' : 'name_en'] ?? l10n.translate('deskPlanName')}';
+    final amount = '${deskAmount(plan['price'])} ${plan['currency'] ?? 'USD'}';
+    final busy = _stage == _CardStage.opening || _stage == _CardStage.paying;
+
+    Widget line(IconData icon, String text) => Row(
+          children: [
+            Icon(icon, size: 18, color: DeskGlass.rose),
+            const SizedBox(width: 8),
+            Expanded(child: Text(text, style: DeskGlass.text(12.5, alpha: 0.8, height: 1.5))),
+          ],
+        );
+
+    // 1) The plan header (the phone's), 2) the card details with Stripe's
+    // own fields, 3) pay — all in the liver glass.
+    final header = Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(18),
+        gradient: LinearGradient(
+          colors: [Colors.white.withAlpha(40), Colors.white.withAlpha(12)],
+          begin: AlignmentDirectional.topStart,
+          end: AlignmentDirectional.bottomEnd,
+        ),
+        border: Border.all(color: Colors.white.withAlpha(80), width: 1.2),
+      ),
       child: Row(
         children: [
           Container(
-            width: 28,
-            height: 28,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: Colors.white.withAlpha(28),
-              border: Border.all(color: Colors.white.withAlpha(80)),
-            ),
-            child: Text(
-              '$n',
-              style: DeskGlass.text(13, weight: FontWeight.w900),
+            width: 46,
+            height: 46,
+            decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14)),
+            child: const Icon(Icons.workspace_premium_rounded, color: DeskColors.blood, size: 24),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(name, style: DeskGlass.text(16, weight: FontWeight.w900)),
+                Text(l10n.translate('subPayYearly'), style: DeskGlass.text(12.5, alpha: .75)),
+              ],
             ),
           ),
-          const SizedBox(width: 12),
-          Expanded(child: Text(l10n.translate(key), style: DeskGlass.text(14))),
+          Directionality(
+            textDirection: TextDirection.ltr,
+            child: Text(amount, style: DeskGlass.text(19, weight: FontWeight.w900)),
+          ),
         ],
       ),
     );
 
-    final Widget state = switch (_stage) {
-      _CardStage.done => Column(
-        key: const ValueKey('done'),
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              TweenAnimationBuilder<double>(
-                tween: Tween(begin: 0.4, end: 1),
-                duration: const Duration(milliseconds: 500),
-                curve: Curves.elasticOut,
-                builder: (_, v, child) =>
-                    Transform.scale(scale: v, child: child),
-                child: Container(
-                  width: 54,
-                  height: 54,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: DeskGlass.ok.withAlpha(60),
-                  ),
-                  child: const Icon(
-                    Icons.check_rounded,
-                    color: Colors.white,
-                    size: 34,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      l10n.translate('deskCardDone'),
-                      style: DeskGlass.text(19, weight: FontWeight.w900),
-                    ),
-                    Text(
-                      l10n.translate('deskCardDoneBody'),
-                      style: DeskGlass.text(13, alpha: 0.8),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 18),
-          GlassButton(
-            filled: true,
-            height: 52,
-            minWidth: 220,
-            icon: Icons.login_rounded,
-            label: l10n.translate('deskPlanEnter'),
-            onTap: () => Navigator.of(context).pop(true),
-          ),
-        ],
+    final details = Container(
+      padding: const EdgeInsets.fromLTRB(18, 16, 18, 14),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(18),
+        color: Colors.white.withAlpha(14),
+        border: Border.all(color: Colors.white.withAlpha(70), width: 1.2),
       ),
-      _CardStage.waiting => Column(
-        key: const ValueKey('waiting'),
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              const SizedBox(
-                width: 26,
-                height: 26,
-                child: CircularProgressIndicator(
-                  strokeWidth: 2.6,
-                  color: Colors.white,
-                ),
-              ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Text(
-                  l10n.translate('deskCardWaiting'),
-                  style: DeskGlass.text(14.5, height: 1.6),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 16),
-          Wrap(
-            spacing: 12,
-            runSpacing: 12,
-            children: [
-              GlassButton(
-                icon: Icons.open_in_new_rounded,
-                label: l10n.translate('deskCardReopen'),
-                onTap: _openCheckout,
-              ),
-              GlassButton(
-                icon: Icons.close_rounded,
-                label: l10n.translate('cancel'),
-                onTap: () {
-                  _poll?.cancel();
-                  setState(() => _stage = _CardStage.idle);
-                },
-              ),
-            ],
-          ),
-        ],
-      ),
-      _ => Column(
-        key: ValueKey(_stage),
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          if (_stage == _CardStage.failed) ...[
-            GlassChip(
-              icon: Icons.error_outline_rounded,
-              text: l10n.translate('deskCardFailed'),
-              color: const Color(0xFFFFA3AF),
-            ),
-            const SizedBox(height: 14),
-          ],
-          GlassButton(
-            filled: true,
-            height: 52,
-            minWidth: 240,
-            busy: _stage == _CardStage.opening,
-            icon: Icons.lock_rounded,
-            label: l10n.translate('deskCardPay'),
-            onTap: _payByCard,
-          ),
-        ],
-      ),
-    };
-
-    return GlassPanel(
-      padding: const EdgeInsets.all(26),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Row(
             children: [
+              const Icon(Icons.credit_card_rounded, color: Colors.white, size: 20),
+              const SizedBox(width: 8),
               Expanded(
-                child: Text(
-                  l10n.translate('deskCardHowTitle'),
-                  style: DeskGlass.text(17, weight: FontWeight.w900),
-                ),
+                child: Text(l10n.translate('subPayCardDetails'), style: DeskGlass.text(14.5, weight: FontWeight.w900)),
               ),
               Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 10,
-                  vertical: 6,
-                ),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: PaymentMethodIcons.officialCardRow(height: 24),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(10)),
+                child: PaymentMethodIcons.officialCardRow(height: 20),
               ),
             ],
           ),
-          const SizedBox(height: 12),
-          step(1, 'deskCardStep1'),
-          step(2, 'deskCardStep2'),
-          step(3, 'deskCardStep3'),
-          const SizedBox(height: 14),
-          Row(
-            children: [
-              Icon(Icons.autorenew_rounded, size: 18, color: DeskGlass.rose),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  l10n.translate('deskSubRenewNote'),
-                  style: DeskGlass.text(12.5, alpha: 0.8, height: 1.5),
-                ),
+          const SizedBox(height: 16),
+          if (_noWebview && DeskCardFields.supported)
+            Text(l10n.translate('deskCardNoWebview'), style: DeskGlass.text(13.5, height: 1.6))
+          else
+            IgnorePointer(
+              ignoring: busy,
+              child: DeskCardFields(
+                controller: _cardCtl,
+                frameUrl: '${ref.read(serverBaseUrlProvider)}/desktop/stripe/card-frame',
+                publishableKey: _pk,
+                lang: ar ? 'ar' : 'en',
+                labels: {
+                  'number': l10n.translate('deskCardNumber'),
+                  'exp': l10n.translate('deskCardExpiry'),
+                  'cvc': l10n.translate('deskCardCvc'),
+                },
+                // The test machine (not Windows) draws the same fields.
+                preview: !DeskCardFields.supported,
+                onComplete: (v) => setState(() => _cardComplete = v),
+                onResult: _onCardResult,
+                onUnavailable: () => setState(() => _noWebview = true),
               ),
-            ],
-          ),
-          const SizedBox(height: 6),
-          Row(
-            children: [
-              Icon(
-                Icons.verified_user_rounded,
-                size: 18,
-                color: DeskGlass.rose,
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  l10n.translate('deskSubSecure'),
-                  style: DeskGlass.text(12.5, alpha: 0.8, height: 1.5),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 22),
-          AnimatedSwitcher(
-            duration: const Duration(milliseconds: 260),
-            layoutBuilder: (current, previous) => Stack(
-              alignment: AlignmentDirectional.topStart,
-              children: [...previous, ?current],
             ),
-            child: state,
-          ),
+          if (_cardError != null) ...[
+            const SizedBox(height: 4),
+            Row(
+              children: [
+                const Icon(Icons.error_outline_rounded, size: 18, color: Color(0xFFFFC2CB)),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(_cardError!, style: DeskGlass.text(13, weight: FontWeight.w700).copyWith(color: const Color(0xFFFFC2CB))),
+                ),
+              ],
+            ),
+          ],
         ],
+      ),
+    );
+
+    final fallback = _noWebview && DeskCardFields.supported;
+    final payButton = SizedBox(
+      width: double.infinity,
+      child: GlassButton(
+        filled: true,
+        height: 54,
+        busy: busy,
+        icon: Icons.lock_rounded,
+        label: fallback ? l10n.translate('deskCardPay') : '${l10n.translate('subPayNow')} • $amount',
+        onTap: fallback
+            ? _payByCard
+            : (_cardComplete && !busy ? _payInApp : null),
+      ),
+    );
+
+    final Widget body = switch (_stage) {
+      _CardStage.done => Column(
+          key: const ValueKey('done'),
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                TweenAnimationBuilder<double>(
+                  tween: Tween(begin: 0.4, end: 1),
+                  duration: const Duration(milliseconds: 500),
+                  curve: Curves.elasticOut,
+                  builder: (_, v, child) => Transform.scale(scale: v, child: child),
+                  child: Container(
+                    width: 54,
+                    height: 54,
+                    decoration: BoxDecoration(shape: BoxShape.circle, color: DeskGlass.ok.withAlpha(60)),
+                    child: const Icon(Icons.check_rounded, color: Colors.white, size: 34),
+                  ),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(l10n.translate('deskCardDone'), style: DeskGlass.text(19, weight: FontWeight.w900)),
+                      Text(l10n.translate('deskCardDoneBody'), style: DeskGlass.text(13, alpha: 0.8)),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 18),
+            GlassButton(
+              filled: true,
+              height: 52,
+              minWidth: 220,
+              icon: Icons.login_rounded,
+              label: l10n.translate('deskPlanEnter'),
+              onTap: () => Navigator.of(context).pop(true),
+            ),
+          ],
+        ),
+      _CardStage.waiting => Column(
+          key: const ValueKey('waiting'),
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const SizedBox(
+                  width: 26,
+                  height: 26,
+                  child: CircularProgressIndicator(strokeWidth: 2.6, color: Colors.white),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Text(
+                    l10n.translate(fallback ? 'deskCardWaiting' : 'deskCardConfirming'),
+                    style: DeskGlass.text(14.5, height: 1.6),
+                  ),
+                ),
+              ],
+            ),
+            if (fallback) ...[
+              const SizedBox(height: 16),
+              Wrap(
+                spacing: 12,
+                runSpacing: 12,
+                children: [
+                  GlassButton(
+                    icon: Icons.open_in_new_rounded,
+                    label: l10n.translate('deskCardReopen'),
+                    onTap: _openCheckout,
+                  ),
+                  GlassButton(
+                    icon: Icons.close_rounded,
+                    label: l10n.translate('cancel'),
+                    onTap: () {
+                      _poll?.cancel();
+                      setState(() => _stage = _CardStage.idle);
+                    },
+                  ),
+                ],
+              ),
+            ],
+          ],
+        ),
+      _ => Column(
+          key: const ValueKey('form'),
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            header,
+            const SizedBox(height: 16),
+            details,
+            const SizedBox(height: 14),
+            line(Icons.autorenew_rounded, l10n.translate('deskCardRenewSaved')),
+            const SizedBox(height: 18),
+            if (_stage == _CardStage.failed && fallback) ...[
+              GlassChip(
+                icon: Icons.error_outline_rounded,
+                text: l10n.translate('deskCardFailed'),
+                color: const Color(0xFFFFA3AF),
+              ),
+              const SizedBox(height: 14),
+            ],
+            payButton,
+            const SizedBox(height: 12),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(Icons.lock_outline_rounded, size: 14, color: Colors.white.withAlpha(170)),
+                const SizedBox(width: 6),
+                Text(l10n.translate('subPaySecuredByStripe'), style: DeskGlass.text(12, alpha: .7)),
+              ],
+            ),
+          ],
+        ),
+    };
+
+    return GlassPanel(
+      padding: const EdgeInsets.all(24),
+      child: AnimatedSize(
+        duration: const Duration(milliseconds: 260),
+        alignment: AlignmentDirectional.topStart,
+        child: body,
       ),
     );
   }

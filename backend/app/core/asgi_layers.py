@@ -114,6 +114,8 @@ class SecurityHeaders:
                         h["Content-Security-Policy"] = API_CSP
                 elif "/legal/" in path and "content-security-policy" in h:
                     pass  # legal pages send their own hash-pinned policy
+                elif path.endswith("/desktop/stripe/card-frame") and "content-security-policy" in h:
+                    pass  # the computer's card fields: own policy (Stripe only)
                 elif path.startswith("/docs") or path.startswith("/redoc") or path.startswith("/openapi.json"):
                     h["Content-Security-Policy"] = DOCS_CSP
                 else:

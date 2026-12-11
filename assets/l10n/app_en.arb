@@ -1303,8 +1303,20 @@
     "Basic expense tracking",
     "Data export (XML)"
   ],
-  "planFeatures_personal": ["Expenses and income by category", "Your banks, wallet and balances", "Debts: owed to you and by you", "Savings goals and budgets", "Personal reports with Sara"],
-  "planFeatures_business": ["Sales and purchase invoices", "Products and inventory", "Customers, suppliers and their debts", "Banks and expenses", "Employees and branches with Sara"],
+  "planFeatures_personal": [
+    "Expenses and income by category",
+    "Your banks, wallet and balances",
+    "Debts: owed to you and by you",
+    "Savings goals and budgets",
+    "Personal reports with Sara"
+  ],
+  "planFeatures_business": [
+    "Sales and purchase invoices",
+    "Products and inventory",
+    "Customers, suppliers and their debts",
+    "Banks and expenses",
+    "Employees and branches with Sara"
+  ],
   "planFeatures_premium": [
     "Everything in the Personal plan",
     "Everything in the Business plan",
@@ -7326,5 +7338,12 @@
   "deskNoMethods": "No payment method is available right now",
   "deskHolder": "Account holder: {name}",
   "deskTrayOpen": "Open FYONA",
-  "deskTrayQuit": "Quit FYONA"
+  "deskTrayQuit": "Quit FYONA",
+  "deskCardNumber": "Card number",
+  "deskCardExpiry": "Expiry date",
+  "deskCardCvc": "Security code (CVC)",
+  "deskCardConfirming": "Paid — activating your subscription…",
+  "deskCardFieldsLoading": "Preparing the secure card fields…",
+  "deskCardNoWebview": "The card fields need Microsoft Edge WebView2 on this PC. You can finish on Stripe's secure page.",
+  "deskCardRenewSaved": "The card is kept safely by Stripe for the yearly automatic renewal; you can stop it any time."
 }

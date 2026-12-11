@@ -1,8 +1,11 @@
 """Computer plan paid by card (Stripe) + automatic yearly renewal (owner 11-12).
 
-The Stripe SDK for Flutter has no Windows support, so the computer opens a
-Stripe Checkout page (Stripe's own secure page, card data never reaches
-FYONA) and watches the payment. Like the phones:
+The Stripe SDK for Flutter has no Windows support. The computer pays INSIDE
+the app (owner 11-12, round 3: «never out to a website»): a PaymentIntent
+here, and Stripe's own secure card fields (Stripe.js Elements) inside the
+app's embedded WebView2 — card data goes straight to Stripe, never through
+FYONA. A Stripe Checkout page stays only as the fallback for a PC without
+WebView2. Like the phones:
 
 * the charge is the computer plan's admin price (never the app's number);
 * the card is saved on the organisation's Stripe customer
@@ -66,7 +69,9 @@ class DesktopStripe(PaymentService):
     async def stripe_open(self) -> bool:
         return await self._enabled()
 
-    async def create_checkout(self, user: User, org: Organization, cfg: dict) -> dict:
+    async def _new_payment(self, user: User, org: Organization, cfg: dict):
+        """The computer plan's charge at the admin price, as a pending
+        payment row + the metadata every Stripe object of it carries."""
         if not await self._enabled():
             raise StripeNotConfiguredError("الدفع بالبطاقة متوقف حالياً")
         price = float(cfg.get("price") or 0)
@@ -110,6 +115,42 @@ class DesktopStripe(PaymentService):
             "fyona_amount_minor": str(amount_minor),
             "fyona_currency": currency,
         }
+        return payment, meta, charge, customer_id, price, base_cur
+
+    async def create_intent(self, user: User, org: Organization, cfg: dict) -> dict:
+        """In-app card payment (owner 11-12, round 3): a PaymentIntent the
+        app confirms with Stripe's own card fields inside the app. The card
+        is saved on the customer for the yearly renewal, like the phones."""
+        payment, meta, charge, customer_id, price, base_cur = await self._new_payment(user, org, cfg)
+        stripe = await self._stripe()
+        intent = stripe.PaymentIntent.create(
+            amount=payment.amount_minor, currency=payment.currency.lower(),
+            customer=customer_id, setup_future_usage="off_session",
+            payment_method_types=["card"],
+            description="FYONA ERP — Merchant Subscription (Computer, yearly)",
+            metadata=meta,
+            idempotency_key=f"desk-intent-{payment.id}",
+        )
+        payment.stripe_payment_intent_id = intent.id
+        await self.db.commit()
+        logger.info("desktop_intent_created", org_id=str(org.id), payment_id=str(payment.id),
+                    amount_minor=payment.amount_minor, currency=payment.currency)
+        return {
+            "client_secret": intent.client_secret,
+            "publishable_key": settings.STRIPE_PUBLISHABLE_KEY,
+            "payment_id": str(payment.id),
+            "amount": payment.amount,
+            "currency": payment.currency,
+            "display_amount": charge.get("display_amount") or price,
+            "display_currency": charge.get("display_currency") or base_cur,
+            "saves_card": True,
+        }
+
+    async def create_checkout(self, user: User, org: Organization, cfg: dict) -> dict:
+        """Fallback only (a PC without WebView2): Stripe's hosted page."""
+        payment, meta, charge, customer_id, price, base_cur = await self._new_payment(user, org, cfg)
+        amount_minor = payment.amount_minor
+        currency = payment.currency.lower()
         stripe = await self._stripe()
         name = f"FYONA — {cfg.get('name_en') or 'Merchant Subscription'} (Computer, yearly)"
         session = stripe.checkout.Session.create(
@@ -145,9 +186,21 @@ class DesktopStripe(PaymentService):
         payment = await self.db.get(StripePayment, pid) if pid else None
         if payment is None or payment.organization_id != org.id or payment.plan_name != desk.PLAN_KEY:
             raise LookupError("عملية الدفع غير موجودة")
-        if payment.status == "pending":
+        if payment.status == "pending" and payment.stripe_checkout_session_id:
             await self.confirm_checkout_session(payment)
             await self.db.refresh(payment)
+        elif payment.status == "pending" and payment.stripe_payment_intent_id:
+            # In-app payment: ask Stripe; only ITS «succeeded» activates,
+            # through the same handler as the webhook (amount check, once).
+            try:
+                stripe = await self._stripe()
+                intent = stripe.PaymentIntent.retrieve(payment.stripe_payment_intent_id)
+            except Exception as exc:  # noqa: BLE001 - keep waiting
+                logger.warning("desktop_intent_retrieve_failed", payment_id=str(payment.id), error=str(exc))
+                intent = None
+            if intent is not None and getattr(intent, "status", None) == "succeeded":
+                await self._on_payment_intent_succeeded(intent)
+                await self.db.refresh(payment)
         return {"status": payment.status,
                 "activated": bool(_meta(payment).get("activated")),
                 "auto_renew": bool(await self.auto_renew_state(org))}

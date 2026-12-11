@@ -82,6 +82,7 @@ dependencies:
   in_app_purchase_platform_interface: ^1.4.0
   pointycastle: ^4.0.0
   window_manager: 0.5.1
+  webview_windows: 0.4.0
   tray_manager: 0.5.1
   launch_at_startup: 0.5.1
 dev_dependencies:

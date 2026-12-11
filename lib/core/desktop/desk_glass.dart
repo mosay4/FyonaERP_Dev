@@ -273,15 +273,14 @@ class DeskGlassBrand extends StatelessWidget {
 }
 
 
-/// The company logo on the computer (owner 11-12: the logo, never a plain
-/// «F»). On the liver red its red feather would vanish, so it sits on a
-/// white badge like an app icon.
+/// The company logo on the computer (owner 11-12: the white logo on black,
+/// never a plain «F»), on a black badge like an app icon.
 class FyonaLogoBadge extends StatelessWidget {
   const FyonaLogoBadge({super.key, required this.size, this.glow = false});
   final double size;
   final bool glow;
 
-  static const asset = 'assets/images/fyona_logo_dark.png';
+  static const asset = 'assets/images/fyona_logo_light.png';
 
   @override
   Widget build(BuildContext context) => Container(
@@ -291,10 +290,10 @@ class FyonaLogoBadge extends StatelessWidget {
         decoration: BoxDecoration(
           shape: BoxShape.circle,
           gradient: const RadialGradient(
-            colors: [Colors.white, Color(0xFFF7ECEE)],
-            radius: .9,
+            colors: [Color(0xFF262022), Colors.black],
+            radius: .85,
           ),
-          border: Border.all(color: Colors.white, width: size * .03),
+          border: Border.all(color: Colors.white.withAlpha(150), width: 1.2),
           boxShadow: [
             BoxShadow(
               color: Colors.black.withAlpha(glow ? 90 : 60),

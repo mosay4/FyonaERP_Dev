@@ -37,6 +37,8 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
             if "content-security-policy" not in response.headers:
                 response.headers["Content-Security-Policy"] = API_CSP
             return response
+        if path.endswith("/desktop/stripe/card-frame") and "content-security-policy" in response.headers:
+            return response  # the computer's card fields: own policy (Stripe only)
         if path.startswith("/docs") or path.startswith("/redoc") or path.startswith("/openapi.json"):
             response.headers["Content-Security-Policy"] = DOCS_CSP
         else:

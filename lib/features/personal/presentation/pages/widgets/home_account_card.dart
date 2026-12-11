@@ -1,4 +1,5 @@
 ﻿import '../../../../../core/bank_logos/bank_logo_widgets.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
@@ -233,6 +234,49 @@ class _HomeAccountCardState extends State<HomeAccountCard> {
     return _build(context);
   }
 
+  /// Computer (owner 11-12): the pager drags smoothly with the mouse, turns
+  /// with the wheel, and its edges fade so the side cards read as «more».
+  Widget _deskPager(double? k, Widget pager) {
+    if (k == null) return pager;
+    return Listener(
+      onPointerSignal: (e) {
+        if (e is! PointerScrollEvent) return;
+        final c = _pageCtrl;
+        if (c == null || !c.hasClients || _wheelBusy) return;
+        final d = e.scrollDelta.dy.abs() > e.scrollDelta.dx.abs() ? e.scrollDelta.dy : e.scrollDelta.dx;
+        if (d.abs() < 4) return;
+        final groups = _grouped.length;
+        final next = (_activeIndex + (d > 0 ? 1 : -1)).clamp(0, groups - 1);
+        if (next == _activeIndex) return;
+        _wheelBusy = true;
+        c
+            .animateToPage(next, duration: const Duration(milliseconds: 420), curve: Curves.easeOutCubic)
+            .whenComplete(() => _wheelBusy = false);
+      },
+      child: ScrollConfiguration(
+        behavior: ScrollConfiguration.of(context).copyWith(
+          dragDevices: {
+            PointerDeviceKind.touch,
+            PointerDeviceKind.mouse,
+            PointerDeviceKind.trackpad,
+            PointerDeviceKind.stylus,
+          },
+          scrollbars: false,
+        ),
+        child: ShaderMask(
+          blendMode: BlendMode.dstIn,
+          shaderCallback: (r) => const LinearGradient(
+            colors: [Color(0x33FFFFFF), Colors.white, Colors.white, Color(0x33FFFFFF)],
+            stops: [0, .14, .86, 1],
+          ).createShader(r),
+          child: pager,
+        ),
+      ),
+    );
+  }
+
+  bool _wheelBusy = false;
+
   /// A card at the computer's size: the phone card, scaled as a picture.
   Widget _sized(Widget card, double? k) => k == null
       ? card
@@ -284,12 +328,17 @@ class _HomeAccountCardState extends State<HomeAccountCard> {
       mainAxisSize: MainAxisSize.min,
       children: [
         SizedBox(
-          height: k == null ? 165 : _phoneCardHeight * k + 8,
-          child: PageView.builder(
+          // Computer: room above and below for the cards' shadows (clipped strip).
+          height: k == null ? 165 : _phoneCardHeight * k + 44,
+          child: _deskPager(k, PageView.builder(
             key: ValueKey(_pageCtrl),
             controller: _pageCtrl,
             padEnds: true,
-            clipBehavior: Clip.none,
+            // Computer: the neighbours show ~40% each, cut at the edges.
+            clipBehavior: k == null ? Clip.none : Clip.hardEdge,
+            physics: k == null
+                ? null
+                : const PageScrollPhysics(parent: BouncingScrollPhysics()),
             itemCount: groups.length,
             onPageChanged: (i) {
               HapticFeedback.lightImpact();
@@ -309,7 +358,8 @@ class _HomeAccountCardState extends State<HomeAccountCard> {
                 padding: const EdgeInsets.symmetric(horizontal: 6),
                 child: AnimatedOpacity(
                   opacity: opacity,
-                  duration: const Duration(milliseconds: 100),
+                  // Computer: follows the drag frame by frame (no lag).
+                  duration: k == null ? const Duration(milliseconds: 100) : Duration.zero,
                   child: Transform(
                     alignment: Alignment.center,
                     transform: Matrix4.identity()
@@ -343,7 +393,7 @@ class _HomeAccountCardState extends State<HomeAccountCard> {
                 ),
               );
             },
-          ),
+          )),
         ),
         if (groups.length > 1) ...[
           const SizedBox(height: 12),

@@ -696,9 +696,16 @@ class _BusinessBanksPageState extends ConsumerState<BusinessBanksPage> {
                         (p) => p.setString(_heroCurrencyKey, v),
                       );
                     },
+                    // Computer: «add bank» and «exchange» inside the totals
+                    // panel (owner 11-12, round 3).
+                    actions: DesktopEdition.enabled && !BranchScope.readOnly
+                        ? _buildActions(inCard: true)
+                        : null,
                   ),
                   SizedBox(height: 16),
-                  if (!BranchScope.readOnly) _buildActions(),
+                  if (!BranchScope.readOnly &&
+                      !(DesktopEdition.enabled && ref.watch(businessBankBalanceReadProvider)))
+                    _buildActions(),
                   if (_showForm && ref.watch(employeeCanProvider('banks.add_delete'))) ...[SizedBox(height: 16), _buildForm()],
                   if (_showTransfer && ref.watch(employeeCanProvider('banks.transfer'))) ...[
                     SizedBox(height: 16),
@@ -796,34 +803,51 @@ class _BusinessBanksPageState extends ConsumerState<BusinessBanksPage> {
   /// readable width in the middle. Phones: unchanged.
   Widget _deskWidth(Widget column) {
     if (!DesktopEdition.enabled) return column;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        // Computer edition (owner 11-12): no Home page — its bank cards
-        // open the Banks section across the full width, the net worth
-        // under them, then the buttons and the banks as before.
-        const BusinessBankCards(desktopScale: 1.45),
-        const SizedBox(height: 22),
-        Center(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 28),
-            child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 1080), child: column),
+    // Owner 11-12 (round 3): one width from top to bottom — the cards, the
+    // totals panel and the banks share it (no wide/narrow/wide steps).
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 28),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: deskBanksWidth),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const BusinessBankCards(desktopScale: 1.6),
+              const SizedBox(height: 26),
+              column,
+            ],
           ),
         ),
-      ],
+      ),
     );
   }
 
-  Widget _buildActions() {
+  /// Computer width of the Banks page (cards, totals, list).
+  static const double deskBanksWidth = 900;
+
+  Widget _buildActions({bool inCard = false}) {
     final l10n = AppLocalizations.of(context);
+    Widget slot(Widget child) => inCard ? SizedBox(height: 52, child: child) : _ActionSlot(child: child);
+    ButtonStyle cardStyle(bool primary) => ElevatedButton.styleFrom(
+          backgroundColor: primary ? Colors.white : Colors.white.withAlpha(34),
+          foregroundColor: primary ? AppColors.primary : Colors.white,
+          elevation: 0,
+          side: primary ? null : BorderSide(color: Colors.white.withAlpha(90)),
+          padding: const EdgeInsets.symmetric(horizontal: 18),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        );
+    Color fg(bool primary) => inCard && primary ? AppColors.primary : Colors.white;
     return Column(
       children: [
-        Row(
+        Flex(
+          direction: inCard ? Axis.vertical : Axis.horizontal,
           mainAxisAlignment: MainAxisAlignment.center,
+          crossAxisAlignment: inCard ? CrossAxisAlignment.stretch : CrossAxisAlignment.center,
           children: [
             if (ref.watch(employeeCanProvider('banks.add_delete')))
-              _ActionSlot(
-                child: ElevatedButton.icon(
+              slot(
+                ElevatedButton.icon(
                   onPressed: () {
                     setState(() {
                       _showTransfer = false;
@@ -846,7 +870,7 @@ class _BusinessBanksPageState extends ConsumerState<BusinessBanksPage> {
                   icon: TwoToneIcon(
                     data: _showForm ? TwoToneIcons.delete : TwoToneIcons.plus,
                     size: 18,
-                    outlineColor: Colors.white,
+                    outlineColor: fg(true),
                   ),
                   label: Text(
                     _showForm
@@ -856,10 +880,10 @@ class _BusinessBanksPageState extends ConsumerState<BusinessBanksPage> {
                       fontFamily: 'Cairo',
                       fontSize: R.fontSize(context, 13),
                       fontWeight: FontWeight.w700,
-                      color: Colors.white,
+                      color: fg(true),
                     ),
                   ),
-                  style: ElevatedButton.styleFrom(
+                  style: inCard ? cardStyle(true) : ElevatedButton.styleFrom(
                     backgroundColor: AppColors.primary,
                     padding: EdgeInsets.symmetric(vertical: 14),
                     shape: RoundedRectangleBorder(
@@ -870,10 +894,10 @@ class _BusinessBanksPageState extends ConsumerState<BusinessBanksPage> {
               ),
             if (ref.watch(employeeCanProvider('banks.add_delete')) &&
                 ref.watch(employeeCanProvider('banks.transfer')))
-              SizedBox(width: 10),
+              SizedBox(width: 10, height: 12),
             if (ref.watch(employeeCanProvider('banks.transfer')))
-              _ActionSlot(
-                child: ElevatedButton.icon(
+              slot(
+                ElevatedButton.icon(
                   onPressed: () {
                     setState(() {
                       _showForm = false;
@@ -888,7 +912,7 @@ class _BusinessBanksPageState extends ConsumerState<BusinessBanksPage> {
                   icon: TwoToneIcon(
                     data: TwoToneIcons.transfer,
                     size: 18,
-                    outlineColor: Colors.white,
+                    outlineColor: fg(false),
                   ),
                   label: Text(
                     _showTransfer
@@ -901,7 +925,7 @@ class _BusinessBanksPageState extends ConsumerState<BusinessBanksPage> {
                       color: Colors.white,
                     ),
                   ),
-                  style: ElevatedButton.styleFrom(
+                  style: inCard ? cardStyle(false) : ElevatedButton.styleFrom(
                     backgroundColor: AppColors.primaryDark,
                     padding: EdgeInsets.symmetric(vertical: 14),
                     shape: RoundedRectangleBorder(
@@ -928,8 +952,8 @@ class _BusinessBanksPageState extends ConsumerState<BusinessBanksPage> {
                 ),
               ),
               style: OutlinedButton.styleFrom(
-                foregroundColor: AppColors.primary,
-                side: const BorderSide(color: AppColors.primary),
+                foregroundColor: inCard ? Colors.white : AppColors.primary,
+                side: BorderSide(color: inCard ? Colors.white.withAlpha(120) : AppColors.primary),
                 padding: const EdgeInsets.symmetric(vertical: 12),
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(12),
@@ -1849,7 +1873,9 @@ class _HeroCard extends StatelessWidget {
   final String selectedCurrency;
   final ValueChanged<String> onCurrencyChanged;
   final Set<String>? enabledBusinessCurrencies;
+  final Widget? actions;
   const _HeroCard({
+    this.actions,
     required this.displayAmount,
     required this.bankCount,
     required this.accountCount,
@@ -1884,7 +1910,7 @@ class _HeroCard extends StatelessWidget {
           ),
         ],
       ),
-      child: Stack(
+      child: _withActions(Stack(
         children: [
           Positioned(
             top: -30,
@@ -2001,7 +2027,7 @@ class _HeroCard extends StatelessWidget {
                 ),
                 style: TextStyle(
                   fontFamily: 'Cairo',
-                  fontSize: R.fontSize(context, 26),
+                  fontSize: R.fontSize(context, actions != null ? 34 : 26),
                   fontWeight: FontWeight.w700,
                   color: Colors.white,
                 ),
@@ -2009,7 +2035,26 @@ class _HeroCard extends StatelessWidget {
             ],
           ),
         ],
-      ),
+      )),
+    );
+  }
+
+  /// Computer: the totals on one side, the two buttons on the other, one
+  /// panel (owner 11-12, round 3).
+  Widget _withActions(Widget totals) {
+    final a = actions;
+    if (a == null) return totals;
+    return Row(
+      children: [
+        Expanded(child: totals),
+        Container(
+          width: 1,
+          height: 112,
+          margin: const EdgeInsets.symmetric(horizontal: 24),
+          color: Colors.white.withAlpha(45),
+        ),
+        SizedBox(width: 240, child: a),
+      ],
     );
   }
 
