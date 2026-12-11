@@ -1,0 +1,152 @@
+"""Computer edition: its own Merchant plan (owner, 11-12).
+
+The status a computer reads is ``GET /subscription/status`` (projected by
+``desktop_edition.project_status``). Here: start the computer trial and send
+a bank-transfer request for the computer plan. Neither touches the phone
+sections or the phone's «pending» gate.
+"""
+from __future__ import annotations
+
+import asyncio
+import os
+import uuid as uuid_lib
+from typing import List, Optional
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
+from sqlalchemy import select, text
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.api.deps import get_current_org_id, get_current_user_uuid
+from app.api.responses import ok
+from app.core.database import get_db
+from app.core.logging import get_logger
+from app.core.paths import UPLOAD_ROOT
+from app.domain.entities.auth_entities import Organization, User
+from app.domain.entities.notification_entities import AppNotification
+from app.domain.services import desktop_edition as desk
+
+logger = get_logger(__name__)
+router = APIRouter(prefix="/desktop", tags=["Desktop edition"])
+
+_ALLOWED_EXT = {".png", ".jpg", ".jpeg", ".webp", ".heic", ".heif", ".avif"}
+_MAX_PROOF = 5 * 1024 * 1024
+
+
+def _require_computer(request: Request) -> None:
+    if not desk.is_desktop_request(request):
+        raise HTTPException(400, detail={"code": "desktop_only",
+                                         "message": "هذه الباقة تُشترى من نسخة الكمبيوتر فقط"})
+
+
+async def _own_org(db: AsyncSession, org_id: str, user_id: UUID) -> Organization:
+    user = await db.get(User, user_id)
+    org = await db.get(Organization, UUID(str(org_id)))
+    if user is None or org is None or user.organization_id != org.id:
+        raise HTTPException(403, detail="الاشتراك يخص حسابك فقط")
+    return org
+
+
+@router.get("/plan")
+async def desktop_plan(db: AsyncSession = Depends(get_db)):
+    """The computer plan as the administration priced it (public)."""
+    return ok(desk.public_plan(await desk.load_config(db)))
+
+
+@router.post("/trial")
+async def desktop_trial(request: Request,
+                        user_id: UUID = Depends(get_current_user_uuid),
+                        org_id: str = Depends(get_current_org_id),
+                        db: AsyncSession = Depends(get_db)):
+    _require_computer(request)
+    org = await _own_org(db, org_id, user_id)
+    cfg = await desk.load_config(db)
+    try:
+        start, end = desk.start_trial(org, cfg, device_id=request.headers.get("X-Device-Id"))
+    except ValueError as exc:
+        raise HTTPException(400, detail=str(exc))
+    await db.commit()
+    logger.info("desktop_trial_started", org_id=str(org.id), days=cfg["trial"]["days"])
+    return ok({"start_date": start.isoformat(), "end_date": end.isoformat(),
+               "days": cfg["trial"]["days"]}, "تم تفعيل تجربة نسخة الكمبيوتر")
+
+
+@router.post("/subscribe")
+async def desktop_subscribe(request: Request,
+                            currency: str = Form(""),
+                            proof_images: List[UploadFile] | None = File(None),
+                            user_id: UUID = Depends(get_current_user_uuid),
+                            org_id: str = Depends(get_current_org_id),
+                            db: AsyncSession = Depends(get_db)):
+    """Bank-transfer request for the computer plan; the administration
+    approves it like any request (the price is the server's, never the app's)."""
+    _require_computer(request)
+    org = await _own_org(db, org_id, user_id)
+    cfg = await desk.load_config(db)
+    if not cfg.get("enabled", True):
+        raise HTTPException(400, detail="بيع اشتراك الكمبيوتر متوقف حالياً من الإدارة")
+    from app.domain.services import payment_methods_config as pmc
+    from app.domain.services.admin_settings_service import AdminSettingsService
+    if not pmc.bank_transfer_open((await AdminSettingsService(db).get_controls()).get("payment_methods")):
+        raise HTTPException(400, detail="الدفع بالتحويل البنكي متوقف حالياً")
+    if not proof_images:
+        raise HTTPException(400, detail="أرفق صورة إشعار التحويل")
+    pending = (await db.execute(text(
+        "SELECT 1 FROM subscription_requests WHERE organization_id = :org AND status = 'pending' LIMIT 1"),
+        {"org": str(org.id)})).first()
+    if pending is not None:
+        raise HTTPException(400, detail="لديك طلب اشتراك قيد المراجعة حالياً")
+
+    paths: list[str] = []
+    folder = os.path.join(UPLOAD_ROOT, "subscription_proofs")
+    os.makedirs(folder, exist_ok=True)
+    for upload in proof_images[:6]:
+        ext = os.path.splitext(upload.filename or "")[1].lower()
+        if ext not in _ALLOWED_EXT:
+            raise HTTPException(400, detail=f"صيغة الملف غير مدعومة: {upload.filename or ''}")
+        content = await upload.read()
+        if not content:
+            raise HTTPException(400, detail="الملف المرفق فارغ")
+        if len(content) > _MAX_PROOF:
+            raise HTTPException(400, detail="حجم الصورة يتجاوز الحد المسموح (5 ميجابايت)")
+        name = f"{org.id}_{uuid_lib.uuid4().hex}{ext}"
+
+        def _write(path=os.path.join(folder, name), data=content):
+            with open(path, "wb") as fh:
+                fh.write(data)
+        await asyncio.to_thread(_write)
+        paths.append(f"subscription_proofs/{name}")
+
+    import json
+    try:
+        await db.execute(text("""
+            INSERT INTO subscription_requests (id, user_id, organization_id, plan_id, plan_name, status,
+                proof_image, proof_images, period, currency, amount, created_at)
+            VALUES (gen_random_uuid(), :user_id, :org_id, :plan, :plan, 'pending', :proof, :proofs,
+                    'yearly', :currency, :amount, NOW())
+        """), {"user_id": str(user_id), "org_id": str(org.id), "plan": desk.PLAN_KEY,
+               "proof": paths[0], "proofs": json.dumps(paths), "currency": cfg["currency"],
+               "amount": cfg["price"] if cfg["price"] > 0 else None})
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        raise HTTPException(400, detail="لديك طلب اشتراك قيد المراجعة حالياً")
+
+    title = "طلب اشتراك كمبيوتر جديد"
+    body = f"وصل طلب «{cfg['name_ar']}» من {org.name or str(org.id)[:8]} — {cfg['price']:g} {cfg['currency']}"
+    try:
+        admins = (await db.execute(select(User).where(User.is_platform_admin.is_(True),
+                                                      User.status == "active"))).scalars().all()
+        for admin in admins:
+            db.add(AppNotification(organization_id=admin.organization_id, user_id=admin.id,
+                                   type="info", title=title, message=body, action="open_screen",
+                                   action_payload="/admin/subscription-requests"))
+        await db.commit()
+        from app.domain.services import push_service
+        await push_service.notify_platform_admins(db, title=title, body=body, action="open_screen",
+                                                  action_payload="/admin/subscription-requests")
+    except Exception as exc:  # noqa: BLE001 - never breaks the request itself
+        logger.warning("desktop_request_admin_notify_failed", error=str(exc))
+    logger.info("desktop_request_created", org_id=str(org.id), files=len(paths))
+    return ok({"status": "pending"}, "تم إرسال طلب الاشتراك للمراجعة")

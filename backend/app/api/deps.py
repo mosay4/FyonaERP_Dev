@@ -199,9 +199,16 @@ async def get_current_org_id(
             if target_org:
                 from ..domain.entities.auth_entities import Organization
                 from ..domain.services.merchant_subscription_service import require_merchant_subscription
+                from ..domain.services import desktop_edition as _desk
+                _desk.mark_request(request)
                 # Selection/discovery remain available to explain renewal, but
                 # every data-plane request uses the merchant's live entitlement.
                 if request.url.path.rstrip('/') != f'{settings.API_PREFIX}/branches/access':
+                    if _desk.current_is_desktop():
+                        await _desk.require_workspace(
+                            db, user_id=UUID(str(payload['sub'])), own_org_id=oid,
+                            target_org_id=UUID(str(target_org)),
+                            device_id=request.headers.get("X-Device-Id"))
                     require_merchant_subscription(await db.get(Organization, UUID(str(target_org))))
                 return str(target_org)
         # Personal/other APIs never inherit the Business target org.
@@ -605,28 +612,32 @@ async def require_maintenance_allowed(
         org = (await db.execute(_select(Organization).where(Organization.id == effective_org_id))).scalar_one_or_none()
         trial_cfg = ctrl.get("trial") or {}
         trial_allowed = trial_cfg.get("enabled", True) and not ctrl.get("force_paid_subscription")
-        access = access_snapshot(org, trial_allowed=trial_allowed) if org else None
-        if not access or not access["sections"][section]["active"]:
-            # «The store's subscription has ended» is for an employee working
-            # in a merchant's workspace (owner 04-12); the account's own
-            # Business section without a subscription gets the plain answer.
-            if section == 'business' and str(effective_org_id) != str(u.organization_id):
-                from ..domain.services.merchant_subscription_service import require_merchant_subscription
-                require_merchant_subscription(org, trial_allowed=trial_allowed)
-            detail = "اشتراك قسم الأعمال مطلوب" if section == "business" else "اشتراك القسم الشخصي مطلوب"
-            raise HTTPException(status_code=403, detail=detail)
-        # Paid but the number not verified yet (owner, 04-12): the
-        # subscription stays; the section opens once the number is verified.
-        # Never bypassed from the app — only the account's own subscription
-        # counts (an employee works under the employer's).
-        from ..domain.services import auth2_service as _a2
-        if (effective_org_id == u.organization_id and _a2.verification_pending(u)
-                and section in _a2.paid_sections(org)):
-            raise HTTPException(status_code=403, detail={
-                "code": "phone_verification_required",
-                "message": "وثّق رقم هاتفك لتفعيل اشتراكك",
-                "message_en": "Verify your phone number to activate your subscription.",
-            })
+        from ..domain.services import desktop_edition as _desk
+        if _desk.is_desktop_request(request):
+            await _desktop_section_gate(db, request, u, org, effective_org_id, section, trial_allowed)
+        else:
+            access = access_snapshot(org, trial_allowed=trial_allowed) if org else None
+            if not access or not access["sections"][section]["active"]:
+                # «The store's subscription has ended» is for an employee working
+                # in a merchant's workspace (owner 04-12); the account's own
+                # Business section without a subscription gets the plain answer.
+                if section == 'business' and str(effective_org_id) != str(u.organization_id):
+                    from ..domain.services.merchant_subscription_service import require_merchant_subscription
+                    require_merchant_subscription(org, trial_allowed=trial_allowed)
+                detail = "اشتراك قسم الأعمال مطلوب" if section == "business" else "اشتراك القسم الشخصي مطلوب"
+                raise HTTPException(status_code=403, detail=detail)
+            # Paid but the number not verified yet (owner, 04-12): the
+            # subscription stays; the section opens once the number is verified.
+            # Never bypassed from the app — only the account's own subscription
+            # counts (an employee works under the employer's).
+            from ..domain.services import auth2_service as _a2
+            if (effective_org_id == u.organization_id and _a2.verification_pending(u)
+                    and section in _a2.paid_sections(org)):
+                raise HTTPException(status_code=403, detail={
+                    "code": "phone_verification_required",
+                    "message": "وثّق رقم هاتفك لتفعيل اشتراكك",
+                    "message_en": "Verify your phone number to activate your subscription.",
+                })
     if not ctrl:
         return
     maint = ctrl.get("maintenance") or {}
@@ -653,6 +664,28 @@ async def require_maintenance_allowed(
             blocked.extend(str(x).lstrip("/") for x in lst)
     if feature in blocked:
         raise HTTPException(status_code=503, detail="هذا القسم تحت الصيانة حالياً")
+
+
+async def _desktop_section_gate(db, request, u, org, effective_org_id, section, trial_allowed):
+    """Computer edition (owner 11-12): no Personal section; Business opens with
+    the computer Merchant plan — the account's own, or for an employee the
+    merchant's or the employee's — and only on a verified computer."""
+    from ..domain.services import desktop_edition as _desk
+    if section == "personal":
+        raise HTTPException(status_code=403, detail=_desk.PERSONAL_UNAVAILABLE)
+    cfg = await _desk.load_config(db)
+    if str(effective_org_id) == str(u.organization_id):
+        if org is None or not _desk.is_active(org, cfg):
+            raise HTTPException(status_code=403, detail=_desk.DESKTOP_REQUIRED)
+    else:
+        if org is not None and not _desk.is_active(org, cfg):
+            # The employee's own computer plan: the store itself must still run.
+            from ..domain.services.merchant_subscription_service import require_merchant_subscription
+            require_merchant_subscription(org, trial_allowed=trial_allowed)
+        if not await _desk.workspace_allowed(db, merchant_org=org, user=u, cfg=cfg):
+            raise HTTPException(status_code=403, detail=_desk.WORKSPACE_NEEDS_PLAN)
+    if not await _desk.device_verified(db, u.id, request.headers.get("X-Device-Id")):
+        raise HTTPException(status_code=403, detail=_desk.DEVICE_NOT_VERIFIED)
 
 
 async def require_platform_admin(

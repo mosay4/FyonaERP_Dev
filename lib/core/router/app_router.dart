@@ -1,3 +1,7 @@
+import 'package:fyona_flutter/core/desktop/desktop_edition.dart';
+import 'package:fyona_flutter/core/desktop/desktop_frame.dart';
+import 'package:fyona_flutter/features/subscription/presentation/pages/desktop_plan_page.dart';
+import 'package:fyona_flutter/features/profile/presentation/pages/desktop_shortcuts_page.dart';
 import '../bank_logos/bank_logo_widgets.dart';
 import '../../features/workspace/presentation/workspace_providers.dart';
 import '../../features/workspace/domain/workspace_features.dart';
@@ -1661,6 +1665,11 @@ final goRouterProvider = Provider<GoRouter>((ref) {
             builder: (_, _) => const ProfilePage(),
           ),
           GoRoute(
+            path: RouteNames.desktopShortcuts,
+            name: 'desktopShortcuts',
+            builder: (_, _) => const DesktopShortcutsPage(),
+          ),
+          GoRoute(
             path: RouteNames.businessProfile,
             name: 'businessProfile',
             builder: (_, _) => const ProfilePage(business: true),
@@ -1966,7 +1975,10 @@ final goRouterProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: RouteNames.subscription,
         name: 'subscription',
-        builder: (_, state) => PlansPage(packageFilter: state.uri.queryParameters['package']),
+        // Computer edition (owner 11-12): its own single Merchant plan.
+        builder: (_, state) => DesktopEdition.enabled
+            ? const DesktopPlanPage()
+            : PlansPage(packageFilter: state.uri.queryParameters['package']),
       ),
       GoRoute(
         path: RouteNames.phoneEntry,
@@ -1990,14 +2002,18 @@ final goRouterProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: RouteNames.subscriptionPending,
         name: 'subscriptionPending',
-        builder: (_, state) => const SubscriptionPendingPage(),
+        builder: (_, state) => DesktopEdition.enabled
+            ? const DesktopPlanPage()
+            : const SubscriptionPendingPage(),
       ),
       GoRoute(
         path: RouteNames.subscriptionRejected,
         name: 'subscriptionRejected',
-        builder: (_, state) => SubscriptionRejectedPage(
-          reason: state.uri.queryParameters['reason'],
-        ),
+        builder: (_, state) => DesktopEdition.enabled
+            ? const DesktopPlanPage()
+            : SubscriptionRejectedPage(
+                reason: state.uri.queryParameters['reason'],
+              ),
       ),
       GoRoute(
         path: RouteNames.subscriptionInvoice,
@@ -2594,8 +2610,7 @@ class _MainShellState extends ConsumerState<MainShell>
         key: shellScaffoldKey,
         backgroundColor: isPersonal ? AppColors.background : null,
         drawer: AppDrawer(user: user, currentRoute: currentRoute),
-        body: Column(
-          children: [
+        body: _shellBody(currentRoute, [
             // Same top bar for personal and business (identical widget).
             HomeHeader(),
             // Business only (owner 09-12): the notice followed the employee
@@ -2707,9 +2722,9 @@ class _MainShellState extends ConsumerState<MainShell>
                 },
               ),
             ),
-          ],
-        ),
-        bottomNavigationBar: ValueListenableBuilder<Color?>(
+        ]),
+        // The computer frame has its side menu instead (owner 11-12).
+        bottomNavigationBar: DesktopEdition.enabled ? null : ValueListenableBuilder<Color?>(
           valueListenable: NavBarBackdrop.color,
           builder: (context, backdrop, bar) => backdrop == null
               ? bar!
@@ -2730,6 +2745,22 @@ class _MainShellState extends ConsumerState<MainShell>
       ),
     );
   }
+}
+
+/// Phones: the column as it always was. Computer edition (owner 11-12): the
+/// same top bar and content inside the desktop frame (side menu + sessions).
+Widget _shellBody(String location, List<Widget> children) {
+  if (!DesktopEdition.enabled || children.isEmpty || children.last is! Expanded) {
+    return Column(children: children);
+  }
+  return DesktopFrame(
+    location: location,
+    header: Column(
+      mainAxisSize: MainAxisSize.min,
+      children: children.sublist(0, children.length - 1),
+    ),
+    content: (children.last as Expanded).child,
+  );
 }
 
 class _BudgetDetailFallback extends ConsumerWidget {

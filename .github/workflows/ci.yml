@@ -361,7 +361,8 @@ jobs:
     if: >-
       github.event_name == 'pull_request' ||
       (github.event_name == 'workflow_dispatch' && inputs.builds) ||
-      (github.event_name == 'push' && needs.changes.outputs.native == 'true')
+      (github.event_name == 'push' && needs.changes.outputs.native == 'true') ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/claude/windows-edition')
     # Visual Studio 2022: VS 18 removed /await coroutines that plugins use.
     runs-on: windows-2022
     timeout-minutes: 90
@@ -382,7 +383,18 @@ jobs:
           # The Firebase C++ SDK declares cmake_minimum_required < 3.5, which
           # CMake 4 rejects without this policy floor.
           CMAKE_POLICY_VERSION_MINIMUM: '3.5'
-        run: flutter build windows --release $QA_DEFINES
+        run: >-
+          flutter build windows --release $QA_DEFINES
+          --dart-define=FYONA_DIRECTORY_SETUP_URL=https://qa.fyonacompany.com:18443/api/v1
+      # The computer edition test build (owner 11-12): the QA server only.
+      - name: Package the Windows test build
+        shell: pwsh
+        run: Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath fyona-windows-qa.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fyona-windows-qa
+          path: fyona-windows-qa.zip
+          retention-days: 14
 
   # Manual only: real-size continuous-backup restores on a new device
   # (two branches, photos, invoices), with SIGKILLs mid-restore.

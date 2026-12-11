@@ -53,6 +53,8 @@ from .api.v1.business_sara import router as business_sara_router
 from .api.v1.sync import router as sync_router
 from .api.v1.finance import router as finance_router
 from .api.v1.subscription import router as subscription_router
+from .api.v1.desktop import router as desktop_router
+from .api.v1.admin_desktop import router as admin_desktop_router
 from .api.v1.exchange_rates import router as exchange_rates_router
 from .api.v1.admin_exchange_rates import router as admin_exchange_rates_router
 from .api.v1.admin_personal import router as admin_personal_router
@@ -448,6 +450,8 @@ app.include_router(business_sara_router, prefix=settings.API_PREFIX, dependencie
 app.include_router(sync_router, prefix=f"{settings.API_PREFIX}", tags=["Sync"])
 app.include_router(finance_router, prefix=f"{settings.API_PREFIX}", tags=["Finance"])
 app.include_router(subscription_router, prefix=settings.API_PREFIX, tags=["Subscription"])
+app.include_router(desktop_router, prefix=settings.API_PREFIX, tags=["Desktop edition"])
+app.include_router(admin_desktop_router, prefix=settings.API_PREFIX, tags=["Admin - Desktop edition"])
 app.include_router(exchange_rates_router, prefix=settings.API_PREFIX, tags=["Currency"], dependencies=_personal_maint)
 app.include_router(admin_exchange_rates_router, prefix=settings.API_PREFIX, tags=["Admin"])
 app.include_router(admin_personal_router, prefix=settings.API_PREFIX, tags=["Admin"])

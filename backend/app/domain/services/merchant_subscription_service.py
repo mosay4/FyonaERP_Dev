@@ -29,6 +29,11 @@ def owner_subscription_fields(org, *, trial_allowed=True):
 
 
 def require_merchant_subscription(org, *, trial_allowed=True):
+    # Computer edition (owner 11-12): a store whose merchant holds the
+    # computer plan runs on computers even without a phone Business plan.
+    from . import desktop_edition as _desk
+    if org is not None and _desk.current_is_desktop() and _desk.is_active(org, _desk.cached_config()):
+        return
     if org is None or owner_subscription_fields(org, trial_allowed=trial_allowed)['owner_expired']:
         raise HTTPException(403, detail={
             'code': 'merchant_subscription_expired',

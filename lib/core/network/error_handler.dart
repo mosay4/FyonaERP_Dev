@@ -82,6 +82,13 @@ String? _extractMessage(dynamic body) {
   if (body['message'] != null) return body['message'].toString();
   if (body['detail'] != null) {
     if (body['detail'] is String) return body['detail'].toString();
+    // Coded refusals ({code, message, message_en}), e.g. the computer plan.
+    if (body['detail'] is Map) {
+      final d = body['detail'] as Map;
+      final en = AppLocalizations.currentLanguage == 'en' ? d['message_en'] : null;
+      final m = en ?? d['message'];
+      if (m != null && '$m'.isNotEmpty) return '$m';
+    }
     if (body['detail'] is List && body['detail'].isNotEmpty) {
       final first = body['detail'].first;
       if (first is Map) return first['msg']?.toString();

@@ -1,3 +1,4 @@
+import 'package:fyona_flutter/core/desktop/desktop_edition.dart';
 import '../../features/gold/gold_feature.dart';
 import '../../features/workspace/presentation/workspace_providers.dart';
 import 'dart:io';
@@ -115,7 +116,8 @@ class _AppDrawerState extends ConsumerState<AppDrawer> {
                 padding: EdgeInsets.zero,
                 children: [
                   // First action in BOTH sections: switch account/section.
-                  _buildModeToggle(),
+                  // The computer has the Business section only (owner 11-12).
+                  if (!DesktopEdition.enabled) _buildModeToggle(),
                   if (kGoldFeatureEnabled && widget.currentRoute.startsWith('/personal'))
                     TourAnchor(id: 'drawer.gold', child: _buildGoldWalletItem()),
 

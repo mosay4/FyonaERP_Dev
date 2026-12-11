@@ -197,7 +197,12 @@ class BusinessServicesGrid extends ConsumerWidget {
   }
 
   /// What a home button does — the bottom bar uses the same (owner 08-12).
-  static Future<void> open(BuildContext context, String key) async {
+  ///
+  /// The computer edition (owner 11-12) opens the same buttons from its side
+  /// menu: [replace] shows the screen in place (no stack of pages), and
+  /// [onInvoice] opens a sale/purchase in an invoice session instead.
+  static Future<void> open(BuildContext context, String key,
+      {bool replace = false, Future<void> Function(String key)? onInvoice}) async {
     // Live buttons navigate; the rest stay shells until their step lands.
     // A button the admin stopped plays the maintenance motion instead.
     final maintenanceKey = kBusinessTileMaintenanceKey[key];
@@ -222,82 +227,87 @@ class BusinessServicesGrid extends ConsumerWidget {
       await showBusinessReadOnlyDialog(context);
       return;
     }
+    if (onInvoice != null &&
+        (key == 'bizSaleInvoice' || key == 'bizPurchaseInvoice')) {
+      await onInvoice(key);
+      return;
+    }
     if (key == 'bizSaleInvoice') {
-      await context.push(RouteNames.salesAdd);
+      await _nav(context, RouteNames.salesAdd, replace);
       if (context.mounted) {
         ProviderScope.containerOf(context).invalidate(businessRecentProvider);
       }
       return;
     }
     if (key == 'bizInvoices') {
-      await context.push(RouteNames.invoices);
+      await _nav(context, RouteNames.invoices, replace);
       if (context.mounted) {
         ProviderScope.containerOf(context).invalidate(businessRecentProvider);
       }
       return;
     }
     if (key == 'bizPurchaseInvoice') {
-      await context.push(RouteNames.purchasesAdd);
+      await _nav(context, RouteNames.purchasesAdd, replace);
       if (context.mounted) {
         ProviderScope.containerOf(context).invalidate(businessRecentProvider);
       }
       return;
     }
     if (key == 'bizReturns') {
-      await context.push(RouteNames.returns);
+      await _nav(context, RouteNames.returns, replace);
       if (context.mounted) {
         ProviderScope.containerOf(context).invalidate(businessRecentProvider);
       }
       return;
     }
     if (key == 'bizCustomers') {
-      await context.push(RouteNames.customers);
+      await _nav(context, RouteNames.customers, replace);
       if (context.mounted) {
         ProviderScope.containerOf(context).invalidate(businessRecentProvider);
       }
       return;
     }
     if (key == 'bizSuppliers') {
-      await context.push(RouteNames.suppliers);
+      await _nav(context, RouteNames.suppliers, replace);
       if (context.mounted) {
         ProviderScope.containerOf(context).invalidate(businessRecentProvider);
       }
       return;
     }
     if (key == 'bizWarehouse') {
-      await context.push(RouteNames.inventory);
+      await _nav(context, RouteNames.inventory, replace);
       if (context.mounted) {
         ProviderScope.containerOf(context).invalidate(businessRecentProvider);
       }
       return;
     }
     if (key == 'bizExpenses') {
-      await context.push(RouteNames.businessIncomeExpense);
+      await _nav(context, RouteNames.businessIncomeExpense, replace);
       if (context.mounted) {
         ProviderScope.containerOf(context).invalidate(businessRecentProvider);
       }
       return;
     }
     if (key == 'bizTransactions') {
-      await context.push(RouteNames.businessTransactions);
+      await _nav(context, RouteNames.businessTransactions, replace);
       if (context.mounted) {
         ProviderScope.containerOf(context).invalidate(businessRecentProvider);
       }
       return;
     }
     if (key == 'bizEmployees') {
-      await context.push('/employees');
+      await _nav(context, '/employees', replace);
       if (context.mounted) {
         ProviderScope.containerOf(context).invalidate(businessRecentProvider);
       }
       return;
     }
     if (key == 'bizSara') {
-      await context.push(RouteNames.ai);
+      await _nav(context, RouteNames.ai, replace);
       return;
     }
     if (key == 'bizReconcile') {
-      await context.push(RouteNames.reconciliation);
+      await _nav(context, RouteNames.reconciliation, replace);
       if (context.mounted) {
         ProviderScope.containerOf(context).invalidate(businessRecentProvider);
       }
@@ -315,6 +325,14 @@ class BusinessServicesGrid extends ConsumerWidget {
           duration: const Duration(seconds: 2),
         ),
       );
+  }
+
+  static Future<void> _nav(BuildContext context, String route, bool replace) async {
+    if (replace) {
+      context.go(route);
+      return;
+    }
+    await context.push(route);
   }
 
   @override

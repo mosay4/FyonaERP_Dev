@@ -76,6 +76,9 @@ async def _controls_with_payments(db: AsyncSession, controls: dict) -> dict:
         stripe_on = False
     out = dict(controls)
     out["payment_methods"] = pmc.merged(controls.get("payment_methods"), stripe_on)
+    # Computer edition (owner 11-12): the Merchant plan, always complete.
+    from ...domain.services import desktop_edition as _desk
+    out["desktop"] = _desk.merged(controls.get("desktop"))
     return out
 
 
@@ -843,6 +846,10 @@ async def approve_subscription_request(
         return ok({"status": "approved", "message": "الطلب مقبول مسبقاً"})
     if req.status != "pending":
         raise HTTPException(status_code=400, detail="يمكن قبول الطلبات قيد المراجعة فقط")
+    if (req.plan_name or "") == "desktop":
+        # Computer edition request (owner 11-12): its own plan and period.
+        from .admin_desktop import approve_desktop_request
+        return await approve_desktop_request(db, req, body, admin_id)
 
     # ── 1. Final package (admin picks; defaults to the request plan) ──
     final_plan = None

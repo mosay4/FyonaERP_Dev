@@ -1430,10 +1430,21 @@ async def phone_change_verify(body: PhoneChangeVerifyIn, request: Request,
 
 
 # ── Account verification after payment (owner, 04-12) ──
-async def _verification_state(db: AsyncSession, user: User) -> dict:
+async def _verification_state(db: AsyncSession, user: User, request: Optional[Request] = None) -> dict:
     from app.domain.entities.auth_entities import Organization
+    from app.domain.services import desktop_edition as desk
 
     org = await db.get(Organization, user.organization_id) if user.organization_id else None
+    if desk.is_desktop_request(request):
+        # Computer edition (owner 11-12): each computer proves the number once
+        # before entering a workspace — after the computer plan, or after
+        # joining a merchant by an invitation.
+        cfg = await desk.load_config(db)
+        verified = await desk.device_verified(db, user.id, request.headers.get("X-Device-Id"))
+        entering = bool(org is not None and desk.is_active(org, cfg)) or await desk.member_of_any(db, user.id)
+        return {"verified": verified, "required": bool(entering and not verified and user.phone_e164),
+                "paid_sections": ["business"] if entering else [], "phone_e164": user.phone_e164,
+                "desktop": True}
     paid = a2.paid_sections(org)
     pending = a2.verification_pending(user)
     if pending:
@@ -1452,7 +1463,7 @@ async def account_verification(request: Request,
                                db: AsyncSession = Depends(get_db)):
     try:
         await _caller(db, request, user_id, sid)
-        return await _verification_state(db, await db.get(User, user_id))
+        return await _verification_state(db, await db.get(User, user_id), request)
     except (AuthError, OtpError) as err:
         _raise(err)
 
@@ -1468,7 +1479,7 @@ async def account_verify_start(body: AccountVerifyStartIn, request: Request,
     try:
         caller = await _caller(db, request, user_id, sid)
         user = await db.get(User, user_id)
-        state = await _verification_state(db, user)
+        state = await _verification_state(db, user, request)
         if state["verified"]:
             raise AuthError("already_verified", 409)
         if not state["required"]:
@@ -1521,6 +1532,9 @@ async def account_verify(body: AccountVerifyIn, request: Request,
         corrected = info.e164 != user.phone_e164
         a2.apply_verified_phone(user, info, a2.utcnow())
         await a2.release_unverified_phone(db, info.e164, user_id)
+        from app.domain.services import desktop_edition as _desk
+        if _desk.is_desktop_request(request):
+            await _desk.mark_device_verified(db, user_id, request.headers.get("X-Device-Id"))
         try:
             await db.flush()
         except IntegrityError:

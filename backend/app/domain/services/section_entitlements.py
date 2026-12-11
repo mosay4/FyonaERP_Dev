@@ -50,6 +50,10 @@ def active_subscriptions(org, now=None):
     now = now or datetime.now(timezone.utc)
     active = {}
     for key, value in subscriptions(org).items():
+        # Phone sections only: the computer plan (desktop_edition) lives in
+        # the same map under its own keys and never opens a phone section.
+        if key not in PAID_PLANS or not isinstance(value, dict):
+            continue
         end = aware(value.get("end_date"))
         if value.get("status") == "active" and end is not None and end > now:
             active[key] = value

@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 from typing import List, Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Form, HTTPException, UploadFile, status, File
+from fastapi import APIRouter, Depends, Form, HTTPException, Request, UploadFile, status, File
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -356,7 +356,11 @@ async def get_status(
     org_id: str = Depends(get_current_org_id),
     user_id: UUID = Depends(get_current_user_uuid),
     db: AsyncSession = Depends(get_db),
+    request: Request = None,
 ):
+    from app.domain.services import desktop_edition as _desk
+    if _desk.is_desktop_request(request):
+        return ok(await _desktop_status(request, org_id, user_id, db))
     org = await _get_org(org_id, db)
     from app.domain.services import auth2_service as _a2
     from app.domain.services import web_checkout as _web
@@ -379,6 +383,26 @@ async def get_status(
         "required": bool(pending and (_a2.paid_sections(org) or waiting)),
     }
     return ok(result)
+
+
+async def _desktop_status(request: Request, org_id: str, user_id: UUID, db: AsyncSession) -> dict:
+    """What a computer sees (owner 11-12): Business = the computer Merchant
+    plan, no Personal section, and its own one-time device verification."""
+    from app.domain.services import desktop_edition as _desk
+    org = await _get_org(org_id, db)
+    user = await db.get(User, user_id)
+    cfg = await _desk.load_config(db)
+    result = await _calc_status(org, db)
+    pending_req, rejected = await _desk.requests_state(db, org.id)
+    result = _desk.project_status(result, org, cfg, pending=pending_req, last_rejected=rejected)
+    verified = await _desk.device_verified(db, user_id, request.headers.get("X-Device-Id"))
+    entering = result["desktop"]["active"] or await _desk.member_of_any(db, user_id)
+    result["account_verification"] = {
+        "verified": verified,
+        "required": bool(user is not None and user.phone_e164 and entering and not verified),
+        "desktop": True,
+    }
+    return result
 
 
 @router.get("/plans")
@@ -478,15 +502,29 @@ async def get_plan(plan_id: str, db: AsyncSession = Depends(get_db)):
     })
 
 
+_DESKTOP_PHONE_PLAN = {
+    "code": "desktop_uses_merchant_plan",
+    "message": "باقات الجوال لا تُشترى من الكمبيوتر — نسخة الكمبيوتر لها اشتراك التاجر الخاص بها",
+}
+
+
+def _desktop_refused(request: Optional[Request]) -> bool:
+    from app.domain.services import desktop_edition as _desk
+    return _desk.is_desktop_request(request)
+
+
 @router.post("/trial")
 async def activate_trial(
     body: dict | None = None,
     user_id: UUID = Depends(get_current_user_uuid),
     org_id: str = Depends(get_current_org_id),
     db: AsyncSession = Depends(get_db),
+    request: Request = None,
 ):
     org = await _get_org(org_id, db)
     now = datetime.now(timezone.utc)
+    if _desktop_refused(request):
+        raise HTTPException(status_code=400, detail=_DESKTOP_PHONE_PLAN)
 
     # Respect platform controls (admin): trial enabled + duration.
     trial_cfg = dict(TRIAL_DURATION_DEFAULT)
@@ -581,7 +619,10 @@ async def subscribe(
     user_id: UUID = Depends(get_current_user_uuid),
     org_id: str = Depends(get_current_org_id),
     db: AsyncSession = Depends(get_db),
+    request: Request = None,
 ):
+    if _desktop_refused(request):
+        raise HTTPException(status_code=400, detail=_DESKTOP_PHONE_PLAN)
     if plan_id not in [1, 2, 3]:
         raise HTTPException(status_code=400, detail="باقة غير صالحة")
     if period not in ("yearly", "monthly"):

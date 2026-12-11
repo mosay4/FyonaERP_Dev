@@ -1,3 +1,4 @@
+import 'package:fyona_flutter/core/desktop/desktop_edition.dart';
 import '../../../../core/utils/app_restart.dart';
 import 'package:fyona_flutter/features/subscription/presentation/widgets/apple_store_section.dart' show fyonaPrivacyUrl;
 import 'package:url_launcher/url_launcher.dart';
@@ -1663,6 +1664,16 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
           _settingsDivider(),
           _buildLanguageTile(),
           _settingsDivider(),
+          // Computer edition only (owner 11-12): keyboard shortcuts.
+          if (DesktopEdition.enabled) ...[
+            _settingsTile(
+              HugeIcons.strokeRoundedKeyboard,
+              AppLocalizations.of(context).translate('deskShortcutsTitle'),
+              AppColors.primary,
+              onTap: () => context.push(RouteNames.desktopShortcuts),
+            ),
+            _settingsDivider(),
+          ],
           // Personal only: Sara's smart daily notifications (+ daily time).
           if (!widget.business && !_employee) ...[
             const SaraSmartNotificationsTile(),

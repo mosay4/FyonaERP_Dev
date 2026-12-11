@@ -87,6 +87,9 @@ class AuthDevice(Base):
     revoked_at = Column(DateTime(timezone=True), nullable=True)
     last_seen = Column(DateTime(timezone=True), nullable=True)
     last_ip = Column(String(64), nullable=True)
+    # Computer edition (owner 11-12): this computer proved the account's
+    # number by a code before entering a workspace.
+    desktop_verified_at = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime(timezone=True), default=utcnow)
 
 

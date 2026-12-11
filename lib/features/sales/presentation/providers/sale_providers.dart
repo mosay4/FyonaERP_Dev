@@ -313,6 +313,10 @@ class SaleDraftNotifier extends StateNotifier<SaleDraft> {
 
   void reset() => state = SaleDraft(idempotencyKey: newIdempotencyKey());
 
+  /// Computer invoice sessions (owner 11-12): each session keeps its own
+  /// draft; switching sessions puts that session's draft back here.
+  void restore(SaleDraft draft) => state = draft;
+
   void setCustomer(SaleCustomer c) =>
       state = state.copyWith(customer: c, error: null);
 

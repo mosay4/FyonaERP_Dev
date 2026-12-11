@@ -151,6 +151,10 @@ class PurchaseDraftNotifier extends StateNotifier<PurchaseDraft> {
 
   void reset() => state = PurchaseDraft(idempotencyKey: newIdempotencyKey());
 
+  /// Computer invoice sessions (owner 11-12): each session keeps its own
+  /// draft; switching sessions puts that session's draft back here.
+  void restore(PurchaseDraft draft) => state = draft;
+
   void setSupplier(PurchaseSupplier s) =>
       state = state.copyWith(supplier: s, error: null);
 

@@ -17,6 +17,7 @@ import '../../../business_banks/presentation/providers/business_banks_providers.
 import '../../../reports/data/business_report_rates.dart';
 import 'package:fyona_flutter/shared/widgets/fyona_refresh.dart';
 import 'package:fyona_flutter/core/tour/fyona_tour.dart';
+import 'package:fyona_flutter/core/desktop/desktop_edition.dart';
 import 'package:fyona_flutter/core/localization/app_localizations.dart';
 import 'package:fyona_flutter/core/responsive/r_api.dart';
 import 'package:fyona_flutter/core/theme/app_colors.dart';
@@ -81,7 +82,7 @@ class BusinessDashboardPage extends ConsumerWidget {
         ),
         slivers: [
           SliverToBoxAdapter(
-            child: Column(
+            child: _desktopLayout(context, ref, Column(
               children: [
                 const SizedBox(height: 16),
                 if (accountsAsync != null)
@@ -132,19 +133,61 @@ class BusinessDashboardPage extends ConsumerWidget {
                   ),
                 if (accountsAsync != null) const SizedBox(height: 12),
                 const HomePromoBanners(section: 'business'),
-                const SizedBox(height: 20),
-                const BusinessServicesGrid(),
-                const SizedBox(height: 20),
-                if (ref.watch(employeeCanProvider('transactions')))
-                  const BusinessRecentOps(),
+                // Computer edition: the buttons live in the side menu.
+                if (!DesktopEdition.enabled) ...[
+                  const SizedBox(height: 20),
+                  const BusinessServicesGrid(),
+                  const SizedBox(height: 20),
+                  if (ref.watch(employeeCanProvider('transactions')))
+                    const BusinessRecentOps(),
+                ],
                 const SizedBox(height: 32),
               ],
-            ),
+            )),
           ),
         ],
       ),
     ));
   }
+}
+
+/// Computer edition (owner 11-12): the phone's home, in a moderate width —
+/// the bank cards and banners on one side, the latest operations beside
+/// them (one column when the window is narrow). Phones: unchanged.
+Widget _desktopLayout(BuildContext context, WidgetRef ref, Widget phoneColumn) {
+  if (!DesktopEdition.enabled) return phoneColumn;
+  final recent = ref.watch(employeeCanProvider('transactions'));
+  return LayoutBuilder(builder: (context, box) {
+    final wide = box.maxWidth >= 1000 && recent;
+    if (!wide) {
+      return Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 620),
+          child: Column(children: [
+            phoneColumn,
+            if (recent) const BusinessRecentOps(),
+            const SizedBox(height: 24),
+          ]),
+        ),
+      );
+    }
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(width: 540, child: phoneColumn),
+          const SizedBox(width: 8),
+          const Expanded(
+            child: Padding(
+              padding: EdgeInsets.only(top: 16),
+              child: BusinessRecentOps(),
+            ),
+          ),
+        ],
+      ),
+    );
+  });
 }
 
 /// The home bank card while the accounts are on their way (or their source is
