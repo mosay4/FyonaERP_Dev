@@ -779,6 +779,11 @@ class _InfoPanel extends StatelessWidget {
   }
 }
 
+String _amount(Object? price) {
+  final v = price is num ? price : num.tryParse('$price') ?? 0;
+  return v == v.roundToDouble() ? '${v.toInt()}' : v.toStringAsFixed(2);
+}
+
 class _PaymentPanel extends ConsumerWidget {
   const _PaymentPanel({
     required this.plan,
@@ -831,7 +836,7 @@ class _PaymentPanel extends ConsumerWidget {
           ),
           Text(
             l10n.translate('deskPayAmount', params: {
-              'amount': '${plan['price'] ?? ''}',
+              'amount': _amount(plan['price']),
               'currency': '${plan['currency'] ?? ''}',
             }),
             style: const TextStyle(fontFamily: 'Cairo', fontSize: 13, fontWeight: FontWeight.w700, color: _Lux.goldDeep),

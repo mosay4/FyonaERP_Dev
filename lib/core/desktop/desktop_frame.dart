@@ -156,6 +156,21 @@ class _DesktopFrameState extends ConsumerState<DesktopFrame> {
 
   bool _readOnlyInvoice() => BranchScope.readOnly;
 
+  /// Shows a session's screen. The router may refuse it (a gate sends the
+  /// app elsewhere, e.g. while a new store's ledger is still preparing):
+  /// the location then never changes, so check where it really landed and
+  /// end the session instead of leaving a tab over another screen.
+  void _goSession(String to) {
+    context.go(to);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final now = GoRouter.of(context).routerDelegate.currentConfiguration.uri.toString();
+      if (Uri.parse(now).path != Uri.parse(to).path) {
+        ref.read(desktopSessionsProvider.notifier).routeChanged(now);
+      }
+    });
+  }
+
   void _openSession(DesktopSessionKind kind) {
     if (_readOnlyInvoice()) {
       unawaited(showBusinessReadOnlyDialog(context));
@@ -174,7 +189,7 @@ class _DesktopFrameState extends ConsumerState<DesktopFrame> {
       return;
     }
     HapticFeedback.selectionClick();
-    context.go(to);
+    _goSession(to);
   }
 
   Future<void> _closeSession(String id) async {
@@ -221,7 +236,7 @@ class _DesktopFrameState extends ConsumerState<DesktopFrame> {
       return;
     }
     final to = ref.read(desktopSessionsProvider.notifier).openOrFocus(kind);
-    if (to != null && mounted) context.go(to);
+    if (to != null && mounted) _goSession(to);
   }
 
   Future<void> _tab(String route, String maintenanceKey, String labelKey) async {
@@ -262,7 +277,7 @@ class _DesktopFrameState extends ConsumerState<DesktopFrame> {
                 state: sessions,
                 onSelect: (id) {
                   final to = ref.read(desktopSessionsProvider.notifier).activate(id);
-                  if (to != null) context.go(to);
+                  if (to != null) _goSession(to);
                 },
                 onClose: _closeSession,
                 onNew: _openSession,

@@ -157,37 +157,18 @@ class BusinessDashboardPage extends ConsumerWidget {
 Widget _desktopLayout(BuildContext context, WidgetRef ref, Widget phoneColumn) {
   if (!DesktopEdition.enabled) return phoneColumn;
   final recent = ref.watch(employeeCanProvider('transactions'));
-  return LayoutBuilder(builder: (context, box) {
-    final wide = box.maxWidth >= 1000 && recent;
-    if (!wide) {
-      return Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 620),
-          child: Column(children: [
-            phoneColumn,
-            if (recent) const BusinessRecentOps(),
-            const SizedBox(height: 24),
-          ]),
-        ),
-      );
-    }
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 12),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          SizedBox(width: 540, child: phoneColumn),
-          const SizedBox(width: 8),
-          const Expanded(
-            child: Padding(
-              padding: EdgeInsets.only(top: 16),
-              child: BusinessRecentOps(),
-            ),
-          ),
-        ],
-      ),
-    );
-  });
+  // A phone-like column in the middle of the free area (owner 11-12): the
+  // cards keep a phone width; the latest operations follow below them.
+  return Center(
+    child: ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 600),
+      child: Column(children: [
+        phoneColumn,
+        if (recent) const BusinessRecentOps(),
+        const SizedBox(height: 24),
+      ]),
+    ),
+  );
 }
 
 /// The home bank card while the accounts are on their way (or their source is
