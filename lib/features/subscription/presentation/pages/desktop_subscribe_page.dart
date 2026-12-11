@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:async';
 
 import 'package:dio/dio.dart';
@@ -36,7 +37,8 @@ class DesktopSubscribePage extends ConsumerStatefulWidget {
   final Map<String, dynamic> plan;
 
   @override
-  ConsumerState<DesktopSubscribePage> createState() => _DesktopSubscribePageState();
+  ConsumerState<DesktopSubscribePage> createState() =>
+      _DesktopSubscribePageState();
 }
 
 class _DesktopSubscribePageState extends ConsumerState<DesktopSubscribePage> {
@@ -44,7 +46,9 @@ class _DesktopSubscribePageState extends ConsumerState<DesktopSubscribePage> {
   late Map<String, dynamic> _plan = widget.plan;
   bool _stripe = false;
   bool _busy = false;
-  int? _openCountry = 0;
+  // Like the phone: every country closed, one method open at a time.
+  int? _openCountry;
+  String? _openMethod;
   final List<PlatformFile> _proofs = [];
 
   _CardStage _stage = _CardStage.idle;
@@ -61,15 +65,19 @@ class _DesktopSubscribePageState extends ConsumerState<DesktopSubscribePage> {
     Future.microtask(() async {
       ref.read(platformControlsProvider.notifier).refresh();
       try {
-        final res = await _api.getSafe<Map<String, dynamic>>('/desktop/plan',
-            fromJson: (d) => Map<String, dynamic>.from(d as Map));
+        final res = await _api.getSafe<Map<String, dynamic>>(
+          '/desktop/plan',
+          fromJson: (d) => Map<String, dynamic>.from(d as Map),
+        );
         final data = res.data ?? const <String, dynamic>{};
         if (!mounted) return;
         setState(() {
           _plan = {..._plan, ...data};
           _stripe = data['stripe'] == true;
         });
-      } catch (_) {/* the plan passed in stays */}
+      } catch (_) {
+        /* the plan passed in stays */
+      }
     });
   }
 
@@ -80,26 +88,29 @@ class _DesktopSubscribePageState extends ConsumerState<DesktopSubscribePage> {
   }
 
   PaymentMethodsConfig get _pm => PaymentMethodsConfig.fromJson(
-        ref.watch(platformControlsProvider).valueOrNull?.paymentMethods ?? const {},
-      );
+    ref.watch(platformControlsProvider).valueOrNull?.paymentMethods ?? const {},
+  );
 
   List<_Method> _methods() => [
-        if (_pm.bankTransferOpen) _Method.bank,
-        if (_stripe) _Method.card,
-      ];
+    if (_pm.bankTransferOpen) _Method.bank,
+    if (_stripe) _Method.card,
+  ];
 
   void _snack(String text, {bool error = false}) {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(
-        behavior: SnackBarBehavior.floating,
-        backgroundColor: error ? AppColors.danger : DeskColors.blood,
-        content: Text(text, style: const TextStyle(fontFamily: 'Cairo')),
-      ));
+      ..showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: error ? AppColors.danger : DeskColors.blood,
+          content: Text(text, style: const TextStyle(fontFamily: 'Cairo')),
+        ),
+      );
   }
 
-  String _error(Object e) =>
-      e is ApiException ? e.message : AppLocalizations.of(context).translate('deskPlanFailed');
+  String _error(Object e) => e is ApiException
+      ? e.message
+      : AppLocalizations.of(context).translate('deskPlanFailed');
 
   // ── Bank transfer ──
   Future<void> _pickProofs() async {
@@ -120,14 +131,22 @@ class _DesktopSubscribePageState extends ConsumerState<DesktopSubscribePage> {
   Future<void> _sendTransfer() async {
     if (_busy) return;
     if (_proofs.isEmpty) {
-      _snack(AppLocalizations.of(context).translate('subPayNeedProof'), error: true);
+      _snack(
+        AppLocalizations.of(context).translate('subPayNeedProof'),
+        error: true,
+      );
       return;
     }
     setState(() => _busy = true);
     try {
       final form = FormData();
       for (final f in _proofs) {
-        form.files.add(MapEntry('proof_images', MultipartFile.fromBytes(f.bytes!, filename: f.name)));
+        form.files.add(
+          MapEntry(
+            'proof_images',
+            MultipartFile.fromBytes(f.bytes!, filename: f.name),
+          ),
+        );
       }
       await _api.postSafe<Map<String, dynamic>>(
         '/desktop/subscribe',
@@ -154,8 +173,11 @@ class _DesktopSubscribePageState extends ConsumerState<DesktopSubscribePage> {
     if (_stage == _CardStage.opening) return;
     setState(() => _stage = _CardStage.opening);
     try {
-      final res = await _api.postSafe<Map<String, dynamic>>('/desktop/stripe/checkout',
-          data: const {}, fromJson: (d) => Map<String, dynamic>.from(d as Map));
+      final res = await _api.postSafe<Map<String, dynamic>>(
+        '/desktop/stripe/checkout',
+        data: const {},
+        fromJson: (d) => Map<String, dynamic>.from(d as Map),
+      );
       final data = res.data ?? const <String, dynamic>{};
       _paymentId = '${data['payment_id']}';
       _checkoutUrl = '${data['checkout_url']}';
@@ -188,8 +210,10 @@ class _DesktopSubscribePageState extends ConsumerState<DesktopSubscribePage> {
     }
     _checking = true;
     try {
-      final res = await _api.getSafe<Map<String, dynamic>>('/desktop/stripe/payments/$_paymentId',
-          fromJson: (d) => Map<String, dynamic>.from(d as Map));
+      final res = await _api.getSafe<Map<String, dynamic>>(
+        '/desktop/stripe/payments/$_paymentId',
+        fromJson: (d) => Map<String, dynamic>.from(d as Map),
+      );
       final data = res.data ?? const <String, dynamic>{};
       if (!mounted) return;
       if (data['status'] == 'paid' && data['activated'] == true) {
@@ -213,7 +237,9 @@ class _DesktopSubscribePageState extends ConsumerState<DesktopSubscribePage> {
     final l10n = AppLocalizations.of(context);
     final ar = l10n.locale.languageCode == 'ar';
     final methods = _methods();
-    final method = methods.contains(_method) ? _method : (methods.isEmpty ? null : methods.first);
+    final method = methods.contains(_method)
+        ? _method
+        : (methods.isEmpty ? null : methods.first);
     final user = ref.watch(authProvider).user;
 
     return Scaffold(
@@ -224,7 +250,10 @@ class _DesktopSubscribePageState extends ConsumerState<DesktopSubscribePage> {
             children: [
               DeskGlassTopBar(
                 name: user?.fullName ?? '',
-                leading: _BackButton(onTap: () => Navigator.of(context).pop(_stage == _CardStage.done)),
+                leading: _BackButton(
+                  onTap: () =>
+                      Navigator.of(context).pop(_stage == _CardStage.done),
+                ),
               ),
               Expanded(
                 child: SingleChildScrollView(
@@ -232,62 +261,100 @@ class _DesktopSubscribePageState extends ConsumerState<DesktopSubscribePage> {
                   child: Center(
                     child: ConstrainedBox(
                       constraints: const BoxConstraints(maxWidth: 1180),
-                      child: LayoutBuilder(builder: (context, box) {
-                        final wide = box.maxWidth >= 960;
-                        final summary = _Summary(plan: _plan, ar: ar);
-                        final body = Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            Text(l10n.translate('deskSubTitle'), style: DeskGlass.text(26, weight: FontWeight.w900)),
-                            const SizedBox(height: 4),
-                            Text(l10n.translate('deskSubChoose'), style: DeskGlass.text(14, alpha: 0.75)),
-                            const SizedBox(height: 18),
-                            if (methods.isEmpty)
-                              GlassChip(icon: Icons.info_outline_rounded, text: l10n.translate('deskNoMethods'))
-                            else ...[
-                              Row(
-                                children: [
-                                  for (var i = 0; i < methods.length; i++) ...[
-                                    if (i > 0) const SizedBox(width: 14),
-                                    Expanded(
-                                      child: _MethodTile(
-                                        icon: methods[i] == _Method.bank
-                                            ? Icons.account_balance_rounded
-                                            : Icons.credit_card_rounded,
-                                        title: l10n.translate(
-                                            methods[i] == _Method.bank ? 'subPayBankTransfer' : 'intlPayTitle'),
-                                        subtitle: l10n.translate(
-                                            methods[i] == _Method.bank ? 'deskBankTileHint' : 'deskCardTileHint'),
-                                        selected: method == methods[i],
-                                        onTap: _stage == _CardStage.waiting
-                                            ? null
-                                            : () => setState(() => _method = methods[i]),
+                      child: LayoutBuilder(
+                        builder: (context, box) {
+                          final wide = box.maxWidth >= 960;
+                          final summary = _Summary(plan: _plan, ar: ar);
+                          final body = Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Text(
+                                l10n.translate('deskSubTitle'),
+                                style: DeskGlass.text(
+                                  26,
+                                  weight: FontWeight.w900,
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                l10n.translate('deskSubChoose'),
+                                style: DeskGlass.text(14, alpha: 0.75),
+                              ),
+                              const SizedBox(height: 18),
+                              if (methods.isEmpty)
+                                GlassChip(
+                                  icon: Icons.info_outline_rounded,
+                                  text: l10n.translate('deskNoMethods'),
+                                )
+                              else ...[
+                                Row(
+                                  children: [
+                                    for (
+                                      var i = 0;
+                                      i < methods.length;
+                                      i++
+                                    ) ...[
+                                      if (i > 0) const SizedBox(width: 14),
+                                      Expanded(
+                                        child: _MethodTile(
+                                          icon: methods[i] == _Method.bank
+                                              ? Icons.account_balance_rounded
+                                              : Icons.credit_card_rounded,
+                                          title: l10n.translate(
+                                            methods[i] == _Method.bank
+                                                ? 'subPayBankTransfer'
+                                                : 'intlPayTitle',
+                                          ),
+                                          subtitle: l10n.translate(
+                                            methods[i] == _Method.bank
+                                                ? 'deskBankTileHint'
+                                                : 'deskCardTileHint',
+                                          ),
+                                          selected: method == methods[i],
+                                          onTap: _stage == _CardStage.waiting
+                                              ? null
+                                              : () => setState(
+                                                  () => _method = methods[i],
+                                                ),
+                                        ),
                                       ),
-                                    ),
+                                    ],
                                   ],
-                                ],
-                              ),
-                              const SizedBox(height: 20),
-                              AnimatedSwitcher(
-                                duration: const Duration(milliseconds: 260),
-                                child: method == _Method.bank
-                                    ? KeyedSubtree(key: const ValueKey('bank'), child: _bankSection(l10n))
-                                    : KeyedSubtree(key: const ValueKey('card'), child: _cardSection(l10n)),
-                              ),
+                                ),
+                                const SizedBox(height: 20),
+                                AnimatedSwitcher(
+                                  duration: const Duration(milliseconds: 260),
+                                  child: method == _Method.bank
+                                      ? KeyedSubtree(
+                                          key: const ValueKey('bank'),
+                                          child: _bankSection(l10n),
+                                        )
+                                      : KeyedSubtree(
+                                          key: const ValueKey('card'),
+                                          child: _cardSection(l10n),
+                                        ),
+                                ),
+                              ],
                             ],
-                          ],
-                        );
-                        return wide
-                            ? Row(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  SizedBox(width: 340, child: summary),
-                                  const SizedBox(width: 28),
-                                  Expanded(child: body),
-                                ],
-                              )
-                            : Column(children: [summary, const SizedBox(height: 22), body]);
-                      }),
+                          );
+                          return wide
+                              ? Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    SizedBox(width: 340, child: summary),
+                                    const SizedBox(width: 28),
+                                    Expanded(child: body),
+                                  ],
+                                )
+                              : Column(
+                                  children: [
+                                    summary,
+                                    const SizedBox(height: 22),
+                                    body,
+                                  ],
+                                );
+                        },
+                      ),
                     ),
                   ),
                 ),
@@ -315,80 +382,127 @@ class _DesktopSubscribePageState extends ConsumerState<DesktopSubscribePage> {
     final ye = <Widget>[];
     final q = pm.account('qutaibi');
     if (q != null) {
-      ye.add(_AccountCard(
-        logos: const ['assets/images/banks/qutaibi.jpg'],
-        title: _shown(q, 'title', l10n.translate('subPayProviderAlQatibi')),
-        holder: q.holder,
-        number: q.number,
-        currency: 'YER/USD/SAR',
-      ));
+      ye.add(
+        _AccountCard(
+          id: 'qutaibi',
+          logos: const ['assets/images/banks/qutaibi.jpg'],
+          title: _shown(q, 'title', l10n.translate('subPayProviderAlQatibi')),
+          holder: q.holder,
+          number: q.number,
+          currency: 'YER/USD/SAR',
+        ),
+      );
     }
     final k = pm.account('kuraimi');
     if (k != null) {
-      ye.add(_AccountCard(
-        logos: const ['assets/images/banks/kuraimi.jpg'],
-        title: k.title,
-        label: 'نقطة حاسب',
-        holder: k.holder,
-        number: k.number,
-      ));
+      ye.add(
+        _AccountCard(
+          id: 'kuraimi',
+          logos: const ['assets/images/banks/kuraimi.jpg'],
+          title: k.title,
+          label: 'نقطة حاسب',
+          holder: k.holder,
+          number: k.number,
+        ),
+      );
     }
     final j = pm.account('jeeb');
     if (j != null) {
-      ye.add(_AccountCard(
-        logos: const ['assets/images/banks/jeep.jpg'],
-        title: j.title,
-        label: 'نقطة مشتريات',
-        holder: j.holder,
-        number: j.number,
-      ));
+      ye.add(
+        _AccountCard(
+          id: 'jeeb',
+          logos: const ['assets/images/banks/jeep.jpg'],
+          title: j.title,
+          label: 'نقطة مشتريات',
+          holder: j.holder,
+          number: j.number,
+        ),
+      );
     }
     final n = pm.account('network');
     if (n != null) {
-      ye.add(_AccountCard(
-        logos: const [
-          'assets/images/transfers/net_1.jpg',
-          'assets/images/transfers/net_2.jpg',
-          'assets/images/transfers/net_3.jpg',
-          'assets/images/transfers/net_5.jpg',
-          'assets/images/transfers/net_6.jpg',
-          'assets/images/transfers/net_7.jpg',
-        ],
-        title: _shown(n, 'title', l10n.translate('subPayLocalNetworkTransfer')),
-        holder: n.holder,
-        number: n.number,
-      ));
+      ye.add(
+        _AccountCard(
+          id: 'network',
+          logos: const [
+            'assets/images/transfers/net_1.jpg',
+            'assets/images/transfers/net_2.jpg',
+            'assets/images/transfers/net_3.jpg',
+            'assets/images/transfers/net_5.jpg',
+            'assets/images/transfers/net_6.jpg',
+            'assets/images/transfers/net_7.jpg',
+          ],
+          title: _shown(
+            n,
+            'title',
+            l10n.translate('subPayLocalNetworkTransfer'),
+          ),
+          holder: n.holder,
+          number: n.number,
+        ),
+      );
     }
     final sy = <Widget>[];
     final s = pm.account('shamcash');
     if (s != null) {
-      sy.add(_AccountCard(
-        logos: const ['assets/images/banks/shamcash.jpg'],
-        title: _shown(s, 'title', l10n.translate('subPayProviderShamCash')),
-        holder: s.holder,
-        number: s.number,
-      ));
+      sy.add(
+        _AccountCard(
+          id: 'shamcash',
+          logos: const ['assets/images/banks/shamcash.jpg'],
+          title: _shown(s, 'title', l10n.translate('subPayProviderShamCash')),
+          holder: s.holder,
+          number: s.number,
+        ),
+      );
     }
     final global = <Widget>[];
     final wu = pm.account('western_union');
     if (wu != null) {
-      global.add(_AccountCard(
-        logos: const ['assets/images/international/westernunion.jpg', 'assets/images/international/moneygram.jpg'],
-        title: _shown(wu, 'title', l10n.translate('subPayWU_MG')),
-        holder: _shown(wu, 'holder', l10n.translate('subPayGlobalRecipientName')),
-        number: _shown(wu, 'number', l10n.translate('subPayGlobalRecipientNumber')),
-      ));
+      global.add(
+        _AccountCard(
+          id: 'western_union',
+          logos: const [
+            'assets/images/international/westernunion.jpg',
+            'assets/images/international/moneygram.jpg',
+          ],
+          title: _shown(wu, 'title', l10n.translate('subPayWU_MG')),
+          holder: _shown(
+            wu,
+            'holder',
+            l10n.translate('subPayGlobalRecipientName'),
+          ),
+          number: _shown(
+            wu,
+            'number',
+            l10n.translate('subPayGlobalRecipientNumber'),
+          ),
+        ),
+      );
     }
     final countries = <(String, String, List<Widget>)>[
-      if (pm.groupOpen('ye')) ('🇾🇪', l10n.translate('subPayMethodsIn', params: {'country': 'اليمن'}), ye),
-      if (pm.groupOpen('sy')) ('🇸🇾', l10n.translate('subPayMethodsIn', params: {'country': 'سوريا'}), sy),
-      if (pm.groupOpen('global')) ('🌍', l10n.translate('subPayIntlTransfer'), global),
+      if (pm.groupOpen('ye'))
+        (
+          'ye',
+          l10n.translate('subPayMethodsIn', params: {'country': 'اليمن'}),
+          ye,
+        ),
+      if (pm.groupOpen('sy'))
+        (
+          'sy',
+          l10n.translate('subPayMethodsIn', params: {'country': 'سوريا'}),
+          sy,
+        ),
+      if (pm.groupOpen('global'))
+        ('', l10n.translate('subPayIntlTransfer'), global),
     ];
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        GlassChip(icon: Icons.swap_horiz_rounded, text: l10n.translate('deskBankSteps')),
+        GlassChip(
+          icon: Icons.swap_horiz_rounded,
+          text: l10n.translate('deskBankSteps'),
+        ),
         const SizedBox(height: 14),
         for (var i = 0; i < countries.length; i++) ...[
           if (i > 0) const SizedBox(height: 12),
@@ -396,8 +510,22 @@ class _DesktopSubscribePageState extends ConsumerState<DesktopSubscribePage> {
             flag: countries[i].$1,
             title: countries[i].$2,
             open: _openCountry == i,
-            onToggle: () => setState(() => _openCountry = _openCountry == i ? null : i),
-            children: countries[i].$3,
+            onToggle: () => setState(() {
+              _openCountry = _openCountry == i ? null : i;
+              _openMethod = null;
+            }),
+            children: [
+              for (final c in countries[i].$3)
+                if (c is _AccountCard)
+                  _AccountCard.withState(
+                    c,
+                    open: _openMethod == c.id,
+                    // Opening one method closes the one open before it.
+                    onToggle: () => setState(
+                      () => _openMethod = _openMethod == c.id ? null : c.id,
+                    ),
+                  ),
+            ],
           ),
         ],
         const SizedBox(height: 18),
@@ -427,79 +555,118 @@ class _DesktopSubscribePageState extends ConsumerState<DesktopSubscribePage> {
   // ── Card section ──
   Widget _cardSection(AppLocalizations l10n) {
     Widget step(int n, String key) => Padding(
-          padding: const EdgeInsets.symmetric(vertical: 6),
-          child: Row(
-            children: [
-              Container(
-                width: 28,
-                height: 28,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: Colors.white.withAlpha(28),
-                  border: Border.all(color: Colors.white.withAlpha(80)),
-                ),
-                child: Text('$n', style: DeskGlass.text(13, weight: FontWeight.w900)),
-              ),
-              const SizedBox(width: 12),
-              Expanded(child: Text(l10n.translate(key), style: DeskGlass.text(14))),
-            ],
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Row(
+        children: [
+          Container(
+            width: 28,
+            height: 28,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: Colors.white.withAlpha(28),
+              border: Border.all(color: Colors.white.withAlpha(80)),
+            ),
+            child: Text(
+              '$n',
+              style: DeskGlass.text(13, weight: FontWeight.w900),
+            ),
           ),
-        );
+          const SizedBox(width: 12),
+          Expanded(child: Text(l10n.translate(key), style: DeskGlass.text(14))),
+        ],
+      ),
+    );
 
     final Widget state = switch (_stage) {
       _CardStage.done => Column(
-          key: const ValueKey('done'),
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(children: [
+        key: const ValueKey('done'),
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
               TweenAnimationBuilder<double>(
                 tween: Tween(begin: 0.4, end: 1),
                 duration: const Duration(milliseconds: 500),
                 curve: Curves.elasticOut,
-                builder: (_, v, child) => Transform.scale(scale: v, child: child),
+                builder: (_, v, child) =>
+                    Transform.scale(scale: v, child: child),
                 child: Container(
                   width: 54,
                   height: 54,
-                  decoration: BoxDecoration(shape: BoxShape.circle, color: DeskGlass.ok.withAlpha(60)),
-                  child: const Icon(Icons.check_rounded, color: Colors.white, size: 34),
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: DeskGlass.ok.withAlpha(60),
+                  ),
+                  child: const Icon(
+                    Icons.check_rounded,
+                    color: Colors.white,
+                    size: 34,
+                  ),
                 ),
               ),
               const SizedBox(width: 14),
               Expanded(
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text(l10n.translate('deskCardDone'), style: DeskGlass.text(19, weight: FontWeight.w900)),
-                  Text(l10n.translate('deskCardDoneBody'), style: DeskGlass.text(13, alpha: 0.8)),
-                ]),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      l10n.translate('deskCardDone'),
+                      style: DeskGlass.text(19, weight: FontWeight.w900),
+                    ),
+                    Text(
+                      l10n.translate('deskCardDoneBody'),
+                      style: DeskGlass.text(13, alpha: 0.8),
+                    ),
+                  ],
+                ),
               ),
-            ]),
-            const SizedBox(height: 18),
-            GlassButton(
-              filled: true,
-              height: 52,
-              minWidth: 220,
-              icon: Icons.login_rounded,
-              label: l10n.translate('deskPlanEnter'),
-              onTap: () => Navigator.of(context).pop(true),
-            ),
-          ],
-        ),
+            ],
+          ),
+          const SizedBox(height: 18),
+          GlassButton(
+            filled: true,
+            height: 52,
+            minWidth: 220,
+            icon: Icons.login_rounded,
+            label: l10n.translate('deskPlanEnter'),
+            onTap: () => Navigator.of(context).pop(true),
+          ),
+        ],
+      ),
       _CardStage.waiting => Column(
-          key: const ValueKey('waiting'),
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(children: [
+        key: const ValueKey('waiting'),
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
               const SizedBox(
                 width: 26,
                 height: 26,
-                child: CircularProgressIndicator(strokeWidth: 2.6, color: Colors.white),
+                child: CircularProgressIndicator(
+                  strokeWidth: 2.6,
+                  color: Colors.white,
+                ),
               ),
               const SizedBox(width: 14),
-              Expanded(child: Text(l10n.translate('deskCardWaiting'), style: DeskGlass.text(14.5, height: 1.6))),
-            ]),
-            const SizedBox(height: 16),
-            Wrap(spacing: 12, runSpacing: 12, children: [
-              GlassButton(icon: Icons.open_in_new_rounded, label: l10n.translate('deskCardReopen'), onTap: _openCheckout),
+              Expanded(
+                child: Text(
+                  l10n.translate('deskCardWaiting'),
+                  style: DeskGlass.text(14.5, height: 1.6),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          Wrap(
+            spacing: 12,
+            runSpacing: 12,
+            children: [
+              GlassButton(
+                icon: Icons.open_in_new_rounded,
+                label: l10n.translate('deskCardReopen'),
+                onTap: _openCheckout,
+              ),
               GlassButton(
                 icon: Icons.close_rounded,
                 label: l10n.translate('cancel'),
@@ -508,29 +675,33 @@ class _DesktopSubscribePageState extends ConsumerState<DesktopSubscribePage> {
                   setState(() => _stage = _CardStage.idle);
                 },
               ),
-            ]),
-          ],
-        ),
-      _ => Column(
-          key: ValueKey(_stage),
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            if (_stage == _CardStage.failed) ...[
-              GlassChip(icon: Icons.error_outline_rounded, text: l10n.translate('deskCardFailed'),
-                  color: const Color(0xFFFFA3AF)),
-              const SizedBox(height: 14),
             ],
-            GlassButton(
-              filled: true,
-              height: 52,
-              minWidth: 240,
-              busy: _stage == _CardStage.opening,
-              icon: Icons.lock_rounded,
-              label: l10n.translate('deskCardPay'),
-              onTap: _payByCard,
+          ),
+        ],
+      ),
+      _ => Column(
+        key: ValueKey(_stage),
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (_stage == _CardStage.failed) ...[
+            GlassChip(
+              icon: Icons.error_outline_rounded,
+              text: l10n.translate('deskCardFailed'),
+              color: const Color(0xFFFFA3AF),
             ),
+            const SizedBox(height: 14),
           ],
-        ),
+          GlassButton(
+            filled: true,
+            height: 52,
+            minWidth: 240,
+            busy: _stage == _CardStage.opening,
+            icon: Icons.lock_rounded,
+            label: l10n.translate('deskCardPay'),
+            onTap: _payByCard,
+          ),
+        ],
+      ),
     };
 
     return GlassPanel(
@@ -540,10 +711,21 @@ class _DesktopSubscribePageState extends ConsumerState<DesktopSubscribePage> {
         children: [
           Row(
             children: [
-              Expanded(child: Text(l10n.translate('deskCardHowTitle'), style: DeskGlass.text(17, weight: FontWeight.w900))),
+              Expanded(
+                child: Text(
+                  l10n.translate('deskCardHowTitle'),
+                  style: DeskGlass.text(17, weight: FontWeight.w900),
+                ),
+              ),
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12)),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 6,
+                ),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(12),
+                ),
                 child: PaymentMethodIcons.officialCardRow(height: 24),
               ),
             ],
@@ -553,17 +735,35 @@ class _DesktopSubscribePageState extends ConsumerState<DesktopSubscribePage> {
           step(2, 'deskCardStep2'),
           step(3, 'deskCardStep3'),
           const SizedBox(height: 14),
-          Row(children: [
-            Icon(Icons.autorenew_rounded, size: 18, color: DeskGlass.rose),
-            const SizedBox(width: 8),
-            Expanded(child: Text(l10n.translate('deskSubRenewNote'), style: DeskGlass.text(12.5, alpha: 0.8, height: 1.5))),
-          ]),
+          Row(
+            children: [
+              Icon(Icons.autorenew_rounded, size: 18, color: DeskGlass.rose),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  l10n.translate('deskSubRenewNote'),
+                  style: DeskGlass.text(12.5, alpha: 0.8, height: 1.5),
+                ),
+              ),
+            ],
+          ),
           const SizedBox(height: 6),
-          Row(children: [
-            Icon(Icons.verified_user_rounded, size: 18, color: DeskGlass.rose),
-            const SizedBox(width: 8),
-            Expanded(child: Text(l10n.translate('deskSubSecure'), style: DeskGlass.text(12.5, alpha: 0.8, height: 1.5))),
-          ]),
+          Row(
+            children: [
+              Icon(
+                Icons.verified_user_rounded,
+                size: 18,
+                color: DeskGlass.rose,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  l10n.translate('deskSubSecure'),
+                  style: DeskGlass.text(12.5, alpha: 0.8, height: 1.5),
+                ),
+              ),
+            ],
+          ),
           const SizedBox(height: 22),
           AnimatedSwitcher(
             duration: const Duration(milliseconds: 260),
@@ -585,17 +785,17 @@ class _BackButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Tooltip(
-        message: AppLocalizations.of(context).translate('back'),
-        child: GlassButton(
-          label: '',
-          minWidth: 44,
-          height: 44,
-          icon: Directionality.of(context) == TextDirection.rtl
-              ? Icons.arrow_forward_rounded
-              : Icons.arrow_back_rounded,
-          onTap: onTap,
-        ),
-      );
+    message: AppLocalizations.of(context).translate('back'),
+    child: GlassButton(
+      label: '',
+      minWidth: 44,
+      height: 44,
+      icon: Directionality.of(context) == TextDirection.rtl
+          ? Icons.arrow_forward_rounded
+          : Icons.arrow_back_rounded,
+      onTap: onTap,
+    ),
+  );
 }
 
 class _Summary extends StatelessWidget {
@@ -606,14 +806,17 @@ class _Summary extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
-    final name = '${plan[ar ? 'name_ar' : 'name_en'] ?? l10n.translate('deskPlanName')}';
+    final name =
+        '${plan[ar ? 'name_ar' : 'name_en'] ?? l10n.translate('deskPlanName')}';
     Widget row(String k, String v) => Padding(
-          padding: const EdgeInsets.symmetric(vertical: 7),
-          child: Row(children: [
-            Expanded(child: Text(k, style: DeskGlass.text(13, alpha: 0.72))),
-            Text(v, style: DeskGlass.text(14, weight: FontWeight.w800)),
-          ]),
-        );
+      padding: const EdgeInsets.symmetric(vertical: 7),
+      child: Row(
+        children: [
+          Expanded(child: Text(k, style: DeskGlass.text(13, alpha: 0.72))),
+          Text(v, style: DeskGlass.text(14, weight: FontWeight.w800)),
+        ],
+      ),
+    );
     return GlassPanel(
       strong: true,
       radius: 26,
@@ -621,35 +824,58 @@ class _Summary extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(l10n.translate('deskSubSummary'), style: DeskGlass.text(13, weight: FontWeight.w800, alpha: 0.75)),
+          Text(
+            l10n.translate('deskSubSummary'),
+            style: DeskGlass.text(13, weight: FontWeight.w800, alpha: 0.75),
+          ),
           const SizedBox(height: 10),
-          Row(children: [
-            Container(
-              width: 46,
-              height: 46,
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(14),
-                color: Colors.white.withAlpha(28),
-                border: Border.all(color: Colors.white.withAlpha(70)),
+          Row(
+            children: [
+              Container(
+                width: 46,
+                height: 46,
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(14),
+                  color: Colors.white.withAlpha(28),
+                  border: Border.all(color: Colors.white.withAlpha(70)),
+                ),
+                child: const Icon(
+                  Icons.desktop_windows_rounded,
+                  color: Colors.white,
+                ),
               ),
-              child: const Icon(Icons.desktop_windows_rounded, color: Colors.white),
-            ),
-            const SizedBox(width: 12),
-            Expanded(child: Text(name, style: DeskGlass.text(20, weight: FontWeight.w900))),
-          ]),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  name,
+                  style: DeskGlass.text(20, weight: FontWeight.w900),
+                ),
+              ),
+            ],
+          ),
           const SizedBox(height: 18),
           Directionality(
             textDirection: TextDirection.ltr,
             child: Row(
-              mainAxisAlignment: ar ? MainAxisAlignment.end : MainAxisAlignment.start,
+              mainAxisAlignment: ar
+                  ? MainAxisAlignment.end
+                  : MainAxisAlignment.start,
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
-                Text(deskAmount(plan['price']), style: DeskGlass.text(44, weight: FontWeight.w900, height: 1)),
+                Text(
+                  deskAmount(plan['price']),
+                  style: DeskGlass.text(44, weight: FontWeight.w900, height: 1),
+                ),
                 const SizedBox(width: 6),
                 Padding(
                   padding: const EdgeInsets.only(bottom: 6),
-                  child: Text('${plan['currency'] ?? 'USD'}',
-                      style: DeskGlass.text(16, weight: FontWeight.w800).copyWith(color: DeskGlass.rose)),
+                  child: Text(
+                    '${plan['currency'] ?? 'USD'}',
+                    style: DeskGlass.text(
+                      16,
+                      weight: FontWeight.w800,
+                    ).copyWith(color: DeskGlass.rose),
+                  ),
                 ),
               ],
             ),
@@ -657,9 +883,21 @@ class _Summary extends StatelessWidget {
           const SizedBox(height: 14),
           Container(height: 1, color: Colors.white.withAlpha(36)),
           const SizedBox(height: 8),
-          row(l10n.translate('deskSubPeriod'), l10n.translate('deskPlanPeriod', params: {'days': '${plan['duration_days'] ?? 365}'})),
-          row(l10n.translate('deskSubDevice'), l10n.translate('deskEditionLabel')),
-          row(l10n.translate('deskSubSection'), l10n.translate('deskSubSectionValue')),
+          row(
+            l10n.translate('deskSubPeriod'),
+            l10n.translate(
+              'deskPlanPeriod',
+              params: {'days': '${plan['duration_days'] ?? 365}'},
+            ),
+          ),
+          row(
+            l10n.translate('deskSubDevice'),
+            l10n.translate('deskEditionLabel'),
+          ),
+          row(
+            l10n.translate('deskSubSection'),
+            l10n.translate('deskSubSectionValue'),
+          ),
         ],
       ),
     );
@@ -706,14 +944,25 @@ class _MethodTileState extends State<_MethodTile> {
               end: Alignment.bottomRight,
               colors: sel
                   ? [Colors.white.withAlpha(70), Colors.white.withAlpha(26)]
-                  : [Colors.white.withAlpha(_hover ? 34 : 18), Colors.white.withAlpha(_hover ? 12 : 5)],
+                  : [
+                      Colors.white.withAlpha(_hover ? 34 : 18),
+                      Colors.white.withAlpha(_hover ? 12 : 5),
+                    ],
             ),
             border: Border.all(
-              color: sel ? Colors.white.withAlpha(200) : Colors.white.withAlpha(_hover ? 80 : 36),
+              color: sel
+                  ? Colors.white.withAlpha(200)
+                  : Colors.white.withAlpha(_hover ? 80 : 36),
               width: sel ? 1.5 : 1,
             ),
             boxShadow: sel
-                ? [BoxShadow(color: Colors.black.withAlpha(60), blurRadius: 20, offset: const Offset(0, 8))]
+                ? [
+                    BoxShadow(
+                      color: Colors.black.withAlpha(60),
+                      blurRadius: 20,
+                      offset: const Offset(0, 8),
+                    ),
+                  ]
                 : const [],
           ),
           child: Row(
@@ -728,7 +977,11 @@ class _MethodTileState extends State<_MethodTile> {
                     borderRadius: BorderRadius.circular(14),
                     color: sel ? Colors.white : Colors.white.withAlpha(26),
                   ),
-                  child: Icon(widget.icon, color: sel ? DeskColors.blood : Colors.white, size: 24),
+                  child: Icon(
+                    widget.icon,
+                    color: sel ? DeskColors.blood : Colors.white,
+                    size: 24,
+                  ),
                 ),
               ),
               const SizedBox(width: 14),
@@ -736,15 +989,24 @@ class _MethodTileState extends State<_MethodTile> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(widget.title, style: DeskGlass.text(16, weight: FontWeight.w900)),
-                    Text(widget.subtitle, style: DeskGlass.text(12, alpha: 0.72)),
+                    Text(
+                      widget.title,
+                      style: DeskGlass.text(16, weight: FontWeight.w900),
+                    ),
+                    Text(
+                      widget.subtitle,
+                      style: DeskGlass.text(12, alpha: 0.72),
+                    ),
                   ],
                 ),
               ),
               AnimatedOpacity(
                 duration: const Duration(milliseconds: 200),
                 opacity: sel ? 1 : 0,
-                child: const Icon(Icons.check_circle_rounded, color: Colors.white),
+                child: const Icon(
+                  Icons.check_circle_rounded,
+                  color: Colors.white,
+                ),
               ),
             ],
           ),
@@ -780,16 +1042,56 @@ class _CountrySection extends StatelessWidget {
             borderRadius: BorderRadius.circular(20),
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
-              child: Row(children: [
-                Text(flag, style: const TextStyle(fontSize: 20)),
-                const SizedBox(width: 12),
-                Expanded(child: Text(title, style: DeskGlass.text(15, weight: FontWeight.w800))),
-                AnimatedRotation(
-                  turns: open ? 0.5 : 0,
-                  duration: const Duration(milliseconds: 200),
-                  child: const Icon(Icons.keyboard_arrow_down_rounded, color: Colors.white),
-                ),
-              ]),
+              child: Row(
+                children: [
+                  // A light badge keeps the marker readable on the liver glass
+                  // (owner 11-12: the red globe vanished on the red).
+                  Container(
+                    width: 38,
+                    height: 38,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: Colors.white.withAlpha(235),
+                      shape: BoxShape.circle,
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withAlpha(40),
+                          blurRadius: 8,
+                        ),
+                      ],
+                    ),
+                    child: flag.isEmpty
+                        ? const Icon(
+                            Icons.public_rounded,
+                            size: 24,
+                            color: Color(0xFF1565C0),
+                          )
+                        // Drawn, not emoji: Windows shows emoji flags as letters.
+                        : ClipOval(
+                            child: SizedBox(
+                              width: 28,
+                              height: 28,
+                              child: CustomPaint(painter: _Flag(flag)),
+                            ),
+                          ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      title,
+                      style: DeskGlass.text(15, weight: FontWeight.w800),
+                    ),
+                  ),
+                  AnimatedRotation(
+                    turns: open ? 0.5 : 0,
+                    duration: const Duration(milliseconds: 200),
+                    child: const Icon(
+                      Icons.keyboard_arrow_down_rounded,
+                      color: Colors.white,
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
           AnimatedSize(
@@ -799,15 +1101,20 @@ class _CountrySection extends StatelessWidget {
             child: open
                 ? Padding(
                     padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
-                    child: LayoutBuilder(builder: (context, box) {
-                      final cols = box.maxWidth >= 640 ? 2 : 1;
-                      final w = (box.maxWidth - (cols - 1) * 12) / cols;
-                      return Wrap(
-                        spacing: 12,
-                        runSpacing: 12,
-                        children: [for (final c in children) SizedBox(width: w, child: c)],
-                      );
-                    }),
+                    child: LayoutBuilder(
+                      builder: (context, box) {
+                        final cols = box.maxWidth >= 640 ? 2 : 1;
+                        final w = (box.maxWidth - (cols - 1) * 12) / cols;
+                        return Wrap(
+                          spacing: 12,
+                          runSpacing: 12,
+                          children: [
+                            for (final c in children)
+                              SizedBox(width: w, child: c),
+                          ],
+                        );
+                      },
+                    ),
                   )
                 : const SizedBox(width: double.infinity),
           ),
@@ -819,13 +1126,31 @@ class _CountrySection extends StatelessWidget {
 
 class _AccountCard extends StatelessWidget {
   const _AccountCard({
+    required this.id,
     required this.logos,
     required this.title,
     required this.holder,
     required this.number,
     this.label,
     this.currency,
-  });
+  }) : open = false,
+       onToggle = null;
+
+  _AccountCard.withState(
+    _AccountCard c, {
+    required this.open,
+    required this.onToggle,
+  }) : id = c.id,
+       logos = c.logos,
+       title = c.title,
+       holder = c.holder,
+       number = c.number,
+       label = c.label,
+       currency = c.currency;
+
+  final String id;
+  final bool open;
+  final VoidCallback? onToggle;
   final List<String> logos;
   final String title;
   final String holder;
@@ -834,96 +1159,197 @@ class _AccountCard extends StatelessWidget {
   final String? currency;
 
   Widget _logo(String asset, double size) => Container(
-        width: size,
-        height: size,
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: Colors.white.withAlpha(120)),
-        ),
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(11),
-          child: Image.asset(asset, width: size, height: size, fit: BoxFit.cover),
-        ),
-      );
+    width: size,
+    height: size,
+    decoration: BoxDecoration(
+      color: Colors.white,
+      borderRadius: BorderRadius.circular(12),
+      border: Border.all(color: Colors.white.withAlpha(120)),
+    ),
+    child: ClipRRect(
+      borderRadius: BorderRadius.circular(11),
+      child: Image.asset(asset, width: size, height: size, fit: BoxFit.cover),
+    ),
+  );
 
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final many = logos.length > 2;
-    return Container(
-      padding: const EdgeInsets.all(16),
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 200),
       decoration: BoxDecoration(
-        color: Colors.black.withAlpha(40),
+        color: open ? Colors.white.withAlpha(22) : Colors.black.withAlpha(40),
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: Colors.white.withAlpha(34)),
+        border: Border.all(
+          color: Colors.white.withAlpha(open ? 120 : 34),
+          width: open ? 1.4 : 1,
+        ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(children: [
-            if (!many) ...[
-              for (final l in logos) ...[_logo(l, 44), const SizedBox(width: 8)],
-            ] else
-              Container(
-                width: 44,
-                height: 44,
-                decoration: BoxDecoration(borderRadius: BorderRadius.circular(12), color: Colors.white.withAlpha(28)),
-                child: const Icon(Icons.swap_horiz_rounded, color: Colors.white),
+          InkWell(
+            onTap: onToggle,
+            borderRadius: BorderRadius.circular(18),
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Row(
+                children: [
+                  if (!many) ...[
+                    for (final l in logos) ...[
+                      _logo(l, 44),
+                      const SizedBox(width: 8),
+                    ],
+                  ] else
+                    Container(
+                      width: 44,
+                      height: 44,
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(12),
+                        color: Colors.white.withAlpha(28),
+                      ),
+                      child: const Icon(
+                        Icons.swap_horiz_rounded,
+                        color: Colors.white,
+                      ),
+                    ),
+                  const SizedBox(width: 4),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          title,
+                          style: DeskGlass.text(15, weight: FontWeight.w900),
+                        ),
+                        if (label != null)
+                          Text(label!, style: DeskGlass.text(12, alpha: 0.7)),
+                      ],
+                    ),
+                  ),
+                  if (currency != null)
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 3,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withAlpha(26),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        currency!,
+                        style: DeskGlass.text(11, weight: FontWeight.w700),
+                      ),
+                    ),
+                  const SizedBox(width: 6),
+                  AnimatedRotation(
+                    turns: open ? 0.5 : 0,
+                    duration: const Duration(milliseconds: 200),
+                    child: const Icon(
+                      Icons.keyboard_arrow_down_rounded,
+                      color: Colors.white,
+                    ),
+                  ),
+                ],
               ),
-            const SizedBox(width: 4),
-            Expanded(
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(title, style: DeskGlass.text(15, weight: FontWeight.w900)),
-                if (label != null) Text(label!, style: DeskGlass.text(12, alpha: 0.7)),
-              ]),
             ),
-            if (currency != null)
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                decoration: BoxDecoration(color: Colors.white.withAlpha(26), borderRadius: BorderRadius.circular(8)),
-                child: Text(currency!, style: DeskGlass.text(11, weight: FontWeight.w700)),
-              ),
-          ]),
-          if (many) ...[
-            const SizedBox(height: 10),
-            Wrap(spacing: 8, runSpacing: 8, children: [for (final l in logos) _logo(l, 40)]),
-          ],
-          const SizedBox(height: 12),
-          Row(children: [
-            Icon(Icons.person_rounded, size: 16, color: DeskGlass.rose),
-            const SizedBox(width: 6),
-            Expanded(
-              child: Text(l10n.translate('deskHolder', params: {'name': holder}),
-                  style: DeskGlass.text(12.5, alpha: 0.85)),
-            ),
-          ]),
-          const SizedBox(height: 8),
-          Container(
-            padding: const EdgeInsetsDirectional.fromSTEB(14, 6, 6, 6),
-            decoration: BoxDecoration(
-              color: Colors.white.withAlpha(20),
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Row(children: [
-              Expanded(
-                child: SelectableText(number,
-                    style: DeskGlass.text(16, weight: FontWeight.w900).copyWith(letterSpacing: 0.6)),
-              ),
-              IconButton(
-                tooltip: l10n.translate('copy'),
-                icon: const Icon(Icons.copy_rounded, size: 18, color: Colors.white),
-                onPressed: () {
-                  Clipboard.setData(ClipboardData(text: number));
-                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                    behavior: SnackBarBehavior.floating,
-                    backgroundColor: DeskColors.blood,
-                    duration: const Duration(seconds: 1),
-                    content: Text(l10n.translate('copied'), style: const TextStyle(fontFamily: 'Cairo')),
-                  ));
-                },
-              ),
-            ]),
+          ),
+          AnimatedSize(
+            duration: const Duration(milliseconds: 250),
+            curve: Curves.easeInOut,
+            alignment: Alignment.topCenter,
+            child: !open
+                ? const SizedBox(width: double.infinity)
+                : Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        if (many) ...[
+                          const SizedBox(height: 10),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [for (final l in logos) _logo(l, 40)],
+                          ),
+                        ],
+                        const SizedBox(height: 12),
+                        Row(
+                          children: [
+                            Icon(
+                              Icons.person_rounded,
+                              size: 16,
+                              color: DeskGlass.rose,
+                            ),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text(
+                                l10n.translate(
+                                  'deskHolder',
+                                  params: {'name': holder},
+                                ),
+                                style: DeskGlass.text(12.5, alpha: 0.85),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        Container(
+                          padding: const EdgeInsetsDirectional.fromSTEB(
+                            14,
+                            6,
+                            6,
+                            6,
+                          ),
+                          decoration: BoxDecoration(
+                            color: Colors.white.withAlpha(20),
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: SelectableText(
+                                  number,
+                                  style: DeskGlass.text(
+                                    16,
+                                    weight: FontWeight.w900,
+                                  ).copyWith(letterSpacing: 0.6),
+                                ),
+                              ),
+                              IconButton(
+                                tooltip: l10n.translate('copy'),
+                                icon: const Icon(
+                                  Icons.copy_rounded,
+                                  size: 18,
+                                  color: Colors.white,
+                                ),
+                                onPressed: () {
+                                  Clipboard.setData(
+                                    ClipboardData(text: number),
+                                  );
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      behavior: SnackBarBehavior.floating,
+                                      backgroundColor: DeskColors.blood,
+                                      duration: const Duration(seconds: 1),
+                                      content: Text(
+                                        l10n.translate('copied'),
+                                        style: const TextStyle(
+                                          fontFamily: 'Cairo',
+                                        ),
+                                      ),
+                                    ),
+                                  );
+                                },
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
           ),
         ],
       ),
@@ -932,7 +1358,12 @@ class _AccountCard extends StatelessWidget {
 }
 
 class _ProofDrop extends StatelessWidget {
-  const _ProofDrop({required this.proofs, required this.busy, required this.onPick, required this.onRemove});
+  const _ProofDrop({
+    required this.proofs,
+    required this.busy,
+    required this.onPick,
+    required this.onRemove,
+  });
   final List<PlatformFile> proofs;
   final bool busy;
   final VoidCallback onPick;
@@ -954,15 +1385,25 @@ class _ProofDrop extends StatelessWidget {
               height: 96,
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: Colors.white.withAlpha(90), width: 1.4),
+                border: Border.all(
+                  color: Colors.white.withAlpha(90),
+                  width: 1.4,
+                ),
                 color: Colors.white.withAlpha(10),
               ),
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  const Icon(Icons.cloud_upload_rounded, color: Colors.white, size: 30),
+                  const Icon(
+                    Icons.cloud_upload_rounded,
+                    color: Colors.white,
+                    size: 30,
+                  ),
                   const SizedBox(width: 12),
-                  Text(l10n.translate('deskProofDrop'), style: DeskGlass.text(14, weight: FontWeight.w700)),
+                  Text(
+                    l10n.translate('deskProofDrop'),
+                    style: DeskGlass.text(14, weight: FontWeight.w700),
+                  ),
                 ],
               ),
             ),
@@ -979,13 +1420,21 @@ class _ProofDrop extends StatelessWidget {
                     children: [
                       ClipRRect(
                         borderRadius: BorderRadius.circular(12),
-                        child: Image.memory(f.bytes!, width: 84, height: 84, fit: BoxFit.cover,
-                            errorBuilder: (_, _, _) => Container(
-                                  width: 84,
-                                  height: 84,
-                                  color: Colors.white.withAlpha(30),
-                                  child: const Icon(Icons.image_rounded, color: Colors.white),
-                                )),
+                        child: Image.memory(
+                          f.bytes!,
+                          width: 84,
+                          height: 84,
+                          fit: BoxFit.cover,
+                          errorBuilder: (_, _, _) => Container(
+                            width: 84,
+                            height: 84,
+                            color: Colors.white.withAlpha(30),
+                            child: const Icon(
+                              Icons.image_rounded,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ),
                       ),
                       PositionedDirectional(
                         top: -6,
@@ -994,8 +1443,15 @@ class _ProofDrop extends StatelessWidget {
                           onTap: () => onRemove(f),
                           child: Container(
                             padding: const EdgeInsets.all(3),
-                            decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle),
-                            child: const Icon(Icons.close_rounded, size: 14, color: DeskColors.blood),
+                            decoration: const BoxDecoration(
+                              color: Colors.white,
+                              shape: BoxShape.circle,
+                            ),
+                            child: const Icon(
+                              Icons.close_rounded,
+                              size: 14,
+                              color: DeskColors.blood,
+                            ),
                           ),
                         ),
                       ),
@@ -1008,4 +1464,46 @@ class _ProofDrop extends StatelessWidget {
       ),
     );
   }
+}
+
+
+/// Yemen and Syria flags, drawn (Windows has no emoji flags).
+class _Flag extends CustomPainter {
+  _Flag(this.code);
+  final String code;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final colors = code == 'sy'
+        ? const [Color(0xFF007A3D), Colors.white, Colors.black]
+        : const [Color(0xFFCE1126), Colors.white, Colors.black];
+    final h = size.height / 3;
+    for (var i = 0; i < 3; i++) {
+      canvas.drawRect(Rect.fromLTWH(0, h * i, size.width, h + .5), Paint()..color = colors[i]);
+    }
+    if (code == 'sy') {
+      final star = Paint()..color = const Color(0xFFCE1126);
+      for (final x in [.3, .5, .7]) {
+        canvas.drawPath(_star(Offset(size.width * x, size.height / 2), h * .42), star);
+      }
+    }
+  }
+
+  Path _star(Offset c, double r) {
+    final path = Path();
+    for (var i = 0; i < 10; i++) {
+      final rr = i.isEven ? r : r * .45;
+      final a = -math.pi / 2 + i * math.pi / 5;
+      final p = Offset(c.dx + rr * math.cos(a), c.dy + rr * math.sin(a));
+      if (i == 0) {
+        path.moveTo(p.dx, p.dy);
+      } else {
+        path.lineTo(p.dx, p.dy);
+      }
+    }
+    return path..close();
+  }
+
+  @override
+  bool shouldRepaint(_Flag old) => old.code != code;
 }

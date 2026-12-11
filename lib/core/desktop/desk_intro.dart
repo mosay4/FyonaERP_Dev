@@ -123,8 +123,7 @@ class _IntroScene extends StatelessWidget {
     // letters · .55–.72 tagline · .86–1 curtain lifts.
     final lift = _seg(t, .86, 1, Curves.easeInCubic);
     final glow = _seg(t, 0, .18);
-    final ring = _seg(t, .10, .42, Curves.easeInOutCubic);
-    final mark = _seg(t, .30, .50, Curves.elasticOut);
+    final ring = _seg(t, .06, .36, Curves.easeInOutCubic);
     final tag = _seg(t, .55, .72);
     const word = 'FYONA';
     return Opacity(
@@ -163,37 +162,9 @@ class _IntroScene extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   SizedBox(
-                    width: 190,
-                    height: 190,
-                    child: CustomPaint(
-                      painter: _Ring(ring),
-                      child: Center(
-                        child: Transform.scale(
-                          scale: .4 + .6 * mark,
-                          child: Opacity(
-                            opacity: mark.clamp(0.0, 1.0),
-                            child: Container(
-                              width: 118,
-                              height: 118,
-                              alignment: Alignment.center,
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                gradient: LinearGradient(
-                                  begin: Alignment.topLeft,
-                                  end: Alignment.bottomRight,
-                                  colors: [Colors.white.withValues(alpha: .34), Colors.white.withValues(alpha: .08)],
-                                ),
-                                border: Border.all(color: Colors.white.withValues(alpha: .7), width: 1.4),
-                                boxShadow: [
-                                  BoxShadow(color: Colors.black.withValues(alpha: .35), blurRadius: 40, offset: const Offset(0, 16)),
-                                ],
-                              ),
-                              child: Text('F', style: DeskGlass.text(64, weight: FontWeight.w900, height: 1)),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
+                    width: 300,
+                    height: 300,
+                    child: _LogoMark(t: t, ring: ring),
                   ),
                   const SizedBox(height: 34),
                   Row(
@@ -243,6 +214,101 @@ class _IntroScene extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// The company logo's entrance: a white disc lands inside the drawn ring,
+/// the logo rises from its base (like its own chart bars), a light sweep
+/// crosses it and a soft ripple spreads out.
+class _LogoMark extends StatelessWidget {
+  const _LogoMark({required this.t, required this.ring});
+  final double t;
+  final double ring;
+
+  static double _seg(double t, double a, double b, [Curve curve = Curves.easeOutCubic]) =>
+      curve.transform(((t - a) / (b - a)).clamp(0.0, 1.0));
+
+  @override
+  Widget build(BuildContext context) {
+    final disc = _seg(t, .20, .42, Curves.easeOutBack);
+    final rise = _seg(t, .30, .56, Curves.easeOutCubic);
+    final sweep = _seg(t, .52, .72, Curves.easeInOut);
+    final ripple = _seg(t, .46, .80, Curves.easeOut);
+    const d = 176.0;
+    return Stack(
+      alignment: Alignment.center,
+      children: [
+        // Ripple spreading from the disc.
+        if (ripple > 0 && ripple < 1)
+          Container(
+            width: d + 120 * ripple,
+            height: d + 120 * ripple,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              border: Border.all(color: Colors.white.withValues(alpha: .45 * (1 - ripple)), width: 2),
+            ),
+          ),
+        SizedBox(
+          width: 236,
+          height: 236,
+          child: CustomPaint(painter: _Ring(ring)),
+        ),
+        Transform.scale(
+          scale: disc.clamp(0.0, 1.2),
+          child: Opacity(
+            opacity: _seg(t, .20, .30),
+            child: Container(
+              width: d,
+              height: d,
+              padding: const EdgeInsets.all(18),
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: const RadialGradient(colors: [Colors.white, Color(0xFFF6E8EB)], radius: .9),
+                boxShadow: [
+                  BoxShadow(color: Colors.black.withValues(alpha: .4), blurRadius: 46, offset: const Offset(0, 18)),
+                  BoxShadow(color: const Color(0xFFFF8FA3).withValues(alpha: .35 * disc.clamp(0.0, 1.0)), blurRadius: 70, spreadRadius: 6),
+                ],
+              ),
+              child: ClipOval(
+                child: ShaderMask(
+                  // The light sweep: a bright band crossing the logo once.
+                  blendMode: BlendMode.srcATop,
+                  shaderCallback: (rect) => LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [
+                      Colors.white.withValues(alpha: 0),
+                      Colors.white.withValues(alpha: sweep > 0 && sweep < 1 ? .85 : 0),
+                      Colors.white.withValues(alpha: 0),
+                    ],
+                    stops: [
+                      (sweep * 1.6 - .5).clamp(0.0, 1.0),
+                      (sweep * 1.6 - .3).clamp(0.0, 1.0),
+                      (sweep * 1.6 - .1).clamp(0.0, 1.0),
+                    ],
+                  ).createShader(rect),
+                  child: Align(
+                    alignment: Alignment.bottomCenter,
+                    heightFactor: 1,
+                    // Rises from its base: the logo is revealed bottom → top.
+                    child: ClipRect(
+                      child: Align(
+                        alignment: Alignment.bottomCenter,
+                        heightFactor: rise.clamp(0.001, 1.0),
+                        child: Transform.translate(
+                          offset: Offset(0, 14 * (1 - rise)),
+                          child: Image.asset(FyonaLogoBadge.asset, fit: BoxFit.contain),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

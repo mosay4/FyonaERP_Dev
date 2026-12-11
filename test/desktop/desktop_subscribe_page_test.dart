@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fyona_flutter/core/localization/app_localizations.dart';
 import 'package:fyona_flutter/core/theme/app_theme.dart';
+import 'package:fyona_flutter/features/subscription/data/payment_methods_config.dart';
 import 'package:fyona_flutter/features/subscription/presentation/pages/desktop_subscribe_page.dart';
 
 void main() {
@@ -32,9 +33,25 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(find.text('تفعيل اشتراك التاجر'), findsOneWidget);
     expect(find.text('تحويل بنكي'), findsWidgets);
-    // Yemen opens first: the built-in accounts with their logos.
+    // Like the phone: countries closed until tapped.
+    expect(find.text('بنك القطيبي'), findsNothing);
+    await tester.tap(find.textContaining('اليمن'));
+    await tester.pumpAndSettle();
+    // Yemen: the four methods, details closed.
     expect(find.text('بنك القطيبي'), findsOneWidget);
+    final q = PaymentMethodsConfig.builtIn('qutaibi').number;
+    final k = PaymentMethodsConfig.builtIn('kuraimi');
+    expect(find.text(q), findsNothing);
+    // One method opens alone…
+    await tester.tap(find.text('بنك القطيبي'));
+    await tester.pumpAndSettle();
+    expect(find.text(q), findsOneWidget);
     expect(find.byType(Image), findsWidgets);
+    // …and opening another closes it.
+    await tester.tap(find.text(k.title));
+    await tester.pumpAndSettle();
+    expect(find.text(q), findsNothing);
+    expect(find.text(k.number), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(seconds: 1));
   });

@@ -258,17 +258,7 @@ class DeskGlassBrand extends StatelessWidget {
   Widget build(BuildContext context) => Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Container(
-            width: 42,
-            height: 42,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: Colors.white.withAlpha(30),
-              border: Border.all(color: Colors.white.withAlpha(90)),
-            ),
-            alignment: Alignment.center,
-            child: Text('F', style: DeskGlass.text(20, weight: FontWeight.w900)),
-          ),
+          const FyonaLogoBadge(size: 44),
           const SizedBox(width: 12),
           Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -279,5 +269,42 @@ class DeskGlassBrand extends StatelessWidget {
             ],
           ),
         ],
+      );
+}
+
+
+/// The company logo on the computer (owner 11-12: the logo, never a plain
+/// «F»). On the liver red its red feather would vanish, so it sits on a
+/// white badge like an app icon.
+class FyonaLogoBadge extends StatelessWidget {
+  const FyonaLogoBadge({super.key, required this.size, this.glow = false});
+  final double size;
+  final bool glow;
+
+  static const asset = 'assets/images/fyona_logo_dark.png';
+
+  @override
+  Widget build(BuildContext context) => Container(
+        width: size,
+        height: size,
+        padding: EdgeInsets.all(size * .1),
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          gradient: const RadialGradient(
+            colors: [Colors.white, Color(0xFFF7ECEE)],
+            radius: .9,
+          ),
+          border: Border.all(color: Colors.white, width: size * .03),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withAlpha(glow ? 90 : 60),
+              blurRadius: size * (glow ? .5 : .25),
+              offset: Offset(0, size * .08),
+            ),
+            if (glow)
+              BoxShadow(color: const Color(0xFFFF8FA3).withAlpha(110), blurRadius: size * .9, spreadRadius: size * .05),
+          ],
+        ),
+        child: Image.asset(asset, fit: BoxFit.contain, filterQuality: FilterQuality.medium),
       );
 }

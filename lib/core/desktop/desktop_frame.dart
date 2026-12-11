@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'desk_glass.dart' show FyonaLogoBadge;
 import '../../shared/providers/current_user_provider.dart';
 import '../../features/branches/data/branch_scope.dart';
 import '../../features/dashboard/presentation/pages/widgets/business_services_grid.dart';
@@ -598,29 +599,7 @@ class _MenuBrand extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
-    final logo = Container(
-      width: 40,
-      height: 40,
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        gradient: const LinearGradient(
-          colors: [Color(0x33FFFFFF), Color(0x0DFFFFFF)],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        ),
-        border: Border.all(color: Colors.white.withAlpha(60)),
-      ),
-      alignment: Alignment.center,
-      child: const Text(
-        'F',
-        style: TextStyle(
-          fontFamily: 'Cairo',
-          fontWeight: FontWeight.w900,
-          fontSize: 20,
-          color: Colors.white,
-        ),
-      ),
-    );
+    const logo = FyonaLogoBadge(size: 42);
     return Padding(
       padding: EdgeInsets.fromLTRB(compact ? 0 : 16, 18, compact ? 0 : 16, 10),
       child: compact
