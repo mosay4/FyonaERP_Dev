@@ -1,3 +1,4 @@
+import 'package:fyona_flutter/core/desktop/desktop_edition.dart';
 import 'package:flutter/material.dart';
 
 import '../../../../core/localization/app_localizations.dart';
@@ -45,7 +46,8 @@ Future<ReconSuccessAction?> showCrystalSuccess(
           mainAxisSize: MainAxisSize.min,
           children: [
             // The «balanced» settle mark (< 1 s, own soft cue).
-            ReconSettleMark(message: message),
+            // Computer edition (owner 11-12): the same mark, larger.
+            ReconSettleMark(message: message, size: DesktopEdition.enabled ? 260 : 168),
             const SizedBox(height: 18),
             Wrap(
               spacing: 10,

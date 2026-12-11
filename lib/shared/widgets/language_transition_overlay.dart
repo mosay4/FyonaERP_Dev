@@ -1,3 +1,4 @@
+import 'package:fyona_flutter/core/desktop/desktop_edition.dart';
 import 'dart:async';
 import 'dart:ui';
 import 'package:flutter/material.dart';
@@ -125,10 +126,15 @@ class _LanguageTransitionOverlayState
                       ),
                     ),
                     child: Center(
-                      child: _TransitionCard(
-                        progress: v,
-                        fromAr: _fromAr,
-                        toEnglish: toEnglish,
+                      // Computer edition (owner 11-12): the same card, at
+                      // the computer's size.
+                      child: Transform.scale(
+                        scale: DesktopEdition.enabled ? 1.45 : 1,
+                        child: _TransitionCard(
+                          progress: v,
+                          fromAr: _fromAr,
+                          toEnglish: toEnglish,
+                        ),
                       ),
                     ),
                   ),

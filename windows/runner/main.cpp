@@ -5,6 +5,10 @@
 #include "flutter_window.h"
 #include "utils.h"
 
+// Started by Windows at sign-in («--background»): FYONA lives in the tray and
+// keeps delivering notifications without opening its window (owner 11-12).
+bool g_start_hidden = false;
+
 int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
                       _In_ wchar_t *command_line, _In_ int show_command) {
   // Attach to console when present (e.g., 'flutter run') or create a
@@ -12,6 +16,20 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   if (!::AttachConsole(ATTACH_PARENT_PROCESS) && ::IsDebuggerPresent()) {
     CreateAndAttachConsole();
   }
+
+  // One FYONA per Windows session: a second launch brings the running one
+  // (possibly hidden in the tray) to the front instead.
+  HANDLE single = ::CreateMutexW(nullptr, TRUE, L"FyonaDesktopSingleInstance");
+  if (single != nullptr && ::GetLastError() == ERROR_ALREADY_EXISTS) {
+    HWND running = ::FindWindowW(L"FLUTTER_RUNNER_WIN32_WINDOW", nullptr);
+    if (running != nullptr) {
+      ::ShowWindow(running, SW_SHOW);
+      ::ShowWindow(running, SW_RESTORE);
+      ::SetForegroundWindow(running);
+    }
+    return EXIT_SUCCESS;
+  }
+  g_start_hidden = command_line != nullptr && ::wcsstr(command_line, L"--background") != nullptr;
 
   // Initialize COM, so that it is available for use in the library and/or
   // plugins.
@@ -27,7 +45,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   FlutterWindow window(project);
   Win32Window::Point origin(10, 10);
   Win32Window::Size size(1280, 720);
-  if (!window.Create(L"fyona_flutter", origin, size)) {
+  if (!window.Create(L"FYONA", origin, size)) {
     return EXIT_FAILURE;
   }
   window.SetQuitOnClose(true);

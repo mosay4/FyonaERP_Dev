@@ -12,6 +12,10 @@ import 'package:flutter/foundation.dart';
 /// * the large-screen frame: side menu, invoice sessions and shortcuts.
 ///
 /// Phones (Android / iPhone) never enter any of this.
+/// Text scale of the full-screen motions (reports, reconciliation) on the
+/// computer; 1 on phones.
+double get deskTextScale => DesktopEdition.enabled ? 1.35 : 1.0;
+
 abstract final class DesktopEdition {
   static bool? _override;
 

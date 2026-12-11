@@ -38,12 +38,18 @@ class HomeAccountCard extends StatefulWidget {
   /// shows its bank's logo (owner, 01-12). Null → the default icon.
   final String? logoScope;
 
+  /// Computer edition (owner 11-12): the same cards, enlarged by this factor
+  /// across the full width — the focused card in the middle and parts of the
+  /// previous and next cards on its sides. Null (phones): unchanged.
+  final double? desktopScale;
+
   const HomeAccountCard({
     super.key,
     required this.accounts,
     this.onAccountTap,
     this.distinctAccountTypes = false,
     this.logoScope,
+    this.desktopScale,
   });
 
   @override
@@ -60,11 +66,18 @@ class _HomeAccountCardState extends State<HomeAccountCard> {
   String? _signature;
   bool _pagerShown = false;
 
+  /// The pager's card share of the width (0.62 on phones).
+  double _fraction = 0.62;
+
+  /// Phone design size of one card; the computer scales it.
+  static const double _phoneCardWidth = 300;
+  static const double _phoneCardHeight = 165;
+
   PageController _newController(int page) {
     // keepPage: false — a restored page from PageStorage could disagree with
     // the focused-card state below (shrunk, half-transparent current card).
     final controller = PageController(
-      viewportFraction: 0.62,
+      viewportFraction: _fraction,
       initialPage: page,
       keepPage: false,
     );
@@ -82,7 +95,9 @@ class _HomeAccountCardState extends State<HomeAccountCard> {
   /// state while loading) gives the pager a new set of banks or re-mounts
   /// it. Its controller then starts exactly at the focused card, so the
   /// focused card is always full size and opacity — no swipe needed.
-  void _syncPager(List<_BankGroup> groups) {
+  void _syncPager(List<_BankGroup> groups, {double fraction = 0.62}) {
+    final resized = (fraction - _fraction).abs() > 0.004;
+    _fraction = fraction;
     if (groups.length <= 1) {
       // Empty while loading / one bank: no pager. The focused bank is kept
       // for a reload of the same banks.
@@ -99,7 +114,7 @@ class _HomeAccountCardState extends State<HomeAccountCard> {
       _signature = signature;
       _activeIndex = 0;
     }
-    if (changed || !_pagerShown) {
+    if (changed || !_pagerShown || resized) {
       _activeIndex = _activeIndex.clamp(0, groups.length - 1);
       _currentPage = _activeIndex.toDouble();
       final old = _pageCtrl;
@@ -207,14 +222,49 @@ class _HomeAccountCardState extends State<HomeAccountCard> {
 
   @override
   Widget build(BuildContext context) {
+    final k = widget.desktopScale;
+    if (k != null) {
+      return LayoutBuilder(builder: (context, box) {
+        final cardW = _phoneCardWidth * k + 12;
+        final fraction = (cardW / box.maxWidth).clamp(0.2, 1.0);
+        return _build(context, fraction: fraction, k: k);
+      });
+    }
+    return _build(context);
+  }
+
+  /// A card at the computer's size: the phone card, scaled as a picture.
+  Widget _sized(Widget card, double? k) => k == null
+      ? card
+      : SizedBox(
+          width: _phoneCardWidth * k,
+          height: _phoneCardHeight * k,
+          child: FittedBox(
+            child: SizedBox(width: _phoneCardWidth, height: _phoneCardHeight, child: card),
+          ),
+        );
+
+  Widget _build(BuildContext context, {double fraction = 0.62, double? k}) {
     final groups = _grouped;
-    _syncPager(groups);
-    if (groups.isEmpty) return const _EmptyCard();
+    _syncPager(groups, fraction: fraction);
+    if (groups.isEmpty) return k == null ? const _EmptyCard() : Center(child: _sized(const _EmptyCard(), k));
 
     if (groups.length == 1) {
       return Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 20),
-        child: _WalletCard(
+        padding: EdgeInsets.symmetric(horizontal: k == null ? 20 : 0),
+        child: k != null ? Center(child: _sized(_WalletCard(
+          logoScope: widget.logoScope,
+          group: groups[0],
+          isActive: true,
+          currencyPage: _getCurrencyNotifier(groups[0].name),
+          onTap: widget.onAccountTap == null
+              ? null
+              : () {
+                  final notifier = _getCurrencyNotifier(groups[0].name);
+                  final idx = notifier.value.clamp(0, groups[0].accounts.length - 1);
+                  widget.onAccountTap?.call(groups[0].accounts[idx]);
+                },
+        ), k)) : _WalletCard(
           logoScope: widget.logoScope,
           group: groups[0],
           isActive: true,
@@ -234,7 +284,7 @@ class _HomeAccountCardState extends State<HomeAccountCard> {
       mainAxisSize: MainAxisSize.min,
       children: [
         SizedBox(
-          height: 165,
+          height: k == null ? 165 : _phoneCardHeight * k + 8,
           child: PageView.builder(
             key: ValueKey(_pageCtrl),
             controller: _pageCtrl,
@@ -267,7 +317,7 @@ class _HomeAccountCardState extends State<HomeAccountCard> {
                       ..rotateY(angle)
                       ..setEntry(0, 0, scale)
                       ..setEntry(1, 1, scale),
-                    child: _WalletCard(
+                    child: _sized(_WalletCard(
                       logoScope: widget.logoScope,
                       group: groups[i],
                       isActive: i == _activeIndex,
@@ -288,7 +338,7 @@ class _HomeAccountCardState extends State<HomeAccountCard> {
                                 );
                               }
                             },
-                    ),
+                    ), k),
                   ),
                 ),
               );

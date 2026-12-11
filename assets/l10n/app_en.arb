@@ -7324,5 +7324,7 @@
   "deskBankSteps": "Transfer the amount to one of these accounts, then attach the receipt",
   "deskProofDrop": "Click to attach receipt pictures (up to 6)",
   "deskNoMethods": "No payment method is available right now",
-  "deskHolder": "Account holder: {name}"
+  "deskHolder": "Account holder: {name}",
+  "deskTrayOpen": "Open FYONA",
+  "deskTrayQuit": "Quit FYONA"
 }

@@ -1,3 +1,4 @@
+import 'package:fyona_flutter/core/desktop/desk_background.dart';
 import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
@@ -475,6 +476,8 @@ class NotificationService {
   }
 
   void _onNotificationTap(NotificationResponse response) {
+    // Computer: a toast tapped while FYONA sits in the tray opens the window.
+    unawaited(DeskBackground.show());
     final payload = response.payload;
     if (payload == null || payload.isEmpty) return;
     final ctx = _getContext();
@@ -835,9 +838,13 @@ class NotificationService {
   void startPolling({Duration interval = const Duration(seconds: 60)}) {
     stopPolling();
     _pollInterval = interval;
+    // The subscription snapshot stays at its 60 s pace even when the
+    // computer polls notifications every few seconds.
+    final every = (60 / interval.inSeconds.clamp(1, 60)).round().clamp(1, 60);
+    var tick = 0;
     _pollTimer = Timer.periodic(interval, (_) {
       _pollUnread();
-      _refreshSubscriptionSnapshot();
+      if (++tick % every == 0) _refreshSubscriptionSnapshot();
     });
     _pollUnread();
     _refreshSubscriptionSnapshot();

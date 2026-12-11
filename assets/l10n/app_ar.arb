@@ -7427,5 +7427,7 @@
   "deskBankSteps": "حوّل المبلغ لأحد الحسابات التالية ثم أرفق صورة الإشعار",
   "deskProofDrop": "اضغط لإرفاق صور الإشعار (حتى 6 صور)",
   "deskNoMethods": "لا توجد طريقة دفع متاحة حالياً",
-  "deskHolder": "الحساب باسم: {name}"
+  "deskHolder": "الحساب باسم: {name}",
+  "deskTrayOpen": "فتح FYONA",
+  "deskTrayQuit": "خروج نهائي"
 }

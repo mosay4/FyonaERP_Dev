@@ -35,9 +35,6 @@ import 'package:fyona_flutter/features/onboarding/fyona_tours.dart';
 class BusinessDashboardPage extends ConsumerWidget {
   const BusinessDashboardPage({super.key});
 
-  /// The branch whose cards are on screen.
-  static String? _shownScope;
-
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     ref.watch(businessReportRateWarmupProvider);
@@ -49,19 +46,6 @@ class BusinessDashboardPage extends ConsumerWidget {
       }
     });
     final balances = ref.watch(employeeCanProvider('banks.balances'));
-    final local = ref.watch(localBusinessBankingProvider);
-    final accountsAsync = balances ? ref.watch(businessAccountsProvider) : null;
-    // A branch / section switch keeps its curtain closed until the balances
-    // are here (no reveal of the previous screen, then a jump).
-    if (accountsAsync is AsyncLoading) {
-      PremiumSwitch.hold(ref.read(businessAccountsProvider.future));
-    }
-    final scope = '${BranchScope.organizationId}|${BranchScope.branchId}|'
-        '${BranchScope.allMode}|${BranchScope.selectionOwner}';
-    final sameScope = _shownScope == scope;
-    if (accountsAsync != null && accountsAsync.hasValue && !accountsAsync.isLoading) {
-      _shownScope = scope;
-    }
     final reducedMotion = MediaQuery.disableAnimationsOf(context);
     return TourTrigger(run: FyonaTours.business, child: FyonaRefresh(
       onRefresh: () async {
@@ -85,53 +69,8 @@ class BusinessDashboardPage extends ConsumerWidget {
             child: _desktopLayout(context, ref, Column(
               children: [
                 const SizedBox(height: 16),
-                if (accountsAsync != null)
-                  accountsAsync.when(
-                    skipLoadingOnRefresh: true,
-                    // Owner 09-12 (cards vanishing, an empty red card, then
-                    // back): every sync or save reloads the accounts, and
-                    // each reload replaced the cards with the «on their
-                    // way» card. The cards of the SAME branch stay while
-                    // they are re-read; only another branch's cards are
-                    // never shown in their place.
-                    skipLoadingOnReload: sameScope,
-                    // A failed reload keeps the cards it already had.
-                    skipError: accountsAsync.hasValue,
-                    data: (accounts) => HomeAccountCard(
-                      accounts: accounts,
-                      distinctAccountTypes: true,
-                      logoScope: BankLogoScope.business(),
-                      onAccountTap: (account) {
-                        // Riverpod may keep previous data while refreshing. A
-                        // stale card must not turn into a URL for the next scope.
-                        if (accountsAsync.isLoading ||
-                            !identical(
-                              local,
-                              ref.read(localBusinessBankingProvider),
-                            ))
-                          return;
-                        if (local != null && !local.isCurrent) return;
-                        if (!ref.read(employeeCanProvider('banks.details'))) {
-                          return;
-                        }
-                        // The same bank screen as the Banks section, opened
-                        // on this card's currency.
-                        context.push(
-                          '/banks/detail?bankName=${Uri.encodeComponent(account.bankName)}'
-                          '&currency=${Uri.encodeComponent(account.currency)}',
-                        );
-                      },
-                    ),
-                    // Never «no bank accounts / 0» for data that is not here
-                    // yet, or whose source is briefly closed (owner, 05-12).
-                    loading: () => const BusinessAccountsPendingCard(),
-                    error: (_, _) => BusinessAccountsPendingCard(
-                      unavailable: true,
-                      onRetry: () =>
-                          ref.invalidate(businessAccountsProvider),
-                    ),
-                  ),
-                if (accountsAsync != null) const SizedBox(height: 12),
+                const BusinessBankCards(),
+                if (balances) const SizedBox(height: 12),
                 const HomePromoBanners(section: 'business'),
                 // Computer edition: the buttons live in the side menu.
                 if (!DesktopEdition.enabled) ...[
@@ -148,6 +87,91 @@ class BusinessDashboardPage extends ConsumerWidget {
         ],
       ),
     ));
+  }
+}
+
+
+/// The business bank cards (the phone's home; on the computer the top of the
+/// Banks section, enlarged by [desktopScale] across the full width).
+class BusinessBankCards extends ConsumerWidget {
+  const BusinessBankCards({super.key, this.desktopScale});
+
+  final double? desktopScale;
+
+  /// The branch whose cards are on screen.
+  static String? _shownScope;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final balances = ref.watch(employeeCanProvider('banks.balances'));
+    if (!balances) return const SizedBox.shrink();
+    final local = ref.watch(localBusinessBankingProvider);
+    final accountsAsync = ref.watch(businessAccountsProvider);
+    // A branch / section switch keeps its curtain closed until the balances
+    // are here (no reveal of the previous screen, then a jump).
+    if (accountsAsync is AsyncLoading) {
+      PremiumSwitch.hold(ref.read(businessAccountsProvider.future));
+    }
+    final scope = '${BranchScope.organizationId}|${BranchScope.branchId}|'
+        '${BranchScope.allMode}|${BranchScope.selectionOwner}';
+    final sameScope = _shownScope == scope;
+    if (accountsAsync.hasValue && !accountsAsync.isLoading) {
+      _shownScope = scope;
+    }
+    final cards = accountsAsync.when(
+        skipLoadingOnRefresh: true,
+        // Owner 09-12 (cards vanishing, an empty red card, then
+        // back): every sync or save reloads the accounts, and
+        // each reload replaced the cards with the «on their
+        // way» card. The cards of the SAME branch stay while
+        // they are re-read; only another branch's cards are
+        // never shown in their place.
+        skipLoadingOnReload: sameScope,
+        // A failed reload keeps the cards it already had.
+        skipError: accountsAsync.hasValue,
+        data: (accounts) => HomeAccountCard(
+          accounts: accounts,
+          distinctAccountTypes: true,
+          desktopScale: desktopScale,
+          logoScope: BankLogoScope.business(),
+          onAccountTap: (account) {
+            // Riverpod may keep previous data while refreshing. A
+            // stale card must not turn into a URL for the next scope.
+            if (accountsAsync.isLoading ||
+                !identical(
+                  local,
+                  ref.read(localBusinessBankingProvider),
+                ))
+              return;
+            if (local != null && !local.isCurrent) return;
+            if (!ref.read(employeeCanProvider('banks.details'))) {
+              return;
+            }
+            // The same bank screen as the Banks section, opened
+            // on this card's currency.
+            context.push(
+              '/banks/detail?bankName=${Uri.encodeComponent(account.bankName)}'
+              '&currency=${Uri.encodeComponent(account.currency)}',
+            );
+          },
+        ),
+        // Never «no bank accounts / 0» for data that is not here
+        // yet, or whose source is briefly closed (owner, 05-12).
+        loading: () => const BusinessAccountsPendingCard(),
+        error: (_, _) => BusinessAccountsPendingCard(
+          unavailable: true,
+          onRetry: () =>
+              ref.invalidate(businessAccountsProvider),
+        ),
+      );
+    if (desktopScale == null || accountsAsync.hasValue) return cards;
+    // The «on their way» card keeps a card's size on the computer.
+    return Center(
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: 300 * desktopScale! + 40),
+        child: cards,
+      ),
+    );
   }
 }
 

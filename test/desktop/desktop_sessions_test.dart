@@ -36,8 +36,8 @@ void main() {
       final s = c.read(desktopSessionsProvider);
       expect(s.sessions, hasLength(1));
       expect(s.active.kind, DesktopSessionKind.workspace);
-      expect(s.active.location, RouteNames.dashboard);
-      expect(n.close('workspace'), RouteNames.dashboard); // never closes
+      expect(s.active.location, RouteNames.banks);
+      expect(n.close('workspace'), RouteNames.banks); // never closes
     });
 
     test('each sale session keeps its own customer', () {
@@ -76,11 +76,11 @@ void main() {
     test('leaving an issued invoice ends its session', () {
       n.open(DesktopSessionKind.sale);
       n.routeChanged(RouteNames.salesAdd);
-      n.routeChanged(RouteNames.dashboard);
+      n.routeChanged(RouteNames.banks);
       final s = c.read(desktopSessionsProvider);
       expect(s.sessions, hasLength(1));
       expect(s.active.kind, DesktopSessionKind.workspace);
-      expect(s.active.location, RouteNames.dashboard);
+      expect(s.active.location, RouteNames.banks);
     });
 
     test('closing renumbers and shows the neighbour', () {
@@ -92,7 +92,7 @@ void main() {
       final after = c.read(desktopSessionsProvider).sessions;
       expect([for (final t in after) t.number], [0, 1, 2]);
       expect(c.read(desktopSessionsProvider).activeId, tabs[3].id);
-      expect(n.cycle(), RouteNames.dashboard);
+      expect(n.cycle(), RouteNames.banks);
     });
 
     test('side menu sale reuses the newest sale session', () {

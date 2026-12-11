@@ -159,7 +159,7 @@ class _DesktopFrameState extends ConsumerState<DesktopFrame> {
         final to = sessions.cycle(back: HardwareKeyboard.instance.isShiftPressed);
         if (to != null && mounted) context.go(to);
       case DesktopAction.home:
-        _workspace(RouteNames.dashboard);
+        _workspace(RouteNames.banks);
       case DesktopAction.invoices:
         await _service('bizInvoices');
       case DesktopAction.customers:
@@ -294,7 +294,7 @@ class _DesktopFrameState extends ConsumerState<DesktopFrame> {
           width: width,
           location: _liveLocation(),
           activeSession: sessions.active,
-          onHome: () => _workspace(RouteNames.dashboard),
+          onHome: () => _workspace(RouteNames.banks),
           onService: _service,
           onTab: _tab,
           onShortcuts: () => _workspace(RouteNames.desktopShortcuts),
@@ -316,7 +316,10 @@ class _DesktopFrameState extends ConsumerState<DesktopFrame> {
                 child: KeyedSubtree(
                   // Each session is its own page (a fresh invoice form).
                   key: ValueKey('desk-session-${sessions.activeId}'),
-                  child: widget.content,
+                  child: DeskContentFrame(
+                    fullWidth: _liveLocation() == RouteNames.banks,
+                    child: widget.content,
+                  ),
                 ),
               ),
             ],
@@ -324,6 +327,49 @@ class _DesktopFrameState extends ConsumerState<DesktopFrame> {
         ),
       ],
     );
+  }
+}
+
+/// Computer pages (owner 11-12: «buttons as wide as the screen»): the phone
+/// pages keep every feature, but on the computer their buttons are sized to
+/// their content (the phone theme stretches them to the full width) and the
+/// page keeps a readable width in the middle of large screens.
+class DeskContentFrame extends StatelessWidget {
+  const DeskContentFrame({super.key, required this.child, this.fullWidth = false});
+
+  final Widget child;
+
+  /// Pages that lay themselves out across the width (Banks: the cards).
+  final bool fullWidth;
+
+  static const double maxWidth = 1180;
+
+  static ButtonStyle _size(ButtonStyle? s) => (s ?? const ButtonStyle()).copyWith(
+        minimumSize: const WidgetStatePropertyAll(Size(64, 44)),
+        padding: const WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 20, vertical: 10)),
+        textStyle: WidgetStatePropertyAll(
+          (s?.textStyle?.resolve(const {}) ?? const TextStyle(fontFamily: 'Cairo'))
+              .copyWith(fontSize: 14.5),
+        ),
+      );
+
+  static ThemeData theme(ThemeData t) => t.copyWith(
+        elevatedButtonTheme: ElevatedButtonThemeData(style: _size(t.elevatedButtonTheme.style)),
+        filledButtonTheme: FilledButtonThemeData(style: _size(t.filledButtonTheme.style)),
+        outlinedButtonTheme: OutlinedButtonThemeData(style: _size(t.outlinedButtonTheme.style)),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final themed = Theme(data: theme(Theme.of(context)), child: child);
+    if (fullWidth) return themed;
+    return LayoutBuilder(builder: (context, box) {
+      if (box.maxWidth <= maxWidth + 40) return themed;
+      return ColoredBox(
+        color: Theme.of(context).scaffoldBackgroundColor,
+        child: Center(child: SizedBox(width: maxWidth, child: themed)),
+      );
+    });
   }
 }
 
@@ -392,7 +438,6 @@ class _SideMenu extends ConsumerWidget {
           ref.watch(employeeAnyReportProvider)),
     ];
     final user = ref.watch(currentUserProvider);
-    final homeActive = !activeSession.isInvoice && location == RouteNames.dashboard;
     final isRtl = Directionality.of(context) == TextDirection.rtl;
 
     Widget item({
@@ -435,12 +480,6 @@ class _SideMenu extends ConsumerWidget {
                   child: ListView(
                     padding: const EdgeInsets.fromLTRB(10, 6, 10, 10),
                     children: [
-                      item(
-                        label: l10n.translate('bizHome'),
-                        icon: const Icon(Icons.home_rounded, size: 21, color: Colors.white),
-                        active: homeActive,
-                        onTap: onHome,
-                      ),
                       _MenuSection(label: l10n.translate('deskMenuWork'), compact: compact),
                       for (final key in services)
                         item(

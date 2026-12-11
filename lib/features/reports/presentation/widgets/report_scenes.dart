@@ -1,3 +1,4 @@
+import 'package:fyona_flutter/core/desktop/desktop_edition.dart';
 // Report opening gate (v2, 2026-11): one precise vector motion per report,
 // each with its own sound cues fired on the motion's keyframes.
 //
@@ -391,7 +392,9 @@ class _ReportSceneGateState extends State<_ReportSceneGate>
       body: SafeArea(
         child: LayoutBuilder(
           builder: (context, constraints) {
-            final width = math.min(constraints.maxWidth - 32, 460.0);
+            // Computer edition (owner 11-12): the same motion, at the
+            // computer's size.
+            final width = math.min(constraints.maxWidth - 32, DesktopEdition.enabled ? 780.0 : 460.0);
             final height = math.min(
               math.max(150.0, constraints.maxHeight * .5),
               width * .75,
@@ -410,7 +413,7 @@ class _ReportSceneGateState extends State<_ReportSceneGate>
                       textDirection: TextDirection.ltr,
                       style: TextStyle(
                         fontFamily: 'Cairo',
-                        fontSize: 10,
+                        fontSize: 10 * deskTextScale,
                         letterSpacing: 2.3,
                         color: dark
                             ? const Color(0xFFCEA5AD)
@@ -444,7 +447,7 @@ class _ReportSceneGateState extends State<_ReportSceneGate>
                       textAlign: TextAlign.center,
                       style: TextStyle(
                         fontFamily: 'Cairo',
-                        fontSize: 18,
+                        fontSize: 18 * deskTextScale,
                         fontWeight: FontWeight.w800,
                         color: palette.ink,
                       ),
@@ -462,7 +465,7 @@ class _ReportSceneGateState extends State<_ReportSceneGate>
                         textAlign: TextAlign.center,
                         style: TextStyle(
                           fontFamily: 'Cairo',
-                          fontSize: 11.5,
+                          fontSize: 11.5 * deskTextScale,
                           color: dark
                               ? Colors.white60
                               : const Color(0xFF676169),

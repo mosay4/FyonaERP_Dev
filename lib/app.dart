@@ -1,3 +1,7 @@
+import 'package:fyona_flutter/core/desktop/desk_intro.dart';
+import 'package:fyona_flutter/core/backup/presentation/operation_motion.dart' show playMotionSound;
+import 'package:fyona_flutter/core/desktop/desktop_edition.dart';
+import 'package:fyona_flutter/core/desktop/desktop_frame.dart' show DeskContentFrame;
 import 'features/core_business/presentation/providers/remote_business_reset.dart';
 import 'dart:async';
 import 'features/gold/presentation/gold_alerts.dart';
@@ -69,12 +73,15 @@ class FYONAApp extends ConsumerWidget {
         title: 'FYONA ERP',
         debugShowCheckedModeBanner: false,
         themeMode: effectiveMode,
-        theme: AppTheme.lightTheme,
-        darkTheme: AppTheme.darkTheme,
+        // Computer edition (owner 11-12): buttons sized to their content
+        // (the phone theme stretches them across the screen) — also in
+        // dialogs and sheets, which sit above the desktop frame.
+        theme: DesktopEdition.enabled ? DeskContentFrame.theme(AppTheme.lightTheme) : AppTheme.lightTheme,
+        darkTheme: DesktopEdition.enabled ? DeskContentFrame.theme(AppTheme.darkTheme) : AppTheme.darkTheme,
         locale: locale,
         localizationsDelegates: AppLocalizations.localizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
-        builder: (context, child) => _AppLockOverlay(
+        builder: (context, child) => DeskIntroGate(child: _AppLockOverlay(
            child: EmployeePresenceHost(child: PremiumSwitchHost(child: _ThemeTransitionOverlay(
             child: InformationClickerOverlay(
               child: LanguageTransitionOverlay(
@@ -93,7 +100,7 @@ class FYONAApp extends ConsumerWidget {
               ),
             ),
            ))),
-        ),
+        )),
         routerConfig: router,
       ));
         },
@@ -119,6 +126,7 @@ class _ThemeTransitionOverlayState
   Timer? _fallbackTimer;
   bool _applied = false;
   bool _cleared = false;
+  ThemeMode? _soundFor;
 
   @override
   void dispose() {
@@ -162,6 +170,7 @@ class _ThemeTransitionOverlayState
 
     if (target == null) {
       _fallbackTimer?.cancel();
+      _soundFor = null;
       _applied = false;
       _cleared = false;
       return widget.child;
@@ -172,6 +181,12 @@ class _ThemeTransitionOverlayState
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && ref.read(themeTransitionProvider) == target) {
         _armFallback(target);
+        // Computer edition (owner 11-12): the smoke comes with a soft
+        // whoosh (phones unchanged).
+        if (DesktopEdition.enabled && _soundFor != target) {
+          _soundFor = target;
+          unawaited(playMotionSound('audio/motion_section.wav', volume: .4));
+        }
       }
     });
 

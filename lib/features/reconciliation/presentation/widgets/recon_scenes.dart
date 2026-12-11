@@ -1,3 +1,4 @@
+import 'package:fyona_flutter/core/desktop/desktop_edition.dart';
 // Reconciliation motions (2026-11):
 //  - [runReconMatching]: one short matching scene per reconciliation section
 //    (financial: a ledger balance levelling; inventory: boxes landing on a
@@ -320,7 +321,9 @@ class _OpeningStage extends StatelessWidget {
           children: [
             LayoutBuilder(
               builder: (context, constraints) {
-                final width = math.min(constraints.maxWidth - 32, 420.0);
+                // Computer edition (owner 11-12): the same motion, at the
+            // computer's size.
+            final width = math.min(constraints.maxWidth - 32, DesktopEdition.enabled ? 740.0 : 420.0);
                 final height = math.min(
                   math.max(150.0, constraints.maxHeight * .46),
                   width * .75,
@@ -339,7 +342,7 @@ class _OpeningStage extends StatelessWidget {
                           textDirection: TextDirection.ltr,
                           style: TextStyle(
                             fontFamily: 'Cairo',
-                            fontSize: 10,
+                            fontSize: 10 * deskTextScale,
                             letterSpacing: 2.3,
                             color: palette.crimson,
                           ),
@@ -372,7 +375,7 @@ class _OpeningStage extends StatelessWidget {
                           textAlign: TextAlign.center,
                           style: TextStyle(
                             fontFamily: 'Cairo',
-                            fontSize: 18,
+                            fontSize: 18 * deskTextScale,
                             fontWeight: FontWeight.w800,
                             color: palette.ink,
                           ),
@@ -392,7 +395,7 @@ class _OpeningStage extends StatelessWidget {
                             textAlign: TextAlign.center,
                             style: TextStyle(
                               fontFamily: 'Cairo',
-                              fontSize: 12,
+                              fontSize: 12 * deskTextScale,
                               color: palette.mute,
                             ),
                           ),

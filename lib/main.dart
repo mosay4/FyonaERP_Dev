@@ -1,3 +1,5 @@
+import 'package:fyona_flutter/core/desktop/desktop_edition.dart';
+import 'package:fyona_flutter/core/desktop/desk_background.dart';
 import 'core/logging/release_output.dart';
 import 'package:fyona_flutter/features/subscription/presentation/providers/apple_iap_provider.dart';
 import 'features/gold/data/gold_background.dart';
@@ -426,7 +428,14 @@ class _AppWithSyncState extends ConsumerState<_AppWithSync>
           await notifService.handleColdStartTap();
         } catch (_) {}
       });
-      notifService.startPolling();
+      // Computer edition (owner 11-12): no push service on Windows — the app
+      // lives on in the tray and asks for new notifications every 5 s.
+      if (DesktopEdition.enabled) {
+        unawaited(DeskBackground.init());
+        notifService.startPolling(interval: DeskBackground.pollInterval);
+      } else {
+        notifService.startPolling();
+      }
       // Prefs-only reschedules (no user/session needed) for both types.
       try {
         RecurringReminderService.rescheduleAll();

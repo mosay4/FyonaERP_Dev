@@ -53,7 +53,7 @@ const kDesktopMaxSessions = 12;
 String desktopSessionHome(DesktopSessionKind kind) => switch (kind) {
       DesktopSessionKind.sale => RouteNames.salesAdd,
       DesktopSessionKind.purchase => RouteNames.purchasesAdd,
-      DesktopSessionKind.workspace => RouteNames.dashboard,
+      DesktopSessionKind.workspace => RouteNames.banks,
     };
 
 class DesktopSessionsNotifier extends StateNotifier<DesktopSessionsState> {
@@ -63,7 +63,7 @@ class DesktopSessionsNotifier extends StateNotifier<DesktopSessionsState> {
             id: 'workspace',
             kind: DesktopSessionKind.workspace,
             number: 0,
-            location: RouteNames.dashboard,
+            location: RouteNames.banks,
           ),
         ], 'workspace'));
 

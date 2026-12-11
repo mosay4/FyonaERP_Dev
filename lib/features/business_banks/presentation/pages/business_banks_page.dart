@@ -1,3 +1,5 @@
+import 'package:fyona_flutter/features/dashboard/presentation/pages/business_dashboard_page.dart' show BusinessBankCards;
+import 'package:fyona_flutter/core/desktop/desktop_edition.dart';
 import 'package:flutter/material.dart';
 
 import '../../../core_business/presentation/widgets/business_number_field.dart';
@@ -664,8 +666,10 @@ class _BusinessBanksPageState extends ConsumerState<BusinessBanksPage> {
             child: SingleChildScrollView(
               controller: _scrollCtrl,
               physics: const AlwaysScrollableScrollPhysics(),
-              padding: EdgeInsets.fromLTRB(20, 16, 20, 100),
-              child: Column(
+              padding: DesktopEdition.enabled
+                  ? const EdgeInsets.fromLTRB(0, 24, 0, 60)
+                  : EdgeInsets.fromLTRB(20, 16, 20, 100),
+              child: _deskWidth(Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   if (source.isLocal && state.error != null)
@@ -675,6 +679,9 @@ class _BusinessBanksPageState extends ConsumerState<BusinessBanksPage> {
                       label: Text(l10n.translate('txOperationFailed')),
                     ),
 
+                  // Computer edition (owner 11-12): no Home page — its bank
+                  // cards open the Banks section across the full width, the
+                  // net worth under them, then the buttons and the banks.
                   if (ref.watch(businessBankBalanceReadProvider)) _HeroCard(
                      displayAmount: _heroTotal(source, state),
                     bankCount: grouped.length,
@@ -780,9 +787,31 @@ class _BusinessBanksPageState extends ConsumerState<BusinessBanksPage> {
                     ),
                   ],
                 ],
-              ),
+              )),
             ),
           );
+  }
+
+  /// Computer: the cards span the width; everything under them keeps a
+  /// readable width in the middle. Phones: unchanged.
+  Widget _deskWidth(Widget column) {
+    if (!DesktopEdition.enabled) return column;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // Computer edition (owner 11-12): no Home page — its bank cards
+        // open the Banks section across the full width, the net worth
+        // under them, then the buttons and the banks as before.
+        const BusinessBankCards(desktopScale: 1.45),
+        const SizedBox(height: 22),
+        Center(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 28),
+            child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 1080), child: column),
+          ),
+        ),
+      ],
+    );
   }
 
   Widget _buildActions() {
