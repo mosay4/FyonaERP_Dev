@@ -410,7 +410,7 @@ jobs:
         run: |
           if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
           $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=FYONA signing check (not for release)' -CertStoreLocation Cert:\CurrentUser\My -NotAfter (Get-Date).AddDays(1)
-          Export-Certificate $cert -FilePath check.cer | Out-Null
+          Export-Certificate -Cert $cert -FilePath check.cer | Out-Null
           Import-Certificate check.cer -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
           $env:WINDOWS_SIGN_THUMBPRINT = $cert.Thumbprint
           $copy = "$env:RUNNER_TEMP\signcheck"; $out = "$env:RUNNER_TEMP\signout"
@@ -439,7 +439,7 @@ jobs:
           $extra = @()
           if ($env:PFX) {
             [IO.File]::WriteAllBytes("$env:RUNNER_TEMP\c.pfx", [Convert]::FromBase64String($env:PFX))
-            $cert = Import-PfxCertificate "$env:RUNNER_TEMP\c.pfx" -CertStoreLocation Cert:\CurrentUser\My -Password (ConvertTo-SecureString $env:PFX_PASSWORD -AsPlainText -Force)
+            $cert = Import-PfxCertificate -FilePath "$env:RUNNER_TEMP\c.pfx" -CertStoreLocation Cert:\CurrentUser\My -Password (ConvertTo-SecureString $env:PFX_PASSWORD -AsPlainText -Force)
             Remove-Item "$env:RUNNER_TEMP\c.pfx"
             $env:WINDOWS_SIGN_THUMBPRINT = $cert.Thumbprint
             & tools/windows/sign.ps1 build/windows/x64/runner/Release

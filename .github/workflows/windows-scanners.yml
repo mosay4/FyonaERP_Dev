@@ -50,7 +50,7 @@ jobs:
           $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=FYONA scanner lab' -CertStoreLocation Cert:\CurrentUser\My
           & "$kit\x64\signtool.exe" sign /fd SHA256 /sha1 $cert.Thumbprint package\vscan.cat
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Export-Certificate $cert -FilePath package\lab.cer | Out-Null
+          Export-Certificate -Cert $cert -FilePath package\lab.cer | Out-Null
           Get-ChildItem package | Select-Object Name, Length
           cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" && cl /nologo /EHsc /O2 /MT /std:c++17 tools\windows\scanner_lab\labscan.cpp /Fe:labscan.exe hid.lib setupapi.lib user32.lib"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
