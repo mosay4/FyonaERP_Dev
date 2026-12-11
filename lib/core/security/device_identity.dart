@@ -7,7 +7,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:uuid/uuid.dart';
 
+import '../desktop/desktop_edition.dart';
 import '../network/api_interceptors.dart' show DeviceIdentity;
+import 'desktop_device_identity.dart';
 
 /// Hardware facts shown to the account owner (devices page, approval popup).
 class DeviceHardwareInfo {
@@ -74,7 +76,8 @@ abstract class DeviceKeyIdentity {
 
   /// Process-wide instance (the token-refresh interceptor has no Ref).
   /// Tests replace it with [FakeDeviceKeyIdentity].
-  static DeviceKeyIdentity current = NativeDeviceKeyIdentity();
+  static DeviceKeyIdentity current =
+      DesktopEdition.enabled ? DesktopDeviceKeyIdentity() : NativeDeviceKeyIdentity();
 
   /// The exact UTF-8 string signed for a proof (contract v2).
   static String proofMessage({

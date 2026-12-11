@@ -80,6 +80,7 @@ dependencies:
   workmanager: ^0.10.10
   in_app_purchase_storekit: ^0.4.17
   in_app_purchase_platform_interface: ^1.4.0
+  pointycastle: ^4.0.0
 dev_dependencies:
   flutter_test:
     sdk: flutter
