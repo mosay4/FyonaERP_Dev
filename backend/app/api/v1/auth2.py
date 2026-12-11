@@ -409,6 +409,8 @@ async def _ensure_slot(db: AsyncSession, user: User, device_id: str) -> None:
     # The account's primary trusted device always gets in (owner, 01-12).
     dev = await a2.get_device(db, user.id, device_id)
     owner = bool(dev is not None and dev.is_primary and a2.device_is_trusted(dev))
+    # Store reviewers' account: a new device makes room instead of being refused.
+    owner = owner or a2.store_review_account(user)
     try:
         await _svc(db).ensure_session_slot(user.id, device_id, owner_device=owner)
     except SessionLimitReached as exc:
@@ -568,6 +570,7 @@ async def login(body: LoginIn, request: Request, db: AsyncSession = Depends(get_
             raise AuthError("account_inactive", 403)
         if password_needs_rehash(user.password_hash):
             user.password_hash = hash_password(body.password)
+        await a2.prepare_store_review_account(db, user)
         await _ensure_slot(db, user, dev["id"])
         existing = await a2.get_device(db, user.id, dev["id"])
         if (a2.device_is_trusted(existing) and existing.key_fingerprint == dev["key_fp"]
@@ -579,6 +582,13 @@ async def login(body: LoginIn, request: Request, db: AsyncSession = Depends(get_
                     setattr(existing, field, dev[field])
             existing.last_ip = _ip(request)
             return await _issue(db, request, user, existing)
+        if (a2.store_review_account(user) and body.signature and await device_proof.check_proof(
+                db, public_key_b64=dev["public_key"], device_id=dev["id"], purpose="login",
+                nonce=body.nonce, signature=body.signature)):
+            # Store reviewers (owner, 11-12) sign in straight away on any device.
+            device = await a2.trust_device(db, user.id, dev, ip=_ip(request))
+            logger.info("auth2_store_review_login", user_id=str(user.id))
+            return await _issue(db, request, user, device)
         if (a2.verification_pending(user) and body.signature and await device_proof.check_proof(
                 db, public_key_b64=dev["public_key"], device_id=dev["id"], purpose="login",
                 nonce=body.nonce, signature=body.signature)):

@@ -997,3 +997,54 @@ class TestAccountDeleteNoPassword:
         r = await env.client.post("/auth2/account/delete", json={
             **(await proof(env, dev, "account_delete"))}, headers=auth_headers(auth, dev))
         assert r.status_code == 200, r.text
+
+
+class TestStoreReviewAccount:
+    """Owner 11-12: the account Google/Apple reviewers use signs in on any
+    device without a code and is never refused for the device cap. Only the
+    numbers listed in STORE_REVIEW_PHONES on the server are concerned."""
+
+    async def test_new_device_signs_in_straight_away(self, env, monkeypatch):
+        await register(env, DeviceKey(name="Owner phone"))
+        monkeypatch.setenv("STORE_REVIEW_PHONES", PHONE)
+        r = await _login(env, DeviceKey(name="Reviewer tablet"))
+        assert r.status_code == 200, r.text
+        assert r.json()["device"]["trusted"] is True
+        # still needs the right password and a real device key
+        assert (await _login(env, DeviceKey(), password="Wrong-pass-123")).status_code == 401
+        assert (await _login(env, DeviceKey(), signed=False)).status_code == 202
+
+    async def test_other_accounts_still_verify(self, env, monkeypatch):
+        await register(env, DeviceKey())
+        monkeypatch.setenv("STORE_REVIEW_PHONES", PHONE2)
+        r = await _login(env, DeviceKey())
+        assert r.status_code == 202 and r.json()["needs_verification"]
+
+    async def test_device_cap_makes_room(self, env, monkeypatch):
+        monkeypatch.setattr(env.settings, "MAX_ACTIVE_SESSIONS", 1)
+        monkeypatch.setenv("STORE_REVIEW_PHONES", PHONE)
+        await register(env, DeviceKey())
+        r = await _login(env, DeviceKey(name="Second reviewer device"))
+        assert r.status_code == 200, r.text
+
+    async def test_signin_keeps_both_sections_ready(self, env, monkeypatch):
+        from datetime import datetime, timedelta, timezone
+
+        from app.domain.entities.auth_entities import Organization
+        from app.domain.services.section_entitlements import active_subscriptions
+
+        r = await env.client.post("/auth2/register", json={
+            "full_name": "Google Play Review", "phone_e164": PHONE, "password": PASSWORD,
+            "device": (dev := DeviceKey()).payload(), **(await proof(env, dev, "register"))})
+        assert r.status_code == 200, r.text
+        monkeypatch.setenv("STORE_REVIEW_PHONES", PHONE)
+        for _ in range(2):  # a second sign-in must not stack another year
+            assert (await _login(env, DeviceKey())).status_code == 200
+        async with env.factory() as db:
+            user = (await db.execute(select(User))).scalar_one()
+            org = await db.get(Organization, user.organization_id)
+            premium = active_subscriptions(org)["premium"]
+            end = datetime.fromisoformat(premium["end_date"])
+            left = end - datetime.now(timezone.utc)
+            assert timedelta(days=364) < left <= timedelta(days=366)
+            assert user.phone_verified_at is not None and user.preferred_usage_mode == "both"

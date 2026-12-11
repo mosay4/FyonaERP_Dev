@@ -577,6 +577,11 @@ def main():
         "FYONA_TRUSTED_PROXIES": trusted_proxies(),
         **({"FYONA_ENVIRONMENT_LABEL": os.environ["FYONA_ENVIRONMENT_LABEL"]}
            if re.fullmatch(r"[a-z0-9-]{3,32}", os.environ.get("FYONA_ENVIRONMENT_LABEL", "")) else {}),
+        # Store reviewers' sign-in numbers (owner, 11-12), set only in the
+        # service's systemd drop-in: E.164 numbers, comma separated.
+        **({"STORE_REVIEW_PHONES": os.environ["STORE_REVIEW_PHONES"]}
+           if re.fullmatch(r"\+[1-9][0-9]{6,14}(,\+[1-9][0-9]{6,14}){0,4}",
+                           os.environ.get("STORE_REVIEW_PHONES", "")) else {}),
         "API_BASE_URL": public_origin() if managed else f"http://127.0.0.1:{api_port}",
         "DEPLOY_SHA": ("phase-one-qa-enroll-6193-link" if link_probes else
                        "phase-one-qa-enroll-6193-business" if managed and business_flags else

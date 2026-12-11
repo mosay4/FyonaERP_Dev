@@ -248,6 +248,38 @@ def verification_pending(user: User) -> bool:
     return created >= since
 
 
+def store_review_account(user: Optional[User]) -> bool:
+    """The account Google/Apple reviewers sign in with (owner, 11-12): signs
+    in on any new device without a code and is never refused for the device
+    cap. Its number is listed only in the server's environment
+    (STORE_REVIEW_PHONES, comma separated E.164), never in the code or app."""
+    import os
+    phones = {p.strip() for p in os.environ.get("STORE_REVIEW_PHONES", "").split(",") if p.strip()}
+    return bool(user is not None and user.phone_e164 and user.phone_e164 in phones)
+
+
+async def prepare_store_review_account(db: AsyncSession, user: Optional[User]) -> None:
+    """Keep the reviewers' account ready on every sign-in (owner, 11-12): number
+    counted as verified, both sections (Premium) running for at least 30 more
+    days, usage «both» so no choice screen. Only for STORE_REVIEW_PHONES."""
+    if not store_review_account(user):
+        return
+    from app.domain.services.section_entitlements import activate, active_subscriptions, aware
+
+    now = utcnow()
+    if user.phone_verified_at is None:
+        user.phone_verified_at = now
+    user.preferred_usage_mode = "both"
+    org = await db.get(Organization, user.organization_id) if user.organization_id else None
+    if org is not None:
+        current = active_subscriptions(org, now).get("premium")
+        end = aware(current.get("end_date")) if current else None
+        if end is None or end - now < timedelta(days=30):
+            activate(org, "premium", days=365, now=now)
+            logger.info("store_review_account_renewed", user_id=str(user.id))
+    await db.flush()
+
+
 def paid_sections(org) -> set[str]:
     """Sections with a PAID subscription now (a trial is not one)."""
     if org is None:
