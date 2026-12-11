@@ -18,6 +18,7 @@ import '../../data/local_directory/directory_scope.dart';
 import '../../data/local_ledger/business_party_sharing.dart';
 import '../providers/business_party_sharing_provider.dart';
 import 'business_online_gate.dart';
+import '../../../auth/auth2/widgets/phone_field.dart' show countryDisplayName;
 
 Future<bool> showPartyTrackingDialog(
   BuildContext context,
@@ -141,11 +142,7 @@ class _TrackingDialogState extends ConsumerState<_TrackingDialog> {
   String _query = '';
   bool get _ar => widget.l10n.locale.languageCode == 'ar';
   String t(String ar, String en) => _ar ? ar : en;
-  String name(Country c) =>
-      CountryLocalizations(
-        Locale(_ar ? 'ar' : 'en'),
-      ).countryName(countryCode: c.countryCode) ??
-      c.name;
+  String name(Country c) => countryDisplayName(c, _ar ? 'ar' : 'en');
   @override
   void dispose() {
     _ctrl.dispose();

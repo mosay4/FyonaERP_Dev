@@ -426,7 +426,9 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
         surfaceTintColor: Colors.transparent,
         leading: IconButton(
           icon: HugeIcon(
-            icon: HugeIcons.strokeRoundedArrowRight01,
+            icon: Directionality.of(context) == TextDirection.rtl
+                ? HugeIcons.strokeRoundedArrowRight01
+                : HugeIcons.strokeRoundedArrowLeft01,
             size: 20,
             color: AppColors.textPrimary,
           ),
@@ -1414,7 +1416,9 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
                       ),
                       child: Center(
                         child: HugeIcon(
-                          icon: HugeIcons.strokeRoundedArrowLeft01,
+                          icon: Directionality.of(context) == TextDirection.rtl
+                              ? HugeIcons.strokeRoundedArrowLeft01
+                              : HugeIcons.strokeRoundedArrowRight01,
                           size: 16,
                           color: AppColors.textSecondary,
                         ),
@@ -2653,7 +2657,9 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
             if (trailing != null) trailing,
             if (trailing == null && onTap != null)
               HugeIcon(
-                icon: HugeIcons.strokeRoundedArrowLeft01,
+                icon: Directionality.of(context) == TextDirection.rtl
+                    ? HugeIcons.strokeRoundedArrowLeft01
+                    : HugeIcons.strokeRoundedArrowRight01,
                 size: 18,
                 color: AppColors.textDisabled,
               ),

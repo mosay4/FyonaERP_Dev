@@ -25,7 +25,23 @@ Country defaultCountry() {
   return countryByCode(region);
 }
 
+/// country_picker 2.0.28's Arabic table has a rotated block (Austria shows
+/// as Australia, Canada as Cameroon…) and two «سانت مارتن». Corrected here.
+const Map<String, String> _arFixes = {
+  'AT': 'النمسا',
+  'AU': 'أستراليا',
+  'CA': 'كندا',
+  'CM': 'الكاميرون',
+  'KH': 'كمبوديا',
+  'CV': 'الرأس الأخضر',
+  'SX': 'سينت مارتن (هولندا)',
+};
+
 String countryDisplayName(Country c, String languageCode) {
+  if (languageCode == 'ar') {
+    final fixed = _arFixes[c.countryCode];
+    if (fixed != null) return fixed;
+  }
   try {
     final local = CountryLocalizations(Locale(languageCode))
         .countryName(countryCode: c.countryCode);

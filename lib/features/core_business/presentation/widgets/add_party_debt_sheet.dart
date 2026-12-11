@@ -127,7 +127,7 @@ Future<bool> showAddPartyDebtSheet(
                     textInputAction: TextInputAction.next,
                     decoration: InputDecoration(
                       labelText: l10n.translate(
-                        isSupplier ? 'purSupplierName' : 'purSupplierName',
+                        isSupplier ? 'purSupplierName' : 'saleCustomerName',
                       ),
                       labelStyle: const TextStyle(
                         fontFamily: 'Cairo',

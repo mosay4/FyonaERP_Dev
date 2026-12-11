@@ -555,7 +555,8 @@ class _PartyDetailPageState extends ConsumerState<PartyDetailPage> {
             FyonaTextField(
               controller: nameCtrl,
               decoration: InputDecoration(
-                labelText: l10n.translate('purSupplierName'),
+                labelText: l10n.translate(
+                    widget.isSupplier ? 'purSupplierName' : 'saleCustomerName'),
               ),
               style: const TextStyle(fontFamily: 'Cairo'),
             ),

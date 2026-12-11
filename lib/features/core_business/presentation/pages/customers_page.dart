@@ -142,7 +142,7 @@ class _CustomersPageState extends ConsumerState<CustomersPage> {
               FyonaTextField(
                 controller: nameCtrl,
                 decoration: InputDecoration(
-                  labelText: l10n.translate('purSupplierName'),
+                  labelText: l10n.translate('saleCustomerName'),
                 ),
                 style: const TextStyle(fontFamily: 'Cairo'),
               ),
