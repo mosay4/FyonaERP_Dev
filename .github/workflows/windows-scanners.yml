@@ -27,8 +27,8 @@ env:
   FLUTTER_VERSION: '3.47.9'
 
 jobs:
-  build:
-    name: Build the app, the driver and the player
+  devices:
+    name: Build the virtual devices
     runs-on: windows-2022
     timeout-minutes: 60
     steps:
@@ -54,6 +54,20 @@ jobs:
           Get-ChildItem package | Select-Object Name, Length
           cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" && cl /nologo /EHsc /O2 /MT /std:c++17 tools\windows\scanner_lab\labscan.cpp /Fe:labscan.exe hid.lib setupapi.lib user32.lib"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lab-devices
+          path: |
+            package
+            labscan.exe
+          retention-days: 3
+
+  app:
+    name: Build the app
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
@@ -76,17 +90,15 @@ jobs:
           Copy-Item build/windows/x64/runner/Release lab/app -Recurse
           foreach ($d in 'msvcp140.dll','vcruntime140.dll','vcruntime140_1.dll') { Copy-Item "$env:WINDIR\System32\$d" lab/app -Force }
           Get-ChildItem lab/app -Include *.lib,*.exp,*.pdb -Recurse | Remove-Item
-          Copy-Item package lab/driver -Recurse
-          Copy-Item labscan.exe lab
       - uses: actions/upload-artifact@v4
         with:
-          name: scanner-lab
-          path: lab
+          name: lab-app
+          path: lab/app
           retention-days: 3
 
   scan:
     name: Scan on ${{ matrix.os }}
-    needs: build
+    needs: [devices, app]
     strategy:
       fail-fast: false
       matrix:
@@ -96,13 +108,17 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: scanner-lab
+          name: lab-app
+          path: lab/app
+      - uses: actions/download-artifact@v4
+        with:
+          name: lab-devices
           path: lab
       - name: Plug the virtual scanners in
         shell: pwsh
         run: |
-          $inf = Get-Item lab/driver/vscan.inf
-          foreach ($s in 'Root','TrustedPublisher') { Import-Certificate lab/driver/lab.cer -CertStoreLocation "Cert:\LocalMachine\$s" | Out-Null }
+          $inf = Get-Item lab/package/vscan.inf
+          foreach ($s in 'Root','TrustedPublisher') { Import-Certificate lab/package/lab.cer -CertStoreLocation "Cert:\LocalMachine\$s" | Out-Null }
           pnputil /add-driver $inf.FullName
           Add-Type -TypeDefinition @'
           using System; using System.Runtime.InteropServices; using System.Text;

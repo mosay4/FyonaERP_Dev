@@ -18,8 +18,8 @@ typedef struct {
     REPORT ring[RING];
     HID_DESCRIPTOR hid;
     const UCHAR *report;
-} CONTEXT, *PCONTEXT;
-WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(CONTEXT, Ctx)
+} LAB, *PLAB;
+WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(LAB, Ctx)
 
 #define CONTROL_COLLECTION \
     0x06, 0x00, 0xFF, 0x09, 0x01, 0xA1, 0x01, 0x85, CONTROL_ID, 0x09, 0x02, \
@@ -69,7 +69,7 @@ static NTSTATUS Reply(WDFREQUEST request, const void *data, size_t size) {
 }
 
 // Gives waiting reads the reports, in order.
-static void Pump(PCONTEXT c) {
+static void Pump(PLAB c) {
     WDFREQUEST read;
     WdfWaitLockAcquire(c->lock, NULL);
     while (c->head != c->tail &&
@@ -82,7 +82,7 @@ static void Pump(PCONTEXT c) {
     WdfWaitLockRelease(c->lock);
 }
 
-static NTSTATUS Feature(PCONTEXT c, WDFREQUEST request) {
+static NTSTATUS Feature(PLAB c, WDFREQUEST request) {
     WDFMEMORY in;
     size_t size = 0;
     const UCHAR *b;
@@ -108,7 +108,7 @@ static NTSTATUS Feature(PCONTEXT c, WDFREQUEST request) {
     return status;
 }
 
-static NTSTATUS String(PCONTEXT c, WDFREQUEST request) {
+static NTSTATUS String(PLAB c, WDFREQUEST request) {
     static const PCWSTR product[] = {L"", L"FYONA Lab POS Device",
         L"FYONA Lab Barcode Scanner", L"FYONA Lab USB Keyboard"};
     WDFMEMORY in;
@@ -127,7 +127,7 @@ static NTSTATUS String(PCONTEXT c, WDFREQUEST request) {
 }
 
 VOID EvtControl(WDFQUEUE queue, WDFREQUEST request, size_t out, size_t in, ULONG code) {
-    PCONTEXT c = Ctx(WdfIoQueueGetDevice(queue));
+    PLAB c = Ctx(WdfIoQueueGetDevice(queue));
     NTSTATUS status;
     UNREFERENCED_PARAMETER(out);
     UNREFERENCED_PARAMETER(in);
@@ -173,13 +173,13 @@ NTSTATUS EvtDeviceAdd(WDFDRIVER driver, PWDFDEVICE_INIT init) {
     WDF_IO_QUEUE_CONFIG config;
     WDFDEVICE device;
     WDFKEY key;
-    PCONTEXT c;
+    PLAB c;
     NTSTATUS status;
     DECLARE_CONST_UNICODE_STRING(name, L"Kind");
     UNREFERENCED_PARAMETER(driver);
 
     WdfFdoInitSetFilter(init);
-    WDF_OBJECT_ATTRIBUTES_INIT_CONTEXT_TYPE(&attributes, CONTEXT);
+    WDF_OBJECT_ATTRIBUTES_INIT_CONTEXT_TYPE(&attributes, LAB);
     status = WdfDeviceCreate(&init, &attributes, &device);
     if (!NT_SUCCESS(status)) return status;
     c = Ctx(device);
