@@ -479,8 +479,15 @@ async def device_verified(db, user_id, device_id: Optional[str]) -> bool:
 
     dev = (await db.execute(select(AuthDevice).where(
         AuthDevice.user_id == user_id, AuthDevice.device_id == device_id))).scalar_one_or_none()
-    return bool(dev is not None and dev.revoked_at is None
-                and getattr(dev, "desktop_verified_at", None) is not None)
+    if dev is None or dev.revoked_at is not None:
+        return False
+    if getattr(dev, "desktop_verified_at", None) is not None:
+        return True
+    # The store review account signs in without codes (owner 11-12); its
+    # computers follow the same rule.
+    from ..entities.auth_entities import User
+    from .auth2_service import store_review_account
+    return store_review_account(await db.get(User, user_id))
 
 
 async def mark_device_verified(db, user_id, device_id: Optional[str]) -> None:
