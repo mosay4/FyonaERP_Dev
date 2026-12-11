@@ -24,7 +24,6 @@ import 'package:fyona_flutter/features/auth/presentation/providers/auth_provider
 import 'package:fyona_flutter/features/branches/data/branch_api.dart';
 import 'package:fyona_flutter/features/branches/data/branch_scope.dart';
 import 'package:fyona_flutter/features/core_business/data/local_directory/directory_database.dart';
-import 'package:fyona_flutter/features/core_business/data/local_directory/directory_party.dart';
 import 'package:fyona_flutter/features/core_business/data/local_directory/directory_pilot.dart';
 import 'package:fyona_flutter/features/core_business/data/local_directory/directory_scope.dart';
 import 'package:fyona_flutter/features/core_business/presentation/providers/business_relay_http_provider.dart';
