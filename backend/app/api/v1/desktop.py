@@ -50,8 +50,14 @@ async def _own_org(db: AsyncSession, org_id: str, user_id: UUID) -> Organization
 
 @router.get("/plan")
 async def desktop_plan(db: AsyncSession = Depends(get_db)):
-    """The computer plan as the administration priced it (public)."""
-    return ok(desk.public_plan(await desk.load_config(db)))
+    """The computer plan as the administration priced it (public), with the
+    admin's card switch (the same Stripe switch as the phones)."""
+    from app.domain.services.payment_service import PaymentService
+    try:
+        stripe_on = await PaymentService(db)._enabled()
+    except Exception:  # noqa: BLE001 - shown as «card unavailable»
+        stripe_on = False
+    return ok({**desk.public_plan(await desk.load_config(db)), "stripe": bool(stripe_on)})
 
 
 @router.post("/trial")

@@ -1,10 +1,8 @@
-import 'package:dio/dio.dart';
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../../core/desktop/desk_glass.dart';
 import '../../../../core/desktop/desktop_edition.dart';
 import '../../../../core/localization/app_localizations.dart';
 import '../../../../core/network/api_exceptions.dart';
@@ -13,16 +11,17 @@ import '../../../../core/theme/app_colors.dart';
 import '../../../../shared/providers/platform_controls_provider.dart';
 import '../../../auth/presentation/providers/auth_provider.dart';
 import '../../../employees/presentation/providers/employee_providers.dart';
-import '../../data/payment_methods_config.dart';
 import '../providers/subscription_providers.dart';
+import 'desktop_subscribe_page.dart';
 
 /// The computer's subscription page (owner 11-12): one plan only, the
 /// «Merchant subscription», priced by the administration; the separate
 /// computer trial when the administration opens it; and «التوظيف» for an
 /// employee invited by a merchant to work on a computer.
 ///
-/// A phone plan (Personal, Business or both) never opens the computer: the
-/// same account subscribes here, then works in its store as usual.
+/// Design (owner 11-12, second round): the liver of the side menu with
+/// frosted glass — no gold. «تفعيل الاشتراك» opens its own payment page
+/// ([DesktopSubscribePage]: bank transfer or international card).
 class DesktopPlanPage extends ConsumerStatefulWidget {
   const DesktopPlanPage({super.key});
 
@@ -30,26 +29,8 @@ class DesktopPlanPage extends ConsumerStatefulWidget {
   ConsumerState<DesktopPlanPage> createState() => _DesktopPlanPageState();
 }
 
-/// Luxury palette: onyx, garnet and champagne gold — rich on the dark theme,
-/// ivory-and-garnet on the light one.
-abstract final class _Lux {
-  static const onyx = Color(0xFF120709);
-  static const garnet = Color(0xFF5E0A18);
-  static const wine = Color(0xFF8A1328);
-  static const gold = Color(0xFFE6C27A);
-  static const goldDeep = Color(0xFFB8893B);
-  static const goldFoil = LinearGradient(
-    colors: [Color(0xFFF6E3B4), gold, goldDeep, Color(0xFFF3D99C)],
-    stops: [0, 0.35, 0.7, 1],
-    begin: Alignment.topLeft,
-    end: Alignment.bottomRight,
-  );
-}
-
 class _DesktopPlanPageState extends ConsumerState<DesktopPlanPage> {
-  bool _paying = false;
   bool _busy = false;
-  final List<PlatformFile> _proofs = [];
 
   @override
   void initState() {
@@ -92,57 +73,23 @@ class _DesktopPlanPageState extends ConsumerState<DesktopPlanPage> {
     }
   }
 
-  Future<void> _pickProofs() async {
-    final picked = await FilePicker.pickFiles(
-      allowMultiple: true,
-      type: FileType.custom,
-      allowedExtensions: const ['png', 'jpg', 'jpeg', 'webp', 'heic'],
-      withData: true,
-    );
-    if (picked == null || !mounted) return;
-    setState(() {
-      for (final f in picked.files) {
-        if (f.bytes != null && _proofs.length < 6) _proofs.add(f);
-      }
-    });
-  }
-
-  Future<void> _send() async {
-    if (_busy) return;
-    if (_proofs.isEmpty) {
-      _snack(AppLocalizations.of(context).translate('subPayNeedProof'), error: true);
-      return;
-    }
-    setState(() => _busy = true);
-    try {
-      final form = FormData();
-      for (final f in _proofs) {
-        form.files.add(MapEntry(
-          'proof_images',
-          MultipartFile.fromBytes(f.bytes!, filename: f.name),
-        ));
-      }
-      await _api.postSafe<Map<String, dynamic>>(
-        '/desktop/subscribe',
-        data: form,
-        options: Options(
-          contentType: 'multipart/form-data',
-          sendTimeout: const Duration(seconds: 60),
-          receiveTimeout: const Duration(seconds: 60),
+  Future<void> _subscribe(Map<String, dynamic> plan) async {
+    final done = await Navigator.of(context).push<bool>(
+      PageRouteBuilder(
+        transitionDuration: const Duration(milliseconds: 380),
+        pageBuilder: (_, _, _) => DesktopSubscribePage(plan: plan),
+        transitionsBuilder: (_, a, _, child) => FadeTransition(
+          opacity: CurvedAnimation(parent: a, curve: Curves.easeOut),
+          child: SlideTransition(
+            position: Tween(begin: const Offset(0, 0.03), end: Offset.zero)
+                .animate(CurvedAnimation(parent: a, curve: Curves.easeOutCubic)),
+            child: child,
+          ),
         ),
-      );
-      ref.invalidate(subscriptionStatusProvider);
-      if (!mounted) return;
-      setState(() {
-        _paying = false;
-        _proofs.clear();
-      });
-      _snack(AppLocalizations.of(context).translate('subPaySubmittedOk'));
-    } catch (e) {
-      if (mounted) _snack(_error(e), error: true);
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
+      ),
+    );
+    ref.invalidate(subscriptionStatusProvider);
+    if (done == true && mounted) context.go('/account-entry');
   }
 
   @override
@@ -153,182 +100,114 @@ class _DesktopPlanPageState extends ConsumerState<DesktopPlanPage> {
     final status = statusAsync.valueOrNull;
     final desk = DesktopEdition.desktopPart(status);
     final plan = desk['plan'] is Map ? Map<String, dynamic>.from(desk['plan'] as Map) : const <String, dynamic>{};
-    final dark = Theme.of(context).brightness == Brightness.dark;
     final invites = ref.watch(myInvitationsProvider).valueOrNull ?? const [];
     final pendingInvites = invites.where((i) => i['status'] == 'pending').length;
     final user = ref.watch(authProvider).user;
 
     return Scaffold(
-      backgroundColor: dark ? const Color(0xFF0D0E11) : const Color(0xFFF4EFEA),
-      body: Stack(
-        children: [
-          // Ambient light of the page.
-          Positioned(
-            top: -180,
-            right: -120,
-            child: _Glow(size: 520, color: (dark ? _Lux.wine : _Lux.gold).withAlpha(dark ? 70 : 60)),
-          ),
-          Positioned(
-            bottom: -220,
-            left: -160,
-            child: _Glow(size: 560, color: _Lux.garnet.withAlpha(dark ? 80 : 30)),
-          ),
-          SafeArea(
-            child: Column(
-              children: [
-                _TopBar(
-                  name: user?.fullName ?? '',
-                  onLogout: () => ref.read(authProvider.notifier).logout(),
+      backgroundColor: DeskGlass.background.colors.last,
+      body: DeskGlassBackground(
+        child: SafeArea(
+          child: Column(
+            children: [
+              DeskGlassTopBar(
+                name: user?.fullName ?? '',
+                trailing: GlassButton(
+                  label: l10n.translate('logout'),
+                  icon: Icons.logout_rounded,
+                  minWidth: 0,
+                  height: 42,
+                  onTap: () => ref.read(authProvider.notifier).logout(),
                 ),
-                Expanded(
-                  child: statusAsync.isLoading && status == null
-                      ? const Center(child: CircularProgressIndicator())
-                      : LayoutBuilder(
-                          builder: (context, box) {
-                            final wide = box.maxWidth >= 980;
-                            final card = _PlanCard(
-                              plan: plan,
-                              desk: desk,
-                              ar: ar,
-                              dark: dark,
-                              busy: _busy,
-                              onSubscribe: () => setState(() => _paying = true),
-                              onTrial: _startTrial,
-                              onEnter: () => context.go('/account-entry'),
-                            );
-                            final side = Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                _EmploymentButton(
-                                  pending: pendingInvites,
-                                  dark: dark,
-                                  onTap: () => context.push('/job-requests'),
-                                ),
-                                const SizedBox(height: 16),
-                                if (_paying && desk['pending_request'] == null)
-                                  _PaymentPanel(
-                                    plan: plan,
-                                    ar: ar,
-                                    dark: dark,
-                                    proofs: _proofs,
-                                    busy: _busy,
-                                    onPick: _pickProofs,
-                                    onRemove: (f) => setState(() => _proofs.remove(f)),
-                                    onSend: _send,
-                                    onCancel: () => setState(() => _paying = false),
-                                  )
-                                else
-                                  _InfoPanel(desk: desk, dark: dark),
-                              ],
-                            );
-                            return SingleChildScrollView(
-                              padding: const EdgeInsets.fromLTRB(32, 8, 32, 32),
-                              child: Center(
-                                child: ConstrainedBox(
-                                  constraints: const BoxConstraints(maxWidth: 1180),
-                                  child: wide
-                                      ? Row(
-                                          crossAxisAlignment: CrossAxisAlignment.start,
-                                          children: [
-                                            Expanded(flex: 11, child: card),
-                                            const SizedBox(width: 28),
-                                            Expanded(flex: 9, child: side),
-                                          ],
-                                        )
-                                      : Column(children: [card, const SizedBox(height: 24), side]),
-                                ),
+              ),
+              Expanded(
+                child: statusAsync.isLoading && status == null
+                    ? const Center(child: CircularProgressIndicator(color: Colors.white))
+                    : LayoutBuilder(
+                        builder: (context, box) {
+                          final wide = box.maxWidth >= 980;
+                          final card = _PlanCard(
+                            plan: plan,
+                            desk: desk,
+                            ar: ar,
+                            busy: _busy,
+                            onSubscribe: () => _subscribe(plan),
+                            onTrial: _startTrial,
+                            onEnter: () => context.go('/account-entry'),
+                          );
+                          final side = Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              _EmploymentCard(
+                                pending: pendingInvites,
+                                onTap: () => context.push('/job-requests'),
                               ),
-                            );
-                          },
-                        ),
-                ),
-              ],
-            ),
+                              const SizedBox(height: 18),
+                              _InfoPanel(desk: desk),
+                            ],
+                          );
+                          return SingleChildScrollView(
+                            padding: const EdgeInsets.fromLTRB(36, 10, 36, 36),
+                            child: Center(
+                              child: ConstrainedBox(
+                                constraints: const BoxConstraints(maxWidth: 1140),
+                                child: wide
+                                    ? Row(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Expanded(flex: 11, child: card),
+                                          const SizedBox(width: 26),
+                                          Expanded(flex: 8, child: side),
+                                        ],
+                                      )
+                                    : Column(children: [card, const SizedBox(height: 22), side]),
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+              ),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }
 }
 
-class _Glow extends StatelessWidget {
-  const _Glow({required this.size, required this.color});
-  final double size;
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) => IgnorePointer(
-        child: Container(
-          width: size,
-          height: size,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            gradient: RadialGradient(colors: [color, Colors.transparent]),
-          ),
-        ),
-      );
-}
-
-class _TopBar extends StatelessWidget {
-  const _TopBar({required this.name, required this.onLogout});
+/// Top bar of the glass pages: brand, user name, one action.
+class DeskGlassTopBar extends StatelessWidget {
+  const DeskGlassTopBar({super.key, required this.name, this.trailing, this.leading});
   final String name;
-  final VoidCallback onLogout;
+  final Widget? trailing;
+  final Widget? leading;
 
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(32, 18, 32, 10),
+      padding: const EdgeInsets.fromLTRB(36, 20, 36, 14),
       child: Row(
         children: [
-          Container(
-            width: 42,
-            height: 42,
-            decoration: const BoxDecoration(
-              shape: BoxShape.circle,
-              gradient: LinearGradient(colors: [_Lux.wine, _Lux.garnet]),
-            ),
-            alignment: Alignment.center,
-            child: const Text('F',
-                style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.w900, fontSize: 20, color: Colors.white)),
-          ),
-          const SizedBox(width: 12),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('FYONA',
-                  style: TextStyle(
-                      fontFamily: 'Cairo',
-                      fontWeight: FontWeight.w900,
-                      letterSpacing: 2,
-                      fontSize: 17,
-                      color: AppColors.textPrimary,
-                      height: 1.1)),
-              Text(l10n.translate('deskEditionLabel'),
-                  style: const TextStyle(
-                      fontFamily: 'Cairo', fontSize: 11, fontWeight: FontWeight.w700, color: _Lux.goldDeep)),
-            ],
-          ),
+          if (leading != null) ...[leading!, const SizedBox(width: 14)],
+          DeskGlassBrand(subtitle: l10n.translate('deskEditionLabel')),
           const Spacer(),
-          if (name.isNotEmpty)
-            Text(name,
-                style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.w700, color: AppColors.textSecondary)),
-          const SizedBox(width: 12),
-          OutlinedButton.icon(
-            onPressed: onLogout,
-            icon: const Icon(Icons.logout_rounded, size: 18),
-            label: Text(l10n.translate('logout'), style: const TextStyle(fontFamily: 'Cairo')),
-            style: OutlinedButton.styleFrom(
-            minimumSize: const Size(0, 44), // the app theme makes buttons full-width
-            
-              foregroundColor: AppColors.textSecondary,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-            ),
-          ),
+          if (name.isNotEmpty) ...[
+            Icon(Icons.person_rounded, size: 18, color: Colors.white.withAlpha(190)),
+            const SizedBox(width: 6),
+            Text(name, style: DeskGlass.text(13.5, weight: FontWeight.w700, alpha: 0.85)),
+            const SizedBox(width: 16),
+          ],
+          if (trailing != null) trailing!,
         ],
       ),
     );
   }
+}
+
+String deskAmount(Object? price) {
+  final v = price is num ? price : num.tryParse('$price') ?? 0;
+  return v == v.roundToDouble() ? '${v.toInt()}' : v.toStringAsFixed(2);
 }
 
 class _PlanCard extends StatelessWidget {
@@ -336,7 +215,6 @@ class _PlanCard extends StatelessWidget {
     required this.plan,
     required this.desk,
     required this.ar,
-    required this.dark,
     required this.busy,
     required this.onSubscribe,
     required this.onTrial,
@@ -346,18 +224,10 @@ class _PlanCard extends StatelessWidget {
   final Map<String, dynamic> plan;
   final Map<String, dynamic> desk;
   final bool ar;
-  final bool dark;
   final bool busy;
   final VoidCallback onSubscribe;
   final VoidCallback onTrial;
   final VoidCallback onEnter;
-
-  String _price() {
-    final p = plan['price'];
-    final v = p is num ? p : num.tryParse('$p') ?? 0;
-    final s = v == v.roundToDouble() ? v.toInt().toString() : v.toStringAsFixed(2);
-    return s;
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -374,344 +244,208 @@ class _PlanCard extends StatelessWidget {
     final end = DateTime.tryParse('${desk['end_date'] ?? ''}');
     final days = '${plan['duration_days'] ?? 365}';
     final trialDays = '${(plan['trial'] is Map ? (plan['trial'] as Map)['days'] : null) ?? 7}';
-    final textOn = Colors.white;
 
-    return Container(
-      padding: const EdgeInsets.all(2),
-      decoration: BoxDecoration(
-        gradient: _Lux.goldFoil,
-        borderRadius: BorderRadius.circular(30),
-        boxShadow: [
-          BoxShadow(
-            color: (dark ? Colors.black : _Lux.garnet).withAlpha(dark ? 150 : 55),
-            blurRadius: 40,
-            offset: const Offset(0, 22),
-          ),
-        ],
-      ),
-      child: Container(
-        padding: const EdgeInsets.fromLTRB(34, 30, 34, 30),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(28),
-          gradient: const LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [_Lux.wine, _Lux.garnet, _Lux.onyx],
-            stops: [0, 0.45, 1],
-          ),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-                  decoration: BoxDecoration(
-                    gradient: _Lux.goldFoil,
-                    borderRadius: BorderRadius.circular(20),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(Icons.workspace_premium_rounded, size: 16, color: _Lux.onyx),
-                      const SizedBox(width: 5),
-                      Text(l10n.translate('deskPlanBadge'),
-                          style: const TextStyle(
-                              fontFamily: 'Cairo', fontSize: 11.5, fontWeight: FontWeight.w900, color: _Lux.onyx)),
-                    ],
-                  ),
+    return GlassPanel(
+      strong: true,
+      radius: 30,
+      padding: const EdgeInsets.fromLTRB(36, 30, 36, 32),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              GlassChip(icon: Icons.workspace_premium_rounded, text: l10n.translate('deskPlanBadge')),
+              const Spacer(),
+              Container(
+                width: 52,
+                height: 52,
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(16),
+                  color: Colors.white.withAlpha(24),
+                  border: Border.all(color: Colors.white.withAlpha(60)),
                 ),
-                const Spacer(),
-                Icon(Icons.desktop_windows_rounded, color: _Lux.gold.withAlpha(200), size: 26),
+                child: const Icon(Icons.desktop_windows_rounded, color: Colors.white, size: 26),
+              ),
+            ],
+          ),
+          const SizedBox(height: 22),
+          Text(name, style: DeskGlass.text(36, weight: FontWeight.w900, height: 1.15)),
+          const SizedBox(height: 4),
+          Text(l10n.translate('deskPlanTagline'), style: DeskGlass.text(14, alpha: 0.78)),
+          const SizedBox(height: 24),
+          Directionality(
+            textDirection: TextDirection.ltr,
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              mainAxisAlignment: ar ? MainAxisAlignment.end : MainAxisAlignment.start,
+              children: [
+                Text(deskAmount(plan['price']), style: DeskGlass.text(56, weight: FontWeight.w900, height: 1)),
+                const SizedBox(width: 8),
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 9),
+                  child: Text('${plan['currency'] ?? 'USD'}',
+                      style: DeskGlass.text(18, weight: FontWeight.w800).copyWith(color: DeskGlass.rose)),
+                ),
               ],
             ),
-            const SizedBox(height: 22),
-            ShaderMask(
-              shaderCallback: (r) => _Lux.goldFoil.createShader(r),
-              child: Text(
-                name,
-                style: const TextStyle(
-                  fontFamily: 'Cairo',
-                  fontSize: 34,
-                  fontWeight: FontWeight.w900,
-                  color: Colors.white,
-                  height: 1.2,
-                ),
-              ),
-            ),
-            const SizedBox(height: 4),
-            Text(l10n.translate('deskPlanTagline'),
-                style: TextStyle(fontFamily: 'Cairo', fontSize: 13.5, color: textOn.withAlpha(200))),
-            const SizedBox(height: 22),
-            Directionality(
-              textDirection: TextDirection.ltr,
+          ),
+          Text(l10n.translate('deskPlanPeriod', params: {'days': days}), style: DeskGlass.text(13, alpha: 0.7)),
+          const SizedBox(height: 22),
+          Container(height: 1, color: Colors.white.withAlpha(40)),
+          const SizedBox(height: 18),
+          for (final f in features)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 6),
               child: Row(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                mainAxisAlignment: ar ? MainAxisAlignment.end : MainAxisAlignment.start,
                 children: [
-                  Text(
-                    _price(),
-                    style: const TextStyle(
-                        fontFamily: 'Cairo', fontSize: 52, fontWeight: FontWeight.w900, color: Colors.white, height: 1),
+                  Container(
+                    width: 26,
+                    height: 26,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: Colors.white.withAlpha(30),
+                      border: Border.all(color: Colors.white.withAlpha(80)),
+                    ),
+                    child: const Icon(Icons.check_rounded, size: 16, color: Colors.white),
                   ),
-                  const SizedBox(width: 8),
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 8),
-                    child: Text('${plan['currency'] ?? 'USD'}',
-                        style: const TextStyle(
-                            fontFamily: 'Cairo', fontSize: 18, fontWeight: FontWeight.w800, color: _Lux.gold)),
-                  ),
+                  const SizedBox(width: 12),
+                  Expanded(child: Text(f, style: DeskGlass.text(14.5))),
                 ],
               ),
             ),
-            Text(l10n.translate('deskPlanPeriod', params: {'days': days}),
-                style: TextStyle(fontFamily: 'Cairo', fontSize: 12.5, color: textOn.withAlpha(170))),
-            const SizedBox(height: 22),
-            Container(height: 1, decoration: const BoxDecoration(gradient: _Lux.goldFoil)),
+          const SizedBox(height: 24),
+          if (active) ...[
+            GlassChip(
+              icon: isTrial ? Icons.hourglass_top_rounded : Icons.verified_rounded,
+              color: isTrial ? null : DeskGlass.ok,
+              text: l10n.translate(isTrial ? 'deskPlanTrialUntil' : 'deskPlanActiveUntil', params: {
+                'date': end == null ? '' : '${end.year}/${end.month}/${end.day}',
+              }),
+            ),
             const SizedBox(height: 18),
-            for (final f in features)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 5),
-                child: Row(
-                  children: [
-                    Container(
-                      width: 22,
-                      height: 22,
-                      decoration: const BoxDecoration(shape: BoxShape.circle, gradient: _Lux.goldFoil),
-                      child: const Icon(Icons.check_rounded, size: 15, color: _Lux.onyx),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Text(f,
-                          style: const TextStyle(
-                              fontFamily: 'Cairo', fontSize: 14, fontWeight: FontWeight.w600, color: Colors.white)),
-                    ),
-                  ],
+            Wrap(
+              spacing: 12,
+              runSpacing: 12,
+              children: [
+                GlassButton(
+                  filled: true,
+                  label: l10n.translate('deskPlanEnter'),
+                  icon: Icons.login_rounded,
+                  onTap: onEnter,
                 ),
-              ),
-            const SizedBox(height: 22),
-            if (active) ...[
-              _StatusChip(
-                icon: isTrial ? Icons.hourglass_top_rounded : Icons.verified_rounded,
-                text: l10n.translate(isTrial ? 'deskPlanTrialUntil' : 'deskPlanActiveUntil', params: {
-                  'date': end == null ? '' : '${end.year}/${end.month}/${end.day}',
-                }),
-              ),
-              const SizedBox(height: 16),
-              _GoldButton(label: l10n.translate('deskPlanEnter'), icon: Icons.login_rounded, onTap: onEnter),
-              if (isTrial && selling) ...[
-                const SizedBox(height: 10),
-                _GhostButton(label: l10n.translate('deskPlanSubscribe'), onTap: onSubscribe),
+                if (isTrial && selling)
+                  GlassButton(
+                    label: l10n.translate('deskPlanActivate'),
+                    icon: Icons.workspace_premium_rounded,
+                    onTap: onSubscribe,
+                  ),
               ],
-            ] else if (pending) ...[
-              _StatusChip(icon: Icons.hourglass_top_rounded, text: l10n.translate('deskPlanPending')),
-            ] else if (!selling) ...[
-              _StatusChip(icon: Icons.pause_circle_outline_rounded, text: l10n.translate('deskPlanPaused')),
-            ] else ...[
-              _GoldButton(
-                label: l10n.translate('deskPlanSubscribe'),
-                icon: Icons.workspace_premium_rounded,
-                onTap: busy ? null : onSubscribe,
-              ),
-              if (trialOpen) ...[
-                const SizedBox(height: 10),
-                _GhostButton(
-                  label: l10n.translate('deskPlanTrial', params: {'days': trialDays}),
-                  onTap: busy ? null : onTrial,
+            ),
+          ] else if (pending) ...[
+            GlassChip(icon: Icons.hourglass_top_rounded, text: l10n.translate('deskPlanPending')),
+          ] else if (!selling) ...[
+            GlassChip(icon: Icons.pause_circle_outline_rounded, text: l10n.translate('deskPlanPaused')),
+          ] else ...[
+            Wrap(
+              spacing: 12,
+              runSpacing: 12,
+              children: [
+                GlassButton(
+                  filled: true,
+                  height: 52,
+                  minWidth: 220,
+                  label: l10n.translate('deskPlanActivate'),
+                  icon: Icons.workspace_premium_rounded,
+                  onTap: busy ? null : onSubscribe,
                 ),
+                if (trialOpen)
+                  GlassButton(
+                    height: 52,
+                    label: l10n.translate('deskPlanTrial', params: {'days': trialDays}),
+                    icon: Icons.timer_outlined,
+                    busy: busy,
+                    onTap: busy ? null : onTrial,
+                  ),
               ],
-            ],
+            ),
           ],
-        ),
+        ],
       ),
     );
   }
 }
 
-class _StatusChip extends StatelessWidget {
-  const _StatusChip({required this.icon, required this.text});
-  final IconData icon;
-  final String text;
-
-  @override
-  Widget build(BuildContext context) => Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-        decoration: BoxDecoration(
-          color: Colors.white.withAlpha(22),
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: _Lux.gold.withAlpha(120)),
-        ),
-        child: Row(
-          children: [
-            Icon(icon, color: _Lux.gold, size: 20),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Text(text,
-                  style: const TextStyle(
-                      fontFamily: 'Cairo', fontSize: 13.5, fontWeight: FontWeight.w700, color: Colors.white)),
-            ),
-          ],
-        ),
-      );
-}
-
-class _GoldButton extends StatefulWidget {
-  const _GoldButton({required this.label, required this.icon, required this.onTap});
-  final String label;
-  final IconData icon;
-  final VoidCallback? onTap;
-
-  @override
-  State<_GoldButton> createState() => _GoldButtonState();
-}
-
-class _GoldButtonState extends State<_GoldButton> {
-  bool _hover = false;
-
-  @override
-  Widget build(BuildContext context) => MouseRegion(
-        cursor: SystemMouseCursors.click,
-        onEnter: (_) => setState(() => _hover = true),
-        onExit: (_) => setState(() => _hover = false),
-        child: GestureDetector(
-          onTap: widget.onTap,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 160),
-            height: 56,
-            decoration: BoxDecoration(
-              gradient: _Lux.goldFoil,
-              borderRadius: BorderRadius.circular(16),
-              boxShadow: [
-                BoxShadow(
-                  color: _Lux.gold.withAlpha(_hover ? 110 : 50),
-                  blurRadius: _hover ? 26 : 14,
-                  offset: const Offset(0, 8),
-                ),
-              ],
-            ),
-            alignment: Alignment.center,
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(widget.icon, color: _Lux.onyx),
-                const SizedBox(width: 10),
-                Text(widget.label,
-                    style: const TextStyle(
-                        fontFamily: 'Cairo', fontSize: 16, fontWeight: FontWeight.w900, color: _Lux.onyx)),
-              ],
-            ),
-          ),
-        ),
-      );
-}
-
-class _GhostButton extends StatelessWidget {
-  const _GhostButton({required this.label, required this.onTap});
-  final String label;
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) => SizedBox(
-        width: double.infinity,
-        height: 50,
-        child: OutlinedButton(
-          onPressed: onTap,
-          style: OutlinedButton.styleFrom(
-            minimumSize: const Size(0, 44), // the app theme makes buttons full-width
-            
-            foregroundColor: _Lux.gold,
-            side: BorderSide(color: _Lux.gold.withAlpha(160)),
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-          ),
-          child: Text(label, style: const TextStyle(fontFamily: 'Cairo', fontSize: 14.5, fontWeight: FontWeight.w800)),
-        ),
-      );
-}
-
 /// «التوظيف»: invitations of merchants to work on this computer.
-class _EmploymentButton extends StatefulWidget {
-  const _EmploymentButton({required this.pending, required this.dark, required this.onTap});
+class _EmploymentCard extends StatefulWidget {
+  const _EmploymentCard({required this.pending, required this.onTap});
   final int pending;
-  final bool dark;
   final VoidCallback onTap;
 
   @override
-  State<_EmploymentButton> createState() => _EmploymentButtonState();
+  State<_EmploymentCard> createState() => _EmploymentCardState();
 }
 
-class _EmploymentButtonState extends State<_EmploymentButton> {
+class _EmploymentCardState extends State<_EmploymentCard> {
   bool _hover = false;
 
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
-    final dark = widget.dark;
     return MouseRegion(
       cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hover = true),
       onExit: (_) => setState(() => _hover = false),
       child: GestureDetector(
         onTap: widget.onTap,
-        child: AnimatedContainer(
+        child: AnimatedScale(
           duration: const Duration(milliseconds: 180),
-          padding: const EdgeInsets.all(20),
-          decoration: BoxDecoration(
-            color: dark ? Colors.white.withAlpha(_hover ? 18 : 10) : Colors.white.withAlpha(_hover ? 255 : 220),
-            borderRadius: BorderRadius.circular(24),
-            border: Border.all(color: _Lux.goldDeep.withAlpha(_hover ? 200 : 110), width: 1.2),
-            boxShadow: [
-              BoxShadow(
-                color: (dark ? Colors.black : _Lux.garnet).withAlpha(_hover ? 70 : 30),
-                blurRadius: _hover ? 26 : 14,
-                offset: const Offset(0, 10),
-              ),
-            ],
-          ),
-          child: Row(
-            children: [
-              Container(
-                width: 56,
-                height: 56,
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(18),
-                  gradient: const LinearGradient(colors: [_Lux.wine, _Lux.garnet]),
-                ),
-                child: const Icon(Icons.badge_rounded, color: _Lux.gold, size: 28),
-              ),
-              const SizedBox(width: 16),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(l10n.translate('deskEmploymentTitle'),
-                        style: TextStyle(
-                            fontFamily: 'Cairo', fontSize: 17, fontWeight: FontWeight.w900, color: AppColors.textPrimary)),
-                    Text(l10n.translate('deskEmploymentBody'),
-                        style: TextStyle(fontFamily: 'Cairo', fontSize: 12.5, color: AppColors.textSecondary, height: 1.5)),
-                  ],
-                ),
-              ),
-              if (widget.pending > 0)
+          scale: _hover ? 1.015 : 1,
+          child: GlassPanel(
+            strong: _hover,
+            padding: const EdgeInsets.all(20),
+            child: Row(
+              children: [
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                  decoration: BoxDecoration(color: _Lux.wine, borderRadius: BorderRadius.circular(12)),
-                  child: Text('${widget.pending}',
-                      style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.w900, color: Colors.white)),
+                  width: 56,
+                  height: 56,
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(18),
+                    color: Colors.white.withAlpha(30),
+                    border: Border.all(color: Colors.white.withAlpha(80)),
+                  ),
+                  child: const Icon(Icons.badge_rounded, color: Colors.white, size: 28),
                 ),
-              const SizedBox(width: 8),
-              AnimatedSlide(
-                duration: const Duration(milliseconds: 180),
-                offset: Offset(_hover ? -0.15 : 0, 0),
-                child: Icon(
-                  Directionality.of(context) == TextDirection.rtl
-                      ? Icons.arrow_back_ios_new_rounded
-                      : Icons.arrow_forward_ios_rounded,
-                  size: 18,
-                  color: _Lux.goldDeep,
+                const SizedBox(width: 16),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(l10n.translate('deskEmploymentTitle'), style: DeskGlass.text(17, weight: FontWeight.w900)),
+                      Text(l10n.translate('deskEmploymentBody'), style: DeskGlass.text(12.5, alpha: 0.75, height: 1.5)),
+                    ],
+                  ),
                 ),
-              ),
-            ],
+                if (widget.pending > 0)
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12)),
+                    child: Text('${widget.pending}',
+                        style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.w900, color: Color(0xFF6E0B1C))),
+                  ),
+                const SizedBox(width: 8),
+                AnimatedSlide(
+                  duration: const Duration(milliseconds: 180),
+                  offset: Offset(_hover ? -0.15 : 0, 0),
+                  child: Icon(
+                    Directionality.of(context) == TextDirection.rtl
+                        ? Icons.arrow_back_ios_new_rounded
+                        : Icons.arrow_forward_ios_rounded,
+                    size: 18,
+                    color: Colors.white,
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -720,9 +454,8 @@ class _EmploymentButtonState extends State<_EmploymentButton> {
 }
 
 class _InfoPanel extends StatelessWidget {
-  const _InfoPanel({required this.desk, required this.dark});
+  const _InfoPanel({required this.desk});
   final Map<String, dynamic> desk;
-  final bool dark;
 
   @override
   Widget build(BuildContext context) {
@@ -733,27 +466,18 @@ class _InfoPanel extends StatelessWidget {
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Icon(icon, size: 20, color: _Lux.goldDeep),
+              Icon(icon, size: 20, color: DeskGlass.rose),
               const SizedBox(width: 12),
-              Expanded(
-                child: Text(l10n.translate(key),
-                    style: TextStyle(fontFamily: 'Cairo', fontSize: 13, height: 1.6, color: AppColors.textSecondary)),
-              ),
+              Expanded(child: Text(l10n.translate(key), style: DeskGlass.text(13, alpha: 0.82, height: 1.6))),
             ],
           ),
         );
-    return Container(
+    return GlassPanel(
       padding: const EdgeInsets.all(22),
-      decoration: BoxDecoration(
-        color: dark ? Colors.white.withAlpha(8) : Colors.white.withAlpha(200),
-        borderRadius: BorderRadius.circular(24),
-        border: Border.all(color: dark ? Colors.white.withAlpha(20) : const Color(0xFFE7DCD3)),
-      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(l10n.translate('deskInfoTitle'),
-              style: TextStyle(fontFamily: 'Cairo', fontSize: 15, fontWeight: FontWeight.w900, color: AppColors.textPrimary)),
+          Text(l10n.translate('deskInfoTitle'), style: DeskGlass.text(15, weight: FontWeight.w900)),
           const SizedBox(height: 8),
           line(Icons.desktop_windows_outlined, 'deskInfoBusinessOnly'),
           line(Icons.phone_iphone_rounded, 'deskInfoPhonePlan'),
@@ -764,156 +488,13 @@ class _InfoPanel extends StatelessWidget {
             Container(
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
-                color: AppColors.danger.withAlpha(18),
+                color: Colors.black.withAlpha(50),
                 borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: const Color(0xFFFF9AA8).withAlpha(120)),
               ),
               child: Text(
                 l10n.translate('deskPlanRejected', params: {'reason': '${rejected['reason'] ?? ''}'}),
-                style: const TextStyle(fontFamily: 'Cairo', fontSize: 12.5, color: AppColors.danger),
-              ),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-}
-
-String _amount(Object? price) {
-  final v = price is num ? price : num.tryParse('$price') ?? 0;
-  return v == v.roundToDouble() ? '${v.toInt()}' : v.toStringAsFixed(2);
-}
-
-class _PaymentPanel extends ConsumerWidget {
-  const _PaymentPanel({
-    required this.plan,
-    required this.ar,
-    required this.dark,
-    required this.proofs,
-    required this.busy,
-    required this.onPick,
-    required this.onRemove,
-    required this.onSend,
-    required this.onCancel,
-  });
-
-  final Map<String, dynamic> plan;
-  final bool ar;
-  final bool dark;
-  final List<PlatformFile> proofs;
-  final bool busy;
-  final VoidCallback onPick;
-  final ValueChanged<PlatformFile> onRemove;
-  final VoidCallback onSend;
-  final VoidCallback onCancel;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final l10n = AppLocalizations.of(context);
-    final pm = PaymentMethodsConfig.fromJson(
-      ref.watch(platformControlsProvider).valueOrNull?.paymentMethods ?? const {},
-    );
-    final accounts = pm.accounts.where((a) => a.enabled).toList();
-    return Container(
-      padding: const EdgeInsets.all(22),
-      decoration: BoxDecoration(
-        color: dark ? Colors.white.withAlpha(10) : Colors.white,
-        borderRadius: BorderRadius.circular(24),
-        border: Border.all(color: _Lux.goldDeep.withAlpha(110)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(l10n.translate('deskPayTitle'),
-                    style: TextStyle(
-                        fontFamily: 'Cairo', fontSize: 16, fontWeight: FontWeight.w900, color: AppColors.textPrimary)),
-              ),
-              IconButton(onPressed: onCancel, icon: const Icon(Icons.close_rounded)),
-            ],
-          ),
-          Text(
-            l10n.translate('deskPayAmount', params: {
-              'amount': _amount(plan['price']),
-              'currency': '${plan['currency'] ?? ''}',
-            }),
-            style: const TextStyle(fontFamily: 'Cairo', fontSize: 13, fontWeight: FontWeight.w700, color: _Lux.goldDeep),
-          ),
-          const SizedBox(height: 12),
-          if (!pm.bankTransfer)
-            Text(l10n.translate('deskPayBankOff'),
-                style: const TextStyle(fontFamily: 'Cairo', color: AppColors.danger))
-          else ...[
-            for (final a in accounts)
-              Container(
-                margin: const EdgeInsets.only(bottom: 8),
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                decoration: BoxDecoration(
-                  color: dark ? Colors.white.withAlpha(8) : const Color(0xFFF8F3EE),
-                  borderRadius: BorderRadius.circular(14),
-                ),
-                child: Row(
-                  children: [
-                    const Icon(Icons.account_balance_rounded, size: 20, color: _Lux.wine),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(a.title,
-                              style: TextStyle(
-                                  fontFamily: 'Cairo', fontWeight: FontWeight.w800, color: AppColors.textPrimary)),
-                          Text(a.holder,
-                              style: TextStyle(fontFamily: 'Cairo', fontSize: 12, color: AppColors.textSecondary)),
-                        ],
-                      ),
-                    ),
-                    SelectableText(a.number,
-                        style: TextStyle(
-                            fontFamily: 'Cairo', fontWeight: FontWeight.w800, color: AppColors.textPrimary)),
-                    IconButton(
-                      tooltip: l10n.translate('copy'),
-                      icon: const Icon(Icons.copy_rounded, size: 18),
-                      onPressed: () => Clipboard.setData(ClipboardData(text: a.number)),
-                    ),
-                  ],
-                ),
-              ),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                for (final f in proofs)
-                  InputChip(
-                    label: Text(f.name, style: const TextStyle(fontFamily: 'Cairo', fontSize: 12)),
-                    onDeleted: () => onRemove(f),
-                  ),
-                ActionChip(
-                  avatar: const Icon(Icons.upload_file_rounded, size: 18),
-                  label: Text(l10n.translate('deskPayAttach'), style: const TextStyle(fontFamily: 'Cairo')),
-                  onPressed: busy ? null : onPick,
-                ),
-              ],
-            ),
-            const SizedBox(height: 14),
-            SizedBox(
-              height: 50,
-              child: FilledButton.icon(
-                style: FilledButton.styleFrom(
-            minimumSize: const Size(0, 44), // the app theme makes buttons full-width
-            
-                  backgroundColor: _Lux.wine,
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                ),
-                onPressed: busy ? null : onSend,
-                icon: busy
-                    ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                    : const Icon(Icons.send_rounded),
-                label: Text(l10n.translate('deskPaySend'),
-                    style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.w800)),
+                style: DeskGlass.text(12.5).copyWith(color: const Color(0xFFFFC2CB)),
               ),
             ),
           ],
