@@ -1,0 +1,30 @@
+FYONA ERP brings your personal finances and your business management together in one app, in Arabic and English, and it keeps working without internet.
+
+Personal — all your accounts in one place
+• Banks and wallets in many currencies, with up-to-date exchange rates (including old and new Yemeni rial)
+• Income, expenses and transfers between your accounts
+• Debts you owe and are owed, with payment schedules and reminders
+• Savings goals, monthly budgets and recurring transactions
+• Accounts with merchants: both sides follow the same account from their own phones
+• Reports and account statements you can print and share
+• Sara, the smart assistant: alerts and summaries about your spending and balances (with your consent)
+
+Business — every tool for your shop in one place
+• Sales and purchase invoices and returns
+• Customers and suppliers, linked through the app to follow debts and operations live
+• Inventory and items per branch, and transfers between branches
+• Banks, cash boxes and reconciliation
+• Branch management: create branches, switch between them or view them all together
+• Employee management: permissions per employee and salaries
+• Sales, profit and debt reports
+
+Works offline
+Record your operations at any time; they sync automatically between your devices when the connection is back, without loss or duplicates.
+
+Backup and restore
+Keep a backup of your data and restore it on a new device whenever you need.
+
+Subscription
+The Personal and Business sections are offered as yearly plans with a trial period. Available payment methods are shown in the app.
+
+Support and suggestions: inside the app, under "Suggestions & Development".
