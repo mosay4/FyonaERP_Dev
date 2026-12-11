@@ -95,7 +95,8 @@ jobs:
         run: >-
           flutter build windows --release -t tools/windows/scanner_lab/lab_main.dart
           --dart-define=FYONA_DIRECTORY_PILOT=true
-          --dart-define=FYONA_DIRECTORY_SIGNUP=true
+          --dart-define=FYONA_DIRECTORY_PILOT_SIGNUP=true
+          --dart-define=FYONA_BUSINESS_CASH_RELAY_QA=true
           --dart-define=FYONA_BUSINESS_LEDGER_QA=true
       - name: Gather
         shell: pwsh
@@ -175,10 +176,14 @@ jobs:
           $env:FYONA_LAB_LOG = "$PWD\lab.log"
           $env:FYONA_LAB_PLAYER = "$PWD\lab\labscan.exe"
           $p = Start-Process "$PWD\lab\app\fyona_flutter.exe" -PassThru -RedirectStandardOutput out.txt -RedirectStandardError err.txt
-          if (-not $p.WaitForExit(1800000)) { $p.Kill(); 'TIMED OUT' }
+          if (-not $p.WaitForExit(900000)) {
+            'TIMED OUT; on screen:'
+            Get-Process | Where-Object MainWindowTitle | Format-Table Name, MainWindowTitle, Responding | Out-String
+            $p.Kill()
+          }
           Get-Content lab.log -Encoding utf8 -ErrorAction SilentlyContinue
           Get-Content out.txt, err.txt -ErrorAction SilentlyContinue | Select-Object -First 40
-          if (-not (Select-String -Path lab.log -Pattern '^DONE  failed=0' -Quiet)) { exit 1 }
+          if (-not (Test-Path lab.log) -or -not (Select-String -Path lab.log -Pattern '^DONE  failed=0' -Quiet)) { exit 1 }
       - name: What Windows says about the devices
         if: failure()
         shell: pwsh

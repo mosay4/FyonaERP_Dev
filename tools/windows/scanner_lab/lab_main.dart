@@ -83,6 +83,7 @@ class _Player {
   var _n = 0;
 
   Future<void> start() async {
+    if (_dry) return;
     _process = await Process.start(Platform.environment['FYONA_LAB_PLAYER']!, []);
     _process.stdout
         .transform(utf8.decoder)
@@ -97,6 +98,7 @@ class _Player {
 
   /// [beside]: at the same time as the other commands.
   Future<void> call(String command, {bool beside = false}) async {
+    if (_dry) return _rehearse(command);
     final id = '${beside ? '&' : ''}${++_n}';
     final done = _waiting[id] = Completer<String>();
     _process.stdin.writeln('$id $command');
@@ -104,17 +106,44 @@ class _Player {
     if (!answer.startsWith('ok')) throw StateError('$command → $answer');
   }
 
-  void stop() => _process.kill();
+  void stop() {
+    if (!_dry) _process.kill();
+  }
+
+  /// Without devices (any computer): the labels go in directly, to check the
+  /// lab's own steps. It proves nothing about scanners.
+  Future<void> _rehearse(String command) async {
+    final m = RegExp(r'^(pos|com) (\S+) (\d+) (\d+) (.*)$').firstMatch(command);
+    final k = RegExp(r'^keys 2 \d+ (.*)$').firstMatch(command);
+    if (m == null && k == null) return;
+    final text = (m?[5] ?? k![1]!)
+        .replaceAll(r'\x1D', DeskScan.separator)
+        .replaceAll(r'\x0A', '');
+    for (var i = 0; i < int.parse(m?[4] ?? '1'); i++) {
+      for (final label in text.split(r'\r').where((l) => l.isNotEmpty)) {
+        await _pause(35);
+        DeskBarcode.submit(label, source: m?[1] ?? 'keys',
+            symbology: m?[1] == 'pos' ? m![2]! : '');
+      }
+    }
+  }
 }
 
 // ── checks ───────────────────────────────────────────────────────────────
 
+final _dry = Platform.environment['FYONA_LAB_PLAYER'] == 'none';
 final _log = File(Platform.environment['FYONA_LAB_LOG']!);
 var _failed = 0;
 void _say(String s) =>
     _log.writeAsStringSync('$s\n', mode: FileMode.append, flush: true);
 
-Future<void> _check(String name, Future<String?> Function() body) async {
+Future<void> _check(
+  String name,
+  Future<String?> Function() body, {
+  bool devices = false,
+}) async {
+  if (devices && _dry) return _say('SKIP  $name');
+  _say('      … $name');
   final sw = Stopwatch()..start();
   try {
     final note = await body().timeout(const Duration(minutes: 4));
@@ -151,6 +180,11 @@ Iterable<Element> _elements() sync* {
     e.visitChildren(todo.add);
   }
 }
+
+String _shown() => [
+  for (final e in _elements())
+    if (e.widget case Text(:final data?)) data,
+].join(' | ');
 
 /// Presses the button that says [label], as a merchant would.
 Future<void> _press(String label) async {
@@ -251,6 +285,7 @@ Future<void> _lab(
     },
   });
   await AppLocalizations.preload('ar');
+  _say('      store open');
 
   final inventory = c.read(inventoryApiProvider);
   Future<String> product(String name, String barcode) async =>
@@ -305,6 +340,7 @@ Future<void> _lab(
     ),
   );
   await _pause(3000);
+  _say('      screens up');
   await play('front');
 
   String states() => 'pos=${DeskScannerChannel.posScanners.value} '
@@ -322,7 +358,7 @@ Future<void> _lab(
     _same(DeskKeyboards.all.where((k) => k.product.contains('USB Keyboard')).every((k) => !k.isScanner),
         true, 'the ordinary keyboard is not a scanner');
     return states();
-  });
+  }, devices: true);
 
   // ── who typed ──
   await _check('keyboard typing stays in the field', () async {
@@ -332,7 +368,7 @@ Future<void> _lab(
     await _until(() => _typed.text == '7654321', () => 'field «${_typed.text}»');
     _same(_labels.length, 0, 'labels');
     return null;
-  });
+  }, devices: true);
   await _check('a person types while the scanner reads: both whole', () async {
     _labels.clear();
     _typed.clear();
@@ -348,7 +384,7 @@ Future<void> _lab(
     _same(_labels.length, 12, 'labels');
     _same(_typed.text, '1234567890' * 4, 'field');
     return null;
-  });
+  }, devices: true);
   await _check('slow scanner, letters, symbols, no Enter', () async {
     _labels.clear();
     _typed.clear();
@@ -359,7 +395,7 @@ Future<void> _lab(
     _same([for (final l in _labels) l.code], [codeB, 'Fy-01/A+b.%7', codeA], 'labels');
     _same(_typed.text, '', 'field');
     return null;
-  });
+  }, devices: true);
   const gs1 = '01062810000000141726123110AB-7\\x1D21SN9';
   await _check('GS1 separators arrive through the three channels', () async {
     _labels.clear();
@@ -453,7 +489,7 @@ Future<void> _lab(
     await play('pos ]E0 100 3 $codeA');
     await expectSold(343, 211, 160);
     return null;
-  });
+  }, devices: true);
   await _check('keyboard scanner unplugged and plugged back', () async {
     await _pnp('disable', 'FYONA_LAB_KEYS');
     await _until(() => !keysReady(), states, seconds: 30);
@@ -463,7 +499,7 @@ Future<void> _lab(
     await play('keys 2 4 ${'$codeB\\r' * 3}');
     await expectSold(343, 214, 160);
     return null;
-  });
+  }, devices: true);
   await _check('COM scanner unplugged and plugged back', () async {
     await _pnp('disable', 'FYONA_LAB_COM');
     await _until(() => !comReady(), states, seconds: 30);
@@ -472,7 +508,7 @@ Future<void> _lab(
     await play('com CNCB0 100 3 $codeC\\r');
     await expectSold(343, 214, 163);
     return null;
-  });
+  }, devices: true);
   await _check('another program in front: its scans are its own', () async {
     await play('away');
     await _until(() => !DeskScannerChannel.active.value, states);
@@ -494,11 +530,13 @@ Future<void> _lab(
     await play('com CNCB0 0 1 $codeC\\r');
     await expectSold(345, 215, 164);
     return null;
-  });
+  }, devices: true);
 
+  final wants = _dry ? (340, 210, 160) : (345, 215, 164);
   String? invoice;
   await _check('the sale is saved once and stock goes down exactly', () async {
     c.read(saleDraftProvider.notifier)
+      ..setCurrency('SAR')
       ..setCustomer(SaleCustomer(id: customer.id, name: 'عميل المعمل'))
       ..setPayMode(2);
     await _pause(300);
@@ -510,10 +548,12 @@ Future<void> _lab(
       if (all.isNotEmpty) invoice = '${(all.first as Map)['id']}';
       if (all.length > 1) throw StateError('${all.length} invoices');
     }
-    if (invoice == null) throw StateError('no invoice');
+    if (invoice == null) {
+      throw StateError('no invoice: ${c.read(saleDraftProvider.notifier).validateForIssue()} / ${_shown()}');
+    }
     _same([
-      for (final p in [a, b, cc]) num.parse('${(await inventory.getProduct(p))['stock']}'),
-    ], [5000 - 345, 5000 - 215, 5000 - 164].map((n) => num.parse('$n')).toList(), 'stock');
+      for (final p in [a, b, cc]) num.parse('${(await inventory.getProduct(p))['stock']}').round(),
+    ], [5000 - wants.$1, 5000 - wants.$2, 5000 - wants.$3], 'stock');
     return null;
   });
 
@@ -538,6 +578,7 @@ Future<void> _lab(
       n.updateItem(i, c.read(purchaseDraftProvider).items[i].copyWith(unitPrice: 1));
     }
     n
+      ..setCurrency('SAR')
       ..setSupplier(PurchaseSupplier(id: supplier.id, name: 'مورد المعمل'))
       ..setPayMode(2);
     await _pause(300);
@@ -555,6 +596,9 @@ Future<void> _lab(
       for (final l in lots)
         '${l['lot_number']}': '${'${l['expiry_date']}'.split('T').first} x${num.parse('${l['received']}').toInt()}',
     };
+    if (got.isEmpty) {
+      throw StateError('no lots: ${c.read(purchaseDraftProvider.notifier).validateForIssue()} / ${_shown()}');
+    }
     _same(got['AB-7'], '2026-12-31 x3', 'lot AB-7 in $lots');
     _same(got['CD-8'], '2027-06-30 x1', 'lot CD-8 in $lots');
     return '$got';
@@ -614,8 +658,8 @@ Future<void> _lab(
     _same(qty(cc), 7.0, 'the second is as it was left');
     await save(2);
     _same([
-      for (final p in [a, cc]) num.parse('${(await inventory.getProduct(p))['stock']}'),
-    ], [num.parse('${5000 - 345 + 4 + 11}'), num.parse('${5000 - 164 + 7}')], 'stock');
+      for (final p in [a, cc]) num.parse('${(await inventory.getProduct(p))['stock']}').round(),
+    ], [5000 - wants.$1 + 4 + 11, 5000 - wants.$3 + 7], 'stock');
     return null;
   });
 }
