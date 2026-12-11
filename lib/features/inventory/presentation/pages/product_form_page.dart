@@ -29,6 +29,7 @@ import '../../data/inventory_api.dart';
 import '../providers/inventory_providers.dart';
 import '../widgets/business_product_image.dart';
 import 'package:fyona_flutter/shared/widgets/fyona_text_field.dart';
+import '../../../../core/desktop/desk_barcode.dart';
 
 /// Units shown in the product form — the same rich list (weights, lengths,
 /// services + the merchant's own units) used by quick-add in sale/purchase.
@@ -983,7 +984,7 @@ class _ProductFormPageState extends ConsumerState<ProductFormPage> {
       decoration: InputDecoration(
         labelText: l10n.translate(key),
         hintText: hint,
-        suffixIcon: camera
+        suffixIcon: camera && !deskHidesCameraScan
             ? IconButton(
                 icon: const Icon(Icons.qr_code_scanner),
                 onPressed: () async {
@@ -1142,7 +1143,7 @@ class _UnitsSectionState extends ConsumerState<_UnitsSection> {
                   controller: bc,
                   decoration: InputDecoration(
                     labelText: l10n.translate('invBarcode'),
-                    suffixIcon: IconButton(
+                    suffixIcon: deskHidesCameraScan ? null : IconButton(
                       icon: const Icon(Icons.qr_code_scanner),
                       onPressed: () async {
                         final code = await Navigator.of(ctx).push<String>(

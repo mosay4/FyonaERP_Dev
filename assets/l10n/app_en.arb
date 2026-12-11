@@ -7345,5 +7345,6 @@
   "deskCardConfirming": "Paid — activating your subscription…",
   "deskCardFieldsLoading": "Preparing the secure card fields…",
   "deskCardNoWebview": "The card fields need Microsoft Edge WebView2 on this PC. You can finish on Stripe's secure page.",
-  "deskCardRenewSaved": "The card is kept safely by Stripe for the yearly automatic renewal; you can stop it any time."
+  "deskCardRenewSaved": "The card is kept safely by Stripe for the yearly automatic renewal; you can stop it any time.",
+  "returnScanNotInInvoice": "This product isn't on the invoice, or all of it was already returned"
 }

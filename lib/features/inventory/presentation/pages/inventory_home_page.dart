@@ -27,6 +27,7 @@ import 'package:fyona_flutter/shared/widgets/fyona_text_field.dart';
 import 'package:fyona_flutter/shared/widgets/fyona_refresh.dart';
 import 'package:fyona_flutter/core/tour/fyona_tour.dart';
 import 'package:fyona_flutter/features/onboarding/fyona_tours.dart';
+import '../../../../core/desktop/desk_barcode.dart';
 
 /// Simple inventory home: search + camera + add + product list with only the
 /// three plain filters. Nothing accounting-heavy is shown.
@@ -154,12 +155,18 @@ class _InventoryHomePageState extends ConsumerState<InventoryHomePage> {
   }
 
   Future<void> _scan() async {
-    final l10n = AppLocalizations.of(context);
-    final source = ref.read(inventoryApiProvider);
     final code = await Navigator.of(
       context,
     ).push<String>(MaterialPageRoute(builder: (_) => const BarcodeScanPage()));
-    if (code == null || code.isEmpty || !mounted ||
+    if (code == null || code.trim().isEmpty || !mounted) return;
+    await _onCode(code.trim());
+  }
+
+  /// The code from the camera or from a plugged-in scanner (computer).
+  Future<void> _onCode(String code, {bool open = false}) async {
+    final l10n = AppLocalizations.of(context);
+    final source = ref.read(inventoryApiProvider);
+    if (code.isEmpty || !mounted ||
         !identical(source, ref.read(inventoryApiProvider))) return;
     // The scanned code fills the search (searched across all products, so
     // leave the in-place categories browser).
@@ -174,6 +181,11 @@ class _InventoryHomePageState extends ConsumerState<InventoryHomePage> {
       if (id != null && mounted && identical(source, ref.read(inventoryApiProvider))) {
         // Product found → success beep as the list narrows to it.
         unawaited(ScanSfx.success());
+        // Computer + scanner (owner 11-12): straight into the product.
+        if (open && mounted) {
+          await openCommerceRecord(context, RouteNames.inventoryProduct, id,
+              fromLocal: ref.read(businessLocalLedgerScopeProvider));
+        }
         return;
       }
     } catch (_) {}
@@ -217,7 +229,12 @@ class _InventoryHomePageState extends ConsumerState<InventoryHomePage> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => DeskScanTarget(
+        onScan: (code) => _onCode(code, open: true),
+        child: _buildBody(context),
+      );
+
+  Widget _buildBody(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final filter = ref.watch(inventoryFilterProvider);
     final key = (

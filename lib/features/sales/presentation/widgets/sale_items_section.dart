@@ -25,6 +25,7 @@ import '../../../purchases/presentation/pages/barcode_scan_page.dart';
 import 'sale_section_card.dart';
 import 'sale_payment_section.dart' show applySaleInvoiceCurrency;
 import 'package:fyona_flutter/shared/widgets/fyona_text_field.dart';
+import '../../../../core/desktop/desk_barcode.dart';
 
 /// Products & services lines: name search, barcode entry, qty, unit picker
 /// (when the product has several units), editable price, line discount, and
@@ -109,7 +110,7 @@ class _SaleItemsSectionState extends ConsumerState<SaleItemsSection> {
     }
   }
 
-  Future<void> _addByBarcode() async {
+  Future<void> _addByBarcode({bool sound = false}) async {
     final code = _barcodeCtrl.text.trim();
     if (code.isEmpty) return;
     final l10n = AppLocalizations.of(context);
@@ -130,8 +131,10 @@ class _SaleItemsSectionState extends ConsumerState<SaleItemsSection> {
             stock: asDoubleValue(p['stock']),
           ));
       _barcodeCtrl.clear();
+      if (sound) unawaited(ScanSfx.success());
     } catch (_) {
       if (!mounted) return;
+      if (sound) unawaited(ScanSfx.error());
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
           content: Text(l10n.translate('saleBarcodeNotFound'),
               style: const TextStyle(fontFamily: 'Cairo'))));
@@ -617,7 +620,17 @@ class _SaleItemsSectionState extends ConsumerState<SaleItemsSection> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => DeskScanTarget(
+        // Computer + barcode scanner (owner 11-12): a scan adds the product
+        // straight to the invoice — no picker, no window.
+        onScan: (code) async {
+          _barcodeCtrl.text = code;
+          await _addByBarcode(sound: true);
+        },
+        child: _buildBody(context),
+      );
+
+  Widget _buildBody(BuildContext context) {
     final draft = ref.watch(saleDraftProvider);
     final l10n = AppLocalizations.of(context);
     return SaleSectionCard(

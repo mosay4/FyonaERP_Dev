@@ -18,6 +18,7 @@ import '../../../purchases/presentation/pages/barcode_scan_page.dart';
 import '../../data/reconciliation_api.dart';
 import '../widgets/recon_widgets.dart';
 import 'package:fyona_flutter/shared/widgets/fyona_text_field.dart';
+import '../../../../core/desktop/desk_barcode.dart';
 
 /// Inventory picker:
 ///  product  → all products with name/barcode search; tap = start counting it
@@ -120,7 +121,13 @@ class _ReconInventoryPickPageState
     final code = await Navigator.of(context).push<String>(MaterialPageRoute(
       builder: (_) => const BarcodeScanPage(),
     ));
-    if (code == null || code.isEmpty || !_active) return;
+    if (code == null || code.trim().isEmpty || !mounted) return;
+    await _onCode(code.trim());
+  }
+
+  /// The code from the camera or from a plugged-in scanner (computer).
+  Future<void> _onCode(String code) async {
+    if (code.isEmpty || !_active) return;
     try {
       final res = await _inventory.resolveBarcode(code);
       if (!_active) return;
@@ -196,7 +203,12 @@ class _ReconInventoryPickPageState
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => DeskScanTarget(
+        onScan: _onCode,
+        child: _buildBody(context),
+      );
+
+  Widget _buildBody(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final isProduct = widget.scope == 'product';
     final isCategory = widget.scope == 'category';
@@ -253,6 +265,7 @@ class _ReconInventoryPickPageState
                       ),
                     ),
                   ),
+                  if (!deskHidesCameraScan) ...[
                   const SizedBox(width: 8),
                   InkWell(
                     onTap: _scanBarcode,
@@ -269,6 +282,7 @@ class _ReconInventoryPickPageState
                           color: AppColors.primary),
                     ),
                   ),
+                  ],
                 ]),
               ),
               Expanded(child: _productsList(l10n, tapToCount: true)),

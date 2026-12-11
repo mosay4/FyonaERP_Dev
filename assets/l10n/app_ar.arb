@@ -7448,5 +7448,6 @@
   "deskCardConfirming": "تم الدفع — جاري تفعيل الاشتراك…",
   "deskCardFieldsLoading": "جاري تجهيز حقول البطاقة الآمنة…",
   "deskCardNoWebview": "حقول البطاقة تحتاج مكوّن Microsoft Edge WebView2 على هذا الكمبيوتر. تقدر تكمل الدفع من صفحة Stripe الآمنة.",
-  "deskCardRenewSaved": "تُحفظ البطاقة بأمان لدى Stripe للتجديد السنوي التلقائي، وتقدر توقفه متى شئت."
+  "deskCardRenewSaved": "تُحفظ البطاقة بأمان لدى Stripe للتجديد السنوي التلقائي، وتقدر توقفه متى شئت.",
+  "returnScanNotInInvoice": "هذا المنتج غير موجود في الفاتورة أو تم إرجاع كامل كميته"
 }

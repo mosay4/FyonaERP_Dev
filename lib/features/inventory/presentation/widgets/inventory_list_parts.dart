@@ -6,6 +6,7 @@ import '../../../../core/responsive/r_api.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../core_business/data/local_directory/directory_scope.dart';
 import 'business_product_image.dart';
+import '../../../../core/desktop/desk_barcode.dart';
 
 /// Shared, compact building blocks of the inventory home and the category
 /// page: one search field (optional barcode button), one row of small pill
@@ -70,7 +71,7 @@ class InventorySearchField extends StatelessWidget {
         hintText: l10n.translate('invSearchHint'),
         isDense: true,
         prefixIcon: const Icon(Icons.search, size: 20),
-        suffixIcon: onScan == null
+        suffixIcon: onScan == null || deskHidesCameraScan
             ? null
             : IconButton(
                 tooltip: l10n.translate('invScanBarcode'),

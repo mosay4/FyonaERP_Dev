@@ -16,6 +16,7 @@ import '../../../core_business/presentation/widgets/business_operation_error.dar
 import '../../data/returns_api.dart';
 import '../providers/returns_providers.dart';
 import 'package:fyona_flutter/shared/widgets/fyona_text_field.dart';
+import '../../../../core/desktop/desk_barcode.dart';
 
 /// Full-screen invoice picker for the returns wizard.
 ///
@@ -109,7 +110,16 @@ class _InvoicePickerPageState extends ConsumerState<InvoicePickerPage> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => DeskScanTarget(
+        onScan: (code) {
+          final n = invoiceNumberFromQr(code);
+          _ctrl.text = n;
+          return _search(n);
+        },
+        child: _buildBody(context),
+      );
+
+  Widget _buildBody(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final error = _error;
     if (!identical(_source, ref.watch(returnsApiProvider))) {

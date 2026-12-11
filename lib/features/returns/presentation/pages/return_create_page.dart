@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui' show ImageFilter;
 import 'package:flutter/material.dart';
 import '../../../../core/utils/currency_formatter.dart';
@@ -31,6 +32,10 @@ import '../providers/returns_providers.dart';
 import '../../data/returns_api.dart';
 import 'return_success_dialog.dart';
 import 'package:fyona_flutter/shared/widgets/fyona_text_field.dart';
+import '../../../../core/desktop/desk_barcode.dart';
+import '../../../invoices/presentation/widgets/invoice_qr_scan.dart';
+import '../../../inventory/presentation/providers/inventory_providers.dart';
+import '../../../../shared/services/scan_sfx.dart';
 
 /// Merchant-friendly return wizard for ONE invoice (customer or supplier).
 ///
@@ -411,6 +416,62 @@ class _ReturnCreatePageState extends ConsumerState<ReturnCreatePage> {
     );
   }
 
+  /// Computer + barcode scanner (owner 11-12): with an invoice open, the
+  /// scanned product's line gets one more returned piece; before that, the
+  /// scanned invoice QR (or a product only one invoice has) opens directly.
+  Future<void> _onScan(String code) async {
+    if (!_current || _saving || _loadingInvoice) return;
+    final l10n = AppLocalizations.of(context);
+    if (_invoice != null && _items.isNotEmpty) {
+      String? pid;
+      try {
+        final res = await ref.read(inventoryApiProvider).resolveBarcode(code);
+        pid = (res['product'] as Map?)?['id']?.toString();
+      } catch (_) {}
+      if (!_current) return;
+      final line = pid == null
+          ? null
+          : _items.where((it) =>
+              '${it['product_id']}' == pid &&
+              (_qty['${it['id']}'] ?? 0) < _remaining(it)).firstOrNull;
+      if (line == null) {
+        unawaited(ScanSfx.error());
+        _msg(l10n.translate('returnScanNotInInvoice'));
+        return;
+      }
+      final id = '${line['id']}';
+      unawaited(ScanSfx.success());
+      setState(() {
+        _qty[id] = ((_qty[id] ?? 0) + 1).clamp(0, _remaining(line)).toDouble();
+        _restock[id] = _restock[id] ?? true;
+      });
+      return;
+    }
+    List<Map<String, dynamic>> found = const [];
+    try {
+      final raw = await _source.searchInvoices(_invoiceType, invoiceNumberFromQr(code));
+      found = [for (final m in raw.whereType<Map>()) Map<String, dynamic>.from(m)];
+    } catch (_) {}
+    if (!_current) return;
+    if (found.isEmpty) {
+      unawaited(ScanSfx.error());
+      _msg(l10n.translate('saleBarcodeNotFound'));
+      return;
+    }
+    if (found.length > 1) {
+      await _pickInvoice();
+      return;
+    }
+    unawaited(ScanSfx.success());
+    final chosen = found.single;
+    final chosenType = (chosen['invoice_type'] ?? '').toString();
+    if (chosenType.isNotEmpty && chosenType != _invoiceType) {
+      await _showWrongTypeDialog(chosen);
+      return;
+    }
+    await _loadInvoiceById((chosen['id'] ?? '').toString());
+  }
+
   Future<void> _pickInvoice() async {
     if (!_current || _saving) return;
     final chosen = await context.push<Map<String, dynamic>>(
@@ -644,7 +705,12 @@ class _ReturnCreatePageState extends ConsumerState<ReturnCreatePage> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => DeskScanTarget(
+        onScan: _onScan,
+        child: _buildBody(context),
+      );
+
+  Widget _buildBody(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     if (!identical(_source, ref.watch(returnsApiProvider)) || !_current) {
       return Scaffold(body: Center(child: Text(l10n.translate('unauthorized'))));

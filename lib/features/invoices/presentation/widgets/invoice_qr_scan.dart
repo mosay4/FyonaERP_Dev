@@ -6,6 +6,7 @@ import '../../../../core/theme/app_colors.dart';
 import '../../../../core/utils/document_number.dart';
 import '../../../purchases/presentation/pages/barcode_scan_page.dart';
 import '../providers/invoice_design_provider.dart';
+import '../../../../core/desktop/desk_barcode.dart';
 
 /// Invoice QR (owner, 02-12): the printed QR carries the invoice number.
 /// When the merchant turns «رمز QR» on in the invoice design, the QR prints
@@ -49,6 +50,8 @@ class InvoiceQrButton extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     if (!ref.watch(invoiceQrEnabledProvider)) return const SizedBox.shrink();
+    // Computer: a plugged-in scanner reads the QR by itself (owner 11-12).
+    if (deskHidesCameraScan) return const SizedBox.shrink();
     return IconButton(
       key: const Key('invoice-qr-scan'),
       tooltip: AppLocalizations.of(context).translate('invQrScan'),

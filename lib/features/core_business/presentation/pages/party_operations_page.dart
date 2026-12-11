@@ -13,6 +13,7 @@ import '../../data/local_directory/directory_party.dart';
 import '../../data/local_directory/directory_pilot.dart';
 import '../providers/business_ledger_session.dart';
 import '../providers/local_commerce_navigation.dart';
+import '../../../../core/desktop/desk_barcode.dart';
 
 /// Full, organized history of one customer/supplier: debts, invoices,
 /// returns and payments, grouped by day. Device-local parties read the
@@ -290,7 +291,15 @@ class _PartyOperationsPageState extends ConsumerState<PartyOperationsPage> {
   // ── build ────────────────────────────────────────────────────────────
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => DeskScanTarget(
+        onScan: (code) {
+          final n = invoiceNumberFromQr(code);
+          return n.isEmpty || _ops == null ? null : _openScanned(n);
+        },
+        child: _buildBody(context),
+      );
+
+  Widget _buildBody(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final all = _ops;
     final title = l10n.translate(

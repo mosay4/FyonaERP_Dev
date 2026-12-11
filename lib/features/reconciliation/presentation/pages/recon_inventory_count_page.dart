@@ -21,6 +21,7 @@ import '../../data/reconciliation_api.dart';
 import '../widgets/recon_scenes.dart';
 import '../widgets/recon_widgets.dart';
 import 'package:fyona_flutter/shared/widgets/fyona_text_field.dart';
+import '../../../../core/desktop/desk_barcode.dart';
 
 final _countPhotoProvider = FutureProvider.autoDispose.family<
   String?, ({LocalReconciliationLink link, String productId})
@@ -79,11 +80,17 @@ class _ReconInventoryCountPageState
   }
 
   Future<void> _scanBarcode() async {
-    final l10n = AppLocalizations.of(context);
     final code = await Navigator.of(context).push<String>(MaterialPageRoute(
       builder: (_) => const BarcodeScanPage(),
     ));
-    if (code == null || code.isEmpty || !_active) return;
+    if (code == null || code.trim().isEmpty || !mounted) return;
+    await _onCode(code.trim());
+  }
+
+  /// The code from the camera or from a plugged-in scanner (computer).
+  Future<void> _onCode(String code) async {
+    final l10n = AppLocalizations.of(context);
+    if (code.isEmpty || !_active) return;
     try {
       final res = await ref.read(inventoryApiProvider).resolveBarcode(code);
       if (!_active) return;
@@ -377,7 +384,12 @@ class _ReconInventoryCountPageState
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => DeskScanTarget(
+        onScan: _onCode,
+        child: _buildBody(context),
+      );
+
+  Widget _buildBody(BuildContext context) {
     final current = ref.watch(reconciliationApiProvider);
     final allowed = (!current.isDeviceLedger ||
         ref.watch(localInventoryReconciliationAllowedProvider)) && _canContinue(current);
@@ -420,6 +432,7 @@ class _ReconInventoryCountPageState
                   ),
                 ),
               ),
+              if (!deskHidesCameraScan) ...[
               const SizedBox(width: 8),
               InkWell(
                 onTap: _scanBarcode,
@@ -436,6 +449,7 @@ class _ReconInventoryCountPageState
                       color: AppColors.primary),
                 ),
               ),
+              ],
             ]),
           ),
           Expanded(

@@ -29,6 +29,7 @@ import '../../../../shared/services/scan_sfx.dart';
 import 'package:fyona_flutter/shared/widgets/fyona_text_field.dart';
 import 'package:uuid/uuid.dart';
 import 'package:fyona_flutter/shared/widgets/fyona_refresh.dart';
+import '../../../../core/desktop/desk_barcode.dart';
 
 /// Full category page: picture + full name + its own action buttons, then
 /// its products — or a full empty state («لا توجد منتجات في هذا القسم»)
@@ -443,10 +444,30 @@ class _CategoryDetailPageState extends ConsumerState<CategoryDetailPage> {
   }
 
   Future<void> _scan() async {
-    if (!_active) return;
     final code = await Navigator.of(context)
         .push<String>(MaterialPageRoute(builder: (_) => const BarcodeScanPage()));
-    if (code == null || code.isEmpty || !_active) return;
+    if (code == null || code.trim().isEmpty || !mounted) return;
+    await _onCode(code.trim());
+  }
+
+  /// The code from the camera or from a plugged-in scanner (computer).
+  Future<void> _onCode(String code, {bool open = false}) async {
+    if (code.isEmpty || !_active) return;
+    if (open) {
+      // Computer + scanner (owner 11-12): the product with this exact code
+      // opens directly.
+      final c = code.trim().toLowerCase();
+      final exact = _products.where((p) =>
+          '${p['barcode'] ?? ''}'.trim().toLowerCase() == c ||
+          '${p['sku'] ?? ''}'.trim().toLowerCase() == c);
+      if (exact.isNotEmpty) {
+        unawaited(ScanSfx.success());
+        await openCommerceRecord(context, RouteNames.inventoryProduct,
+            '${exact.first['id']}', fromLocal: widget.localTarget?.scope);
+        if (_active) await _load();
+        return;
+      }
+    }
     _searchCtrl.text = code;
     setState(() => _query = code.trim());
     final hit = _products.any((p) => _matches(p, code.trim().toLowerCase()));
@@ -470,7 +491,12 @@ class _CategoryDetailPageState extends ConsumerState<CategoryDetailPage> {
   };
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => DeskScanTarget(
+        onScan: (code) => _onCode(code, open: true),
+        child: _buildBody(context),
+      );
+
+  Widget _buildBody(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final canRead = ref.watch(employeeCanProvider('inventory')) &&
         _canRead(ref.watch(inventoryApiProvider));

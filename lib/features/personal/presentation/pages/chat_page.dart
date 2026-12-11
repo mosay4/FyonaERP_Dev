@@ -45,6 +45,7 @@ import '../../../core_business/data/local_directory/directory_party.dart';
 import '../../../core_business/presentation/providers/business_party_sharing_provider.dart';
 import '../../../invoices/presentation/providers/invoice_design_provider.dart';
 import '../../../invoices/presentation/widgets/invoice_qr_scan.dart';
+import '../../../../core/desktop/desk_barcode.dart';
 
 /// Isolated chat between a merchant and one LINKED customer/supplier.
 /// Direction is SIDE-based (merchant/personal), so the same account can be
@@ -4610,7 +4611,7 @@ class _InvoicePickerSheetState extends State<_InvoicePickerSheet> {
               hintText: l10n.translate('chatSearchInvoice'),
               hintStyle: const TextStyle(fontFamily: 'Cairo', fontSize: 12),
               prefixIcon: const Icon(Icons.search, size: 20),
-              suffixIcon: widget.qr
+              suffixIcon: widget.qr && !deskHidesCameraScan
                   ? IconButton(
                       key: const Key('chat-invoice-qr'),
                       tooltip: l10n.translate('invQrScan'),

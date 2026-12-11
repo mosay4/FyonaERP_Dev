@@ -9,6 +9,7 @@ import '../../../inventory/presentation/widgets/business_unit_image.dart';
 import '../../../inventory/presentation/providers/warehouse_settings.dart';
 import '../../../purchases/presentation/pages/barcode_scan_page.dart';
 import 'package:fyona_flutter/shared/widgets/fyona_text_field.dart';
+import '../../../../core/desktop/desk_barcode.dart';
 
 enum _InventoryView { individual, categories }
 
@@ -160,7 +161,13 @@ class _BranchInventoryPickerPageState
     final code = await Navigator.of(
       context,
     ).push<String>(MaterialPageRoute(builder: (_) => const BarcodeScanPage()));
-    if (code == null || code.trim().isEmpty) return;
+    if (code == null || code.trim().isEmpty || !mounted) return;
+    await _onCode(code.trim());
+  }
+
+  /// The code from the camera or from a plugged-in scanner (computer).
+  Future<void> _onCode(String code) async {
+    if (code.trim().isEmpty) return;
     _search.text = code.trim();
     _search.selection = TextSelection.fromPosition(
       TextPosition(offset: _search.text.length),
@@ -169,7 +176,12 @@ class _BranchInventoryPickerPageState
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => DeskScanTarget(
+        onScan: _onCode,
+        child: _buildBody(context),
+      );
+
+  Widget _buildBody(BuildContext context) {
     final showBarcode = ref.watch(warehouseSettingsProvider).barcode;
     final products = widget.products.where(_matches).toList();
     final categories = <Map<String, dynamic>>[];
@@ -290,7 +302,7 @@ class _BranchInventoryPickerPageState
                         color: AppColors.textTertiary,
                       ),
                       prefixIcon: const Icon(Icons.search_rounded, size: 20),
-                      suffixIcon: showBarcode
+                      suffixIcon: showBarcode && !deskHidesCameraScan
                           ? IconButton(
                               tooltip: l10n.translate('purScanBarcode'),
                               onPressed: _scan,

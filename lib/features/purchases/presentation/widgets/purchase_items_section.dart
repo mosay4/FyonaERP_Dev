@@ -27,6 +27,7 @@ import '../../../inventory/presentation/providers/inventory_providers.dart';
 import '../../../inventory/presentation/providers/warehouse_settings.dart';
 import 'purchase_payment_section.dart' show applyPurchaseInvoiceCurrency;
 import 'package:fyona_flutter/shared/widgets/fyona_text_field.dart';
+import '../../../../core/desktop/desk_barcode.dart';
 
 /// Products & services for a purchase invoice: search, barcode, quick-add.
 /// Same compact language as the sale items section.
@@ -559,7 +560,7 @@ class PurchaseItemsSection extends ConsumerWidget {
                     controller: barcodeCtrl,
                     decoration: InputDecoration(
                       labelText: l10n.translate('purBarcodeOpt'),
-                      suffixIcon: IconButton(
+                      suffixIcon: deskHidesCameraScan ? null : IconButton(
                         tooltip: l10n.translate('purScanWithCamera'),
                         onPressed: () async {
                           final scanned = await Navigator.of(ctx).push<String>(
@@ -736,7 +737,14 @@ class PurchaseItemsSection extends ConsumerWidget {
   }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context, WidgetRef ref) => DeskScanTarget(
+        // Computer + barcode scanner (owner 11-12): a scan adds the product
+        // to the purchase straight away (unknown codes still offer «create»).
+        onScan: (code) => _handleBarcode(context, ref, code),
+        child: _buildBody(context, ref),
+      );
+
+  Widget _buildBody(BuildContext context, WidgetRef ref) {
     final draft = ref.watch(purchaseDraftProvider);
     final l10n = AppLocalizations.of(context);
     return SaleSectionCard(

@@ -14,6 +14,7 @@ import '../../data/inventory_api.dart';
 import 'business_product_image.dart';
 import 'inventory_list_parts.dart';
 import 'package:fyona_flutter/shared/widgets/fyona_text_field.dart';
+import '../../../../core/desktop/desk_barcode.dart';
 
 /// One product chosen in the fast picker, with its resolved unit (if any).
 class PickedProduct {
@@ -328,7 +329,16 @@ class _MultiPickerSheetState extends State<_MultiPickerSheet> {
   bool _isSelected(String id) => _selected.containsKey(id);
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => DeskScanTarget(
+        onScan: (code) {
+          // A scan while the picker is open picks the product.
+          _barcodeCtrl.text = code;
+          return _scanOne();
+        },
+        child: _buildBody(context),
+      );
+
+  Widget _buildBody(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final bottom = MediaQuery.of(context).viewInsets.bottom;
     return PopScope(
@@ -380,7 +390,7 @@ class _MultiPickerSheetState extends State<_MultiPickerSheet> {
               decoration: InputDecoration(
                 hintText: l10n.translate('invSearchHint'),
                 prefixIcon: const Icon(Icons.search, size: 20),
-                suffixIcon: widget.showBarcode
+                suffixIcon: widget.showBarcode && !deskHidesCameraScan
                     ? IconButton(
                         tooltip: l10n.translate('invScanBarcode'),
                         icon: const Icon(Icons.qr_code_scanner),

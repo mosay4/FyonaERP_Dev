@@ -19,6 +19,7 @@ import '../../data/invoices_api.dart';
 import '../../../core_business/presentation/providers/local_commerce_navigation.dart';
 import '../../../core_business/presentation/widgets/business_operation_error.dart';
 import 'package:fyona_flutter/shared/widgets/fyona_refresh.dart';
+import '../../../../core/desktop/desk_barcode.dart';
 
 /// Unified Business «الفواتير» center: a buy/sell filter, search by invoice
 /// number / customer name / phone, and a precise date filter. No "new
@@ -172,7 +173,15 @@ class _InvoicesListPageState extends ConsumerState<InvoicesListPage> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => DeskScanTarget(
+        onScan: (code) {
+          final n = invoiceNumberFromQr(code);
+          return n.isEmpty ? null : _openScanned(n);
+        },
+        child: _buildBody(context),
+      );
+
+  Widget _buildBody(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final error = _error;
     ref.listen(invoicesApiProvider, (previous, next) {
