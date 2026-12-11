@@ -158,6 +158,8 @@ RolePersona getPersona(
 }
 
 const businessAllowedRoutes = <String>{
+  // Computer edition (owner 11-12): «اختصارات الكمبيوتر» from the side menu.
+  '/business/desktop-shortcuts',
   '/accounts', '/journal', '/trial-balance', '/profit-loss', '/balance-sheet',
   '/cheques',
   '/business/backup',
@@ -234,6 +236,7 @@ const personalAllowedRoutes = <String>{
 };
 
 const staffAllowedRoutes = <String>{
+  '/business/desktop-shortcuts',
   '/accounts', '/journal', '/trial-balance', '/profit-loss', '/balance-sheet',
   '/cheques',
   '/choose-usage',

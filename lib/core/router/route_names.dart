@@ -212,7 +212,7 @@ static const String subscription = '/subscription';
   static const String reminders = '/reminders';
   static const String profile = '/profile';
   /// Computer edition: keyboard shortcuts (owner 11-12).
-  static const String desktopShortcuts = '/profile/desktop-shortcuts';
+  static const String desktopShortcuts = '/business/desktop-shortcuts';
   static const String businessProfile = '/business/profile';
 
   /// Which profile to open for the current usage mode ('personal' vs
