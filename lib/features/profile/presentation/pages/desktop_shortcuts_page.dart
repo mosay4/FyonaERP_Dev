@@ -85,7 +85,9 @@ class DesktopShortcutsPage extends ConsumerWidget {
                           child: Text(l10n.translate('cancel')),
                         ),
                         FilledButton(
-                          style: FilledButton.styleFrom(backgroundColor: DeskColors.blood),
+                          style: FilledButton.styleFrom(
+            minimumSize: const Size(0, 44), // the app theme makes buttons full-width
+            backgroundColor: DeskColors.blood),
                           onPressed: () => Navigator.pop(ctx, true),
                           child: Text(l10n.translate('deskShortcutsReset')),
                         ),
@@ -503,7 +505,9 @@ class _RecordDialogState extends State<_RecordDialog> {
           child: Text(l10n.translate('cancel')),
         ),
         FilledButton(
-          style: FilledButton.styleFrom(backgroundColor: DeskColors.blood),
+          style: FilledButton.styleFrom(
+            minimumSize: const Size(0, 44), // the app theme makes buttons full-width
+            backgroundColor: DeskColors.blood),
           onPressed: _combo == null ? null : () => Navigator.pop(context, _combo),
           child: Text(l10n.translate('save')),
         ),

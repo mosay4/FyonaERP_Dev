@@ -319,6 +319,8 @@ class _TopBar extends StatelessWidget {
             icon: const Icon(Icons.logout_rounded, size: 18),
             label: Text(l10n.translate('logout'), style: const TextStyle(fontFamily: 'Cairo')),
             style: OutlinedButton.styleFrom(
+            minimumSize: const Size(0, 44), // the app theme makes buttons full-width
+            
               foregroundColor: AppColors.textSecondary,
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
             ),
@@ -616,6 +618,8 @@ class _GhostButton extends StatelessWidget {
         child: OutlinedButton(
           onPressed: onTap,
           style: OutlinedButton.styleFrom(
+            minimumSize: const Size(0, 44), // the app theme makes buttons full-width
+            
             foregroundColor: _Lux.gold,
             side: BorderSide(color: _Lux.gold.withAlpha(160)),
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
@@ -894,6 +898,8 @@ class _PaymentPanel extends ConsumerWidget {
               height: 50,
               child: FilledButton.icon(
                 style: FilledButton.styleFrom(
+            minimumSize: const Size(0, 44), // the app theme makes buttons full-width
+            
                   backgroundColor: _Lux.wine,
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                 ),

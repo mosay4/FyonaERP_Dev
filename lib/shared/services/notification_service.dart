@@ -206,6 +206,14 @@ class NotificationService {
     const initSettings = InitializationSettings(
       android: androidSettings,
       iOS: iosSettings,
+      // Computer edition (owner 11-12): the library refuses to start on
+      // Windows/Linux without their own settings.
+      windows: WindowsInitializationSettings(
+        appName: 'FYONA',
+        appUserModelId: 'FyonaCompany.Fyona.Desktop',
+        guid: 'c628bd96-c219-553e-936e-da01c3dc93a2',
+      ),
+      linux: LinuxInitializationSettings(defaultActionName: 'Open'),
     );
     await _plugin.initialize(
       settings: initSettings,

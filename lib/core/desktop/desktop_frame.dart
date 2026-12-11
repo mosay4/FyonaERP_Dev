@@ -1012,7 +1012,9 @@ class _CloseSessionDialog extends StatelessWidget {
           child: Text(l10n.translate('cancel'), style: const TextStyle(fontFamily: 'Cairo')),
         ),
         FilledButton(
-          style: FilledButton.styleFrom(backgroundColor: DeskColors.blood),
+          style: FilledButton.styleFrom(
+            minimumSize: const Size(0, 44), // the app theme makes buttons full-width
+            backgroundColor: DeskColors.blood),
           onPressed: () => Navigator.pop(context, true),
           child: Text(l10n.translate('deskCloseSessionOk'),
               style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.w700)),
