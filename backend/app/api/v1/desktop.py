@@ -150,3 +150,66 @@ async def desktop_subscribe(request: Request,
         logger.warning("desktop_request_admin_notify_failed", error=str(exc))
     logger.info("desktop_request_created", org_id=str(org.id), files=len(paths))
     return ok({"status": "pending"}, "تم إرسال طلب الاشتراك للمراجعة")
+
+
+# ── Card payment (Stripe) + automatic renewal (owner 11-12) ──
+
+@router.post("/stripe/checkout")
+async def desktop_stripe_checkout(request: Request,
+                                  user_id: UUID = Depends(get_current_user_uuid),
+                                  org_id: str = Depends(get_current_org_id),
+                                  db: AsyncSession = Depends(get_db)):
+    """A Stripe page for the computer plan at the admin price; the card is
+    saved for the yearly automatic renewal (same as the phones)."""
+    _require_computer(request)
+    org = await _own_org(db, org_id, user_id)
+    cfg = await desk.load_config(db)
+    if not cfg.get("enabled", True):
+        raise HTTPException(400, detail="بيع اشتراك الكمبيوتر متوقف حالياً من الإدارة")
+    from app.domain.services.desktop_stripe import DesktopStripe
+    from app.domain.services.payment_service import StripeNotConfiguredError
+    service = DesktopStripe(db)
+    try:
+        result = await service.create_checkout(await db.get(User, user_id), org, cfg)
+    except StripeNotConfiguredError:
+        raise HTTPException(400, detail="الدفع بالبطاقة متوقف حالياً")
+    except ValueError as exc:
+        raise HTTPException(400, detail=str(exc))
+    except Exception as exc:  # noqa: BLE001 - Stripe unreachable / refused
+        logger.warning("desktop_checkout_failed", org_id=str(org.id), error=str(exc))
+        raise HTTPException(502, detail="تعذّر فتح صفحة الدفع الآن، حاول بعد قليل")
+    return ok(result)
+
+
+@router.get("/stripe/payments/{payment_id}")
+async def desktop_stripe_payment(payment_id: str, request: Request,
+                                 user_id: UUID = Depends(get_current_user_uuid),
+                                 org_id: str = Depends(get_current_org_id),
+                                 db: AsyncSession = Depends(get_db)):
+    """The app watches its card payment; a paid one activates here when the
+    webhook has not arrived yet (one activation either way)."""
+    org = await _own_org(db, org_id, user_id)
+    from app.domain.services.desktop_stripe import DesktopStripe
+    try:
+        return ok(await DesktopStripe(db).payment_status(payment_id, org))
+    except LookupError as exc:
+        raise HTTPException(404, detail=str(exc))
+
+
+@router.get("/auto-renew")
+async def desktop_auto_renew(user_id: UUID = Depends(get_current_user_uuid),
+                             org_id: str = Depends(get_current_org_id),
+                             db: AsyncSession = Depends(get_db)):
+    org = await _own_org(db, org_id, user_id)
+    from app.domain.services.desktop_stripe import DesktopStripe
+    return ok({"enabled": bool(await DesktopStripe(db).auto_renew_state(org))})
+
+
+@router.delete("/auto-renew")
+async def desktop_auto_renew_stop(user_id: UUID = Depends(get_current_user_uuid),
+                                  org_id: str = Depends(get_current_org_id),
+                                  db: AsyncSession = Depends(get_db)):
+    org = await _own_org(db, org_id, user_id)
+    from app.domain.services.desktop_stripe import DesktopStripe
+    await DesktopStripe(db).stop_auto_renew(org)
+    return ok({"enabled": False}, "تم إيقاف التجديد التلقائي")

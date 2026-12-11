@@ -1072,6 +1072,11 @@ class PaymentService:
 
     async def _activate_subscription(self, session) -> None:
         meta = getattr(session, "metadata", {}) or {}
+        if (meta.get("fyona_kind") or "") == "desktop":
+            # The computer plan (owner 11-12): never a phone plan.
+            from app.domain.services.desktop_stripe import DesktopStripe
+            await DesktopStripe(self.db).activate_paid(session)
+            return
         org_id = meta.get("fyona_org_id")
         plan_id = meta.get("fyona_plan_id")
         plan_name = meta.get("fyona_plan_name") or ""
@@ -1709,6 +1714,10 @@ class PaymentService:
     async def _upsert_subscription(self, stripe_sub, status: str) -> None:
         sid = getattr(stripe_sub, "id", None)
         if not sid:
+            return
+        if ((getattr(stripe_sub, "metadata", None) or {}).get("fyona_kind") or "") == "desktop":
+            from app.domain.services.desktop_stripe import DesktopStripe
+            await DesktopStripe(self.db).subscription_changed(stripe_sub, status)
             return
         existing = await self.db.execute(select(StripeSubscription).where(StripeSubscription.stripe_subscription_id == sid))
         row = existing.scalar_one_or_none()
@@ -2462,6 +2471,10 @@ class PaymentService:
                 meta = getattr(live, "metadata", {}) or {}
         except Exception:
             pass
+        if (meta.get("fyona_kind") or "") == "desktop":
+            from app.domain.services.desktop_stripe import DesktopStripe
+            await DesktopStripe(self.db).renewal_paid(invoice, meta)
+            return
         org_id = meta.get("fyona_org_id")
         user_id = meta.get("fyona_user_id")
         plan_name = meta.get("fyona_plan_name") or (profile.plan_name if profile else "")
@@ -2582,6 +2595,11 @@ class PaymentService:
         sub_id = getattr(invoice, "subscription", None)
         if isinstance(sub_id, dict):
             sub_id = sub_id.get("id")
+        from app.domain.services.desktop_stripe import DesktopStripe
+        desk_meta = await DesktopStripe(self.db).subscription_meta(sub_id)
+        if (desk_meta.get("fyona_kind") or "") == "desktop":
+            await DesktopStripe(self.db).renewal_failed(invoice, desk_meta)
+            return
         if customer_id:
             res = await self.db.execute(
                 select(StripeSubscription).where(

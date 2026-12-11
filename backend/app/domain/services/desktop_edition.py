@@ -214,6 +214,33 @@ def paid_entry(org, now=None) -> Optional[dict]:
     return entry if end is not None and end > now else None
 
 
+def plan_entry(org) -> dict:
+    """The stored computer-plan entry, active or not ({} when none)."""
+    entry = _entries(org).get(PLAN_KEY)
+    return dict(entry) if isinstance(entry, dict) else {}
+
+
+def _set_plan_fields(org, **fields) -> None:
+    entries = _entries(org)
+    entry = dict(entries.get(PLAN_KEY) or {})
+    for key, value in fields.items():
+        if value is None:
+            entry.pop(key, None)
+        else:
+            entry[key] = value
+    entries[PLAN_KEY] = entry
+    org.section_subscriptions = entries
+
+
+def set_auto_renew(org, subscription_id: Optional[str]) -> None:
+    """The Stripe subscription that renews the computer plan by card."""
+    _set_plan_fields(org, stripe_subscription_id=subscription_id)
+
+
+def note_invoice(org, invoice_id: Optional[str]) -> None:
+    _set_plan_fields(org, last_invoice=invoice_id)
+
+
 def trial_entry(org, cfg: dict, now=None) -> Optional[dict]:
     """The running computer trial — only while the administration keeps the
     computer trial switched on (switching it off closes running trials, the
@@ -264,6 +291,12 @@ def activate(org, days: int, *, now=None, device_id: Optional[str] = None):
         value["device_id"] = str(device_id)[:64]
     elif current and current.get("device_id"):
         value["device_id"] = current["device_id"]
+    # The card renewal survives a renewal (or a lapse just before Stripe's
+    # renewal charge lands).
+    raw = plan_entry(org)
+    for key in ("stripe_subscription_id", "last_invoice"):
+        if raw.get(key):
+            value[key] = raw[key]
     entries[PLAN_KEY] = value
     # Only the computer key changes; the phone sections' projection fields
     # (subscription_plan/status/dates) stay exactly as they were.
