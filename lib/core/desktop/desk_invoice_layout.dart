@@ -29,7 +29,10 @@ class DeskInvoiceBody extends StatelessWidget {
     return FadeTransition(
       opacity: fresh,
       child: SlideTransition(
-        position: Tween(begin: const Offset(0, .02), end: Offset.zero).animate(fresh),
+        position: Tween(
+          begin: const Offset(0, .02),
+          end: Offset.zero,
+        ).animate(fresh),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -48,7 +51,11 @@ class DeskInvoiceBody extends StatelessWidget {
                 borderRadius: BorderRadius.circular(18),
                 border: Border.all(color: AppColors.border),
                 boxShadow: [
-                  BoxShadow(color: Colors.black.withAlpha(14), blurRadius: 24, offset: const Offset(0, 8)),
+                  BoxShadow(
+                    color: Colors.black.withAlpha(14),
+                    blurRadius: 24,
+                    offset: const Offset(0, 8),
+                  ),
                 ],
               ),
               clipBehavior: Clip.antiAlias,

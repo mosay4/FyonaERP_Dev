@@ -82,7 +82,9 @@ class DesktopMenuWidth extends StateNotifier<double> {
 }
 
 final desktopMenuWidthProvider =
-    StateNotifierProvider<DesktopMenuWidth, double>((ref) => DesktopMenuWidth());
+    StateNotifierProvider<DesktopMenuWidth, double>(
+      (ref) => DesktopMenuWidth(),
+    );
 
 /// The palette of the computer frame: deep blood-red / liver tones.
 abstract final class DeskColors {
@@ -157,7 +159,9 @@ class _DesktopFrameState extends ConsumerState<DesktopFrame> {
       case DesktopAction.closeSession:
         await _closeSession(ref.read(desktopSessionsProvider).activeId);
       case DesktopAction.nextSession:
-        final to = sessions.cycle(back: HardwareKeyboard.instance.isShiftPressed);
+        final to = sessions.cycle(
+          back: HardwareKeyboard.instance.isShiftPressed,
+        );
         if (to != null && mounted) context.go(to);
       case DesktopAction.home:
         _workspace(RouteNames.banks);
@@ -194,7 +198,9 @@ class _DesktopFrameState extends ConsumerState<DesktopFrame> {
     context.go(to);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      final now = GoRouter.of(context).routerDelegate.currentConfiguration.uri.toString();
+      final now = GoRouter.of(
+        context,
+      ).routerDelegate.currentConfiguration.uri.toString();
       if (Uri.parse(now).path != Uri.parse(to).path) {
         ref.read(desktopSessionsProvider.notifier).routeChanged(now);
       }
@@ -207,15 +213,21 @@ class _DesktopFrameState extends ConsumerState<DesktopFrame> {
       return;
     }
     final allowed = BusinessServicesGrid.allowedKeys(ref);
-    final key = kind == DesktopSessionKind.sale ? 'bizSaleInvoice' : 'bizPurchaseInvoice';
+    final key = kind == DesktopSessionKind.sale
+        ? 'bizSaleInvoice'
+        : 'bizPurchaseInvoice';
     if (!allowed.contains(key)) return;
     final to = ref.read(desktopSessionsProvider.notifier).open(kind);
     if (to == null) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text(AppLocalizations.of(context).translate('deskSessionsFull'),
-            style: const TextStyle(fontFamily: 'Cairo')),
-        behavior: SnackBarBehavior.floating,
-      ));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            AppLocalizations.of(context).translate('deskSessionsFull'),
+            style: const TextStyle(fontFamily: 'Cairo'),
+          ),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
       return;
     }
     HapticFeedback.selectionClick();
@@ -256,7 +268,10 @@ class _DesktopFrameState extends ConsumerState<DesktopFrame> {
       key,
       replace: true,
       onInvoice: (k) async => _openOrFocus(
-          k == 'bizSaleInvoice' ? DesktopSessionKind.sale : DesktopSessionKind.purchase),
+        k == 'bizSaleInvoice'
+            ? DesktopSessionKind.sale
+            : DesktopSessionKind.purchase,
+      ),
     );
   }
 
@@ -269,9 +284,16 @@ class _DesktopFrameState extends ConsumerState<DesktopFrame> {
     if (to != null && mounted) _goSession(to);
   }
 
-  Future<void> _tab(String route, String maintenanceKey, String labelKey) async {
-    if (await blockIfMaintenance(context, maintenanceKey,
-        label: AppLocalizations.of(context).translate(labelKey))) {
+  Future<void> _tab(
+    String route,
+    String maintenanceKey,
+    String labelKey,
+  ) async {
+    if (await blockIfMaintenance(
+      context,
+      maintenanceKey,
+      label: AppLocalizations.of(context).translate(labelKey),
+    )) {
       return;
     }
     if (mounted) _workspace(route);
@@ -284,7 +306,8 @@ class _DesktopFrameState extends ConsumerState<DesktopFrame> {
       _reported = location;
       // After this frame: the session bar is a listener of the same state.
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) ref.read(desktopSessionsProvider.notifier).routeChanged(location);
+        if (mounted)
+          ref.read(desktopSessionsProvider.notifier).routeChanged(location);
       });
     }
     final width = ref.watch(desktopMenuWidthProvider);
@@ -306,7 +329,9 @@ class _DesktopFrameState extends ConsumerState<DesktopFrame> {
               _SessionBar(
                 state: sessions,
                 onSelect: (id) {
-                  final to = ref.read(desktopSessionsProvider.notifier).activate(id);
+                  final to = ref
+                      .read(desktopSessionsProvider.notifier)
+                      .activate(id);
                   if (to != null) _goSession(to);
                 },
                 onClose: _closeSession,
@@ -336,7 +361,11 @@ class _DesktopFrameState extends ConsumerState<DesktopFrame> {
 /// their content (the phone theme stretches them to the full width) and the
 /// page keeps a readable width in the middle of large screens.
 class DeskContentFrame extends StatelessWidget {
-  const DeskContentFrame({super.key, required this.child, this.fullWidth = false});
+  const DeskContentFrame({
+    super.key,
+    required this.child,
+    this.fullWidth = false,
+  });
 
   final Widget child;
 
@@ -345,36 +374,50 @@ class DeskContentFrame extends StatelessWidget {
 
   static const double maxWidth = 1180;
 
-  static ButtonStyle _size(ButtonStyle? s) => (s ?? const ButtonStyle()).copyWith(
+  static ButtonStyle _size(ButtonStyle? s) =>
+      (s ?? const ButtonStyle()).copyWith(
         minimumSize: const WidgetStatePropertyAll(Size(64, 44)),
-        padding: const WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 20, vertical: 10)),
+        padding: const WidgetStatePropertyAll(
+          EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+        ),
         textStyle: WidgetStatePropertyAll(
-          (s?.textStyle?.resolve(const {}) ?? const TextStyle(fontFamily: 'Cairo'))
+          (s?.textStyle?.resolve(const {}) ??
+                  const TextStyle(fontFamily: 'Cairo'))
               .copyWith(fontSize: 14.5),
         ),
       );
 
   static ThemeData theme(ThemeData t) => t.copyWith(
-        elevatedButtonTheme: ElevatedButtonThemeData(style: _size(t.elevatedButtonTheme.style)),
-        filledButtonTheme: FilledButtonThemeData(style: _size(t.filledButtonTheme.style)),
-        outlinedButtonTheme: OutlinedButtonThemeData(style: _size(t.outlinedButtonTheme.style)),
-        // Sheets keep a panel's width on a wide screen.
-        bottomSheetTheme: t.bottomSheetTheme.copyWith(
-          constraints: const BoxConstraints(maxWidth: 600),
-        ),
-      );
+    elevatedButtonTheme: ElevatedButtonThemeData(
+      style: _size(t.elevatedButtonTheme.style),
+    ),
+    filledButtonTheme: FilledButtonThemeData(
+      style: _size(t.filledButtonTheme.style),
+    ),
+    outlinedButtonTheme: OutlinedButtonThemeData(
+      style: _size(t.outlinedButtonTheme.style),
+    ),
+    // Sheets keep a panel's width on a wide screen.
+    bottomSheetTheme: t.bottomSheetTheme.copyWith(
+      constraints: const BoxConstraints(maxWidth: 600),
+    ),
+  );
 
   @override
   Widget build(BuildContext context) {
     final themed = Theme(data: theme(Theme.of(context)), child: child);
     if (fullWidth) return themed;
-    return LayoutBuilder(builder: (context, box) {
-      if (box.maxWidth <= maxWidth + 40) return themed;
-      return ColoredBox(
-        color: Theme.of(context).scaffoldBackgroundColor,
-        child: Center(child: SizedBox(width: maxWidth, child: themed)),
-      );
-    });
+    return LayoutBuilder(
+      builder: (context, box) {
+        if (box.maxWidth <= maxWidth + 40) return themed;
+        return ColoredBox(
+          color: Theme.of(context).scaffoldBackgroundColor,
+          child: Center(
+            child: SizedBox(width: maxWidth, child: themed),
+          ),
+        );
+      },
+    );
   }
 }
 
@@ -403,7 +446,12 @@ class _SideMenu extends ConsumerWidget {
   final DesktopSession activeSession;
   final VoidCallback onHome;
   final Future<void> Function(String key) onService;
-  final Future<void> Function(String route, String maintenanceKey, String labelKey) onTab;
+  final Future<void> Function(
+    String route,
+    String maintenanceKey,
+    String labelKey,
+  )
+  onTab;
   final VoidCallback onShortcuts;
 
   static const _routes = {
@@ -422,8 +470,10 @@ class _SideMenu extends ConsumerWidget {
   };
 
   bool _isActive(String key) {
-    if (key == 'bizSaleInvoice') return activeSession.kind == DesktopSessionKind.sale;
-    if (key == 'bizPurchaseInvoice') return activeSession.kind == DesktopSessionKind.purchase;
+    if (key == 'bizSaleInvoice')
+      return activeSession.kind == DesktopSessionKind.sale;
+    if (key == 'bizPurchaseInvoice')
+      return activeSession.kind == DesktopSessionKind.purchase;
     if (activeSession.isInvoice) return false;
     final r = _routes[key];
     return r != null && location.startsWith(r);
@@ -435,12 +485,30 @@ class _SideMenu extends ConsumerWidget {
     final compact = width < DesktopMenuWidth.kCompact;
     final services = BusinessServicesGrid.allowedKeys(ref);
     final tabs = <(_MenuEntry, bool)>[
-      (const _MenuEntry('bizBanks', '/banks', icon: Icons.account_balance_outlined),
-          ref.watch(employeeCanProvider('banks'))),
-      (const _MenuEntry('bizDebts', RouteNames.debts, icon: Icons.monetization_on_outlined),
-          ref.watch(businessVisibleProvider('debts'))),
-      (const _MenuEntry('bizReports', RouteNames.reports, icon: Icons.assessment_outlined),
-          ref.watch(employeeAnyReportProvider)),
+      (
+        const _MenuEntry(
+          'bizBanks',
+          '/banks',
+          icon: Icons.account_balance_outlined,
+        ),
+        ref.watch(employeeCanProvider('banks')),
+      ),
+      (
+        const _MenuEntry(
+          'bizDebts',
+          RouteNames.debts,
+          icon: Icons.monetization_on_outlined,
+        ),
+        ref.watch(businessVisibleProvider('debts')),
+      ),
+      (
+        const _MenuEntry(
+          'bizReports',
+          RouteNames.reports,
+          icon: Icons.assessment_outlined,
+        ),
+        ref.watch(employeeAnyReportProvider),
+      ),
     ];
     final user = ref.watch(currentUserProvider);
     final isRtl = Directionality.of(context) == TextDirection.rtl;
@@ -451,15 +519,14 @@ class _SideMenu extends ConsumerWidget {
       required bool active,
       required VoidCallback onTap,
       String? hint,
-    }) =>
-        _GlassMenuButton(
-          label: label,
-          icon: icon,
-          active: active,
-          compact: compact,
-          tooltip: hint,
-          onTap: onTap,
-        );
+    }) => _GlassMenuButton(
+      label: label,
+      icon: icon,
+      active: active,
+      compact: compact,
+      tooltip: hint,
+      onTap: onTap,
+    );
 
     final menu = Container(
       width: width,
@@ -467,15 +534,28 @@ class _SideMenu extends ConsumerWidget {
         gradient: LinearGradient(
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
-          colors: [DeskColors.garnet, DeskColors.blood, DeskColors.liver, DeskColors.ink],
+          colors: [
+            DeskColors.garnet,
+            DeskColors.blood,
+            DeskColors.liver,
+            DeskColors.ink,
+          ],
           stops: [0, 0.35, 0.75, 1],
         ),
       ),
       child: Stack(
         children: [
           // Soft light blooms under the glass (what the blur bends).
-          const Positioned(top: -60, left: -40, child: _Bloom(size: 220, alpha: 70)),
-          const Positioned(bottom: 120, right: -70, child: _Bloom(size: 240, alpha: 46)),
+          const Positioned(
+            top: -60,
+            left: -40,
+            child: _Bloom(size: 220, alpha: 70),
+          ),
+          const Positioned(
+            bottom: 120,
+            right: -70,
+            child: _Bloom(size: 240, alpha: 46),
+          ),
           Column(
             children: [
               _MenuBrand(compact: compact, name: user?.fullName),
@@ -485,21 +565,38 @@ class _SideMenu extends ConsumerWidget {
                   child: ListView(
                     padding: const EdgeInsets.fromLTRB(10, 6, 10, 10),
                     children: [
-                      _MenuSection(label: l10n.translate('deskMenuWork'), compact: compact),
+                      _MenuSection(
+                        label: l10n.translate('deskMenuWork'),
+                        compact: compact,
+                      ),
                       for (final key in services)
                         item(
                           label: l10n.translate(key),
-                          icon: BusinessServicesGrid.glyph(context, key, size: 21, color: Colors.white),
+                          icon: BusinessServicesGrid.glyph(
+                            context,
+                            key,
+                            size: 21,
+                            color: Colors.white,
+                          ),
                           active: _isActive(key),
                           onTap: () => onService(key),
                         ),
-                      _MenuSection(label: l10n.translate('deskMenuMoney'), compact: compact),
+                      _MenuSection(
+                        label: l10n.translate('deskMenuMoney'),
+                        compact: compact,
+                      ),
                       for (final (entry, visible) in tabs)
                         if (visible)
                           item(
                             label: l10n.translate(entry.key),
-                            icon: Icon(entry.icon, size: 21, color: Colors.white),
-                            active: !activeSession.isInvoice && location.startsWith(entry.route!),
+                            icon: Icon(
+                              entry.icon,
+                              size: 21,
+                              color: Colors.white,
+                            ),
+                            active:
+                                !activeSession.isInvoice &&
+                                location.startsWith(entry.route!),
                             onTap: () => onTab(
                               entry.route!,
                               'business/${entry.route!.replaceFirst('/', '')}',
@@ -514,7 +611,11 @@ class _SideMenu extends ConsumerWidget {
                 padding: const EdgeInsets.fromLTRB(10, 0, 10, 12),
                 child: item(
                   label: l10n.translate('deskShortcutsTitle'),
-                  icon: const Icon(Icons.keyboard_alt_outlined, size: 21, color: Colors.white),
+                  icon: const Icon(
+                    Icons.keyboard_alt_outlined,
+                    size: 21,
+                    color: Colors.white,
+                  ),
                   active: location == RouteNames.desktopShortcuts,
                   onTap: onShortcuts,
                 ),
@@ -716,8 +817,8 @@ class _GlassMenuButtonState extends State<_GlassMenuButton> {
           colors: active
               ? [Colors.white.withAlpha(70), Colors.white.withAlpha(26)]
               : _hover
-                  ? [Colors.white.withAlpha(46), Colors.white.withAlpha(14)]
-                  : [Colors.white.withAlpha(14), Colors.white.withAlpha(4)],
+              ? [Colors.white.withAlpha(46), Colors.white.withAlpha(14)]
+              : [Colors.white.withAlpha(14), Colors.white.withAlpha(4)],
         ),
         border: Border.all(
           color: active
@@ -728,7 +829,8 @@ class _GlassMenuButtonState extends State<_GlassMenuButton> {
         boxShadow: lit
             ? [
                 BoxShadow(
-                  color: (active ? DeskColors.champagne : Colors.black).withAlpha(active ? 40 : 60),
+                  color: (active ? DeskColors.champagne : Colors.black)
+                      .withAlpha(active ? 40 : 60),
                   blurRadius: active ? 18 : 14,
                   offset: const Offset(0, 6),
                 ),
@@ -736,7 +838,9 @@ class _GlassMenuButtonState extends State<_GlassMenuButton> {
             : const [],
       ),
       child: Row(
-        mainAxisAlignment: widget.compact ? MainAxisAlignment.center : MainAxisAlignment.start,
+        mainAxisAlignment: widget.compact
+            ? MainAxisAlignment.center
+            : MainAxisAlignment.start,
         children: [
           AnimatedSlide(
             duration: const Duration(milliseconds: 180),
@@ -804,9 +908,16 @@ class _GlassMenuButtonState extends State<_GlassMenuButton> {
       ),
     );
     if (widget.compact) {
-      button = Tooltip(message: widget.label, waitDuration: const Duration(milliseconds: 300), child: button);
+      button = Tooltip(
+        message: widget.label,
+        waitDuration: const Duration(milliseconds: 300),
+        child: button,
+      );
     }
-    return Padding(padding: const EdgeInsets.symmetric(vertical: 3), child: button);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: button,
+    );
   }
 }
 
@@ -817,24 +928,30 @@ class _Bloom extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => IgnorePointer(
-        child: Container(
-          width: size,
-          height: size,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            gradient: RadialGradient(
-              colors: [const Color(0xFFFF5A72).withAlpha(alpha), Colors.transparent],
-            ),
-          ),
+    child: Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        gradient: RadialGradient(
+          colors: [
+            const Color(0xFFFF5A72).withAlpha(alpha),
+            Colors.transparent,
+          ],
         ),
-      );
+      ),
+    ),
+  );
 }
 
 class _NoGlow extends ScrollBehavior {
   const _NoGlow();
   @override
-  Widget buildOverscrollIndicator(BuildContext context, Widget child, ScrollableDetails details) =>
-      child;
+  Widget buildOverscrollIndicator(
+    BuildContext context,
+    Widget child,
+    ScrollableDetails details,
+  ) => child;
 }
 
 // ─────────────────────────── Sessions bar ───────────────────────────
@@ -865,7 +982,9 @@ class _SessionBar extends ConsumerWidget {
       decoration: BoxDecoration(
         color: dark ? const Color(0xFF16171B) : const Color(0xFFF7F4F5),
         border: Border(
-          bottom: BorderSide(color: dark ? Colors.white.withAlpha(18) : const Color(0xFFE6DDE0)),
+          bottom: BorderSide(
+            color: dark ? Colors.white.withAlpha(18) : const Color(0xFFE6DDE0),
+          ),
         ),
       ),
       child: Row(
@@ -879,13 +998,21 @@ class _SessionBar extends ConsumerWidget {
                   _SessionTab(
                     session: s,
                     active: s.id == state.activeId,
-                    hasData: ref.read(desktopSessionsProvider.notifier).hasData(s.id),
+                    hasData: ref
+                        .read(desktopSessionsProvider.notifier)
+                        .hasData(s.id),
                     label: switch (s.kind) {
-                      DesktopSessionKind.workspace => l10n.translate('deskSessionWorkspace'),
-                      DesktopSessionKind.sale =>
-                        l10n.translate('deskSessionSale', params: {'n': s.number}),
-                      DesktopSessionKind.purchase =>
-                        l10n.translate('deskSessionPurchase', params: {'n': s.number}),
+                      DesktopSessionKind.workspace => l10n.translate(
+                        'deskSessionWorkspace',
+                      ),
+                      DesktopSessionKind.sale => l10n.translate(
+                        'deskSessionSale',
+                        params: {'n': s.number},
+                      ),
+                      DesktopSessionKind.purchase => l10n.translate(
+                        'deskSessionPurchase',
+                        params: {'n': s.number},
+                      ),
                     },
                     onTap: () => onSelect(s.id),
                     onClose: s.isInvoice ? () => onClose(s.id) : null,
@@ -897,21 +1024,35 @@ class _SessionBar extends ConsumerWidget {
           PopupMenuButton<DesktopSessionKind>(
             tooltip: l10n.translate('deskSessionNew'),
             position: PopupMenuPosition.under,
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(14),
+            ),
             onSelected: onNew,
             itemBuilder: (_) => [
               PopupMenuItem(
                 value: DesktopSessionKind.sale,
                 child: _NewItem(
-                  icon: BusinessServicesGrid.glyph(context, 'bizSaleInvoice', size: 20),
-                  label: l10n.translate('deskNewSale') + hint(DesktopAction.newSale),
+                  icon: BusinessServicesGrid.glyph(
+                    context,
+                    'bizSaleInvoice',
+                    size: 20,
+                  ),
+                  label:
+                      l10n.translate('deskNewSale') +
+                      hint(DesktopAction.newSale),
                 ),
               ),
               PopupMenuItem(
                 value: DesktopSessionKind.purchase,
                 child: _NewItem(
-                  icon: BusinessServicesGrid.glyph(context, 'bizPurchaseInvoice', size: 20),
-                  label: l10n.translate('deskNewPurchase') + hint(DesktopAction.newPurchase),
+                  icon: BusinessServicesGrid.glyph(
+                    context,
+                    'bizPurchaseInvoice',
+                    size: 20,
+                  ),
+                  label:
+                      l10n.translate('deskNewPurchase') +
+                      hint(DesktopAction.newPurchase),
                 ),
               ),
             ],
@@ -919,13 +1060,23 @@ class _SessionBar extends ConsumerWidget {
               width: 34,
               height: 34,
               decoration: BoxDecoration(
-                gradient: const LinearGradient(colors: [DeskColors.garnet, DeskColors.blood]),
+                gradient: const LinearGradient(
+                  colors: [DeskColors.garnet, DeskColors.blood],
+                ),
                 borderRadius: BorderRadius.circular(11),
                 boxShadow: [
-                  BoxShadow(color: DeskColors.blood.withAlpha(70), blurRadius: 10, offset: const Offset(0, 3)),
+                  BoxShadow(
+                    color: DeskColors.blood.withAlpha(70),
+                    blurRadius: 10,
+                    offset: const Offset(0, 3),
+                  ),
                 ],
               ),
-              child: const Icon(Icons.add_rounded, color: Colors.white, size: 21),
+              child: const Icon(
+                Icons.add_rounded,
+                color: Colors.white,
+                size: 21,
+              ),
             ),
           ),
         ],
@@ -941,13 +1092,19 @@ class _NewItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          icon,
-          const SizedBox(width: 10),
-          Text(label, style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.w600)),
-        ],
-      );
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      icon,
+      const SizedBox(width: 10),
+      Text(
+        label,
+        style: const TextStyle(
+          fontFamily: 'Cairo',
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+    ],
+  );
 }
 
 class _SessionTab extends StatefulWidget {
@@ -978,12 +1135,26 @@ class _SessionTabState extends State<_SessionTab> {
   Widget build(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
     final active = widget.active;
-    final fg = active ? Colors.white : (dark ? Colors.white70 : const Color(0xFF4A2B31));
+    final fg = active
+        ? Colors.white
+        : (dark ? Colors.white70 : const Color(0xFF4A2B31));
     final icon = switch (widget.session.kind) {
-      DesktopSessionKind.workspace => const Icon(Icons.dashboard_rounded, size: 16),
-      DesktopSessionKind.sale => BusinessServicesGrid.glyph(context, 'bizSaleInvoice', size: 16, color: fg),
-      DesktopSessionKind.purchase =>
-        BusinessServicesGrid.glyph(context, 'bizPurchaseInvoice', size: 16, color: fg),
+      DesktopSessionKind.workspace => const Icon(
+        Icons.dashboard_rounded,
+        size: 16,
+      ),
+      DesktopSessionKind.sale => BusinessServicesGrid.glyph(
+        context,
+        'bizSaleInvoice',
+        size: 16,
+        color: fg,
+      ),
+      DesktopSessionKind.purchase => BusinessServicesGrid.glyph(
+        context,
+        'bizPurchaseInvoice',
+        size: 16,
+        color: fg,
+      ),
     };
     return Padding(
       padding: const EdgeInsetsDirectional.only(end: 6),
@@ -993,33 +1164,50 @@ class _SessionTabState extends State<_SessionTab> {
         onExit: (_) => setState(() => _hover = false),
         child: GestureDetector(
           onTap: widget.onTap,
-          onTertiaryTapUp: widget.onClose == null ? null : (_) => widget.onClose!(),
+          onTertiaryTapUp: widget.onClose == null
+              ? null
+              : (_) => widget.onClose!(),
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 160),
             padding: const EdgeInsetsDirectional.fromSTEB(12, 0, 6, 0),
             decoration: BoxDecoration(
               gradient: active
-                  ? const LinearGradient(colors: [DeskColors.garnet, DeskColors.blood])
+                  ? const LinearGradient(
+                      colors: [DeskColors.garnet, DeskColors.blood],
+                    )
                   : null,
               color: active
                   ? null
                   : (_hover
-                      ? (dark ? Colors.white.withAlpha(22) : const Color(0xFFEDE3E6))
-                      : (dark ? Colors.white.withAlpha(8) : Colors.white)),
+                        ? (dark
+                              ? Colors.white.withAlpha(22)
+                              : const Color(0xFFEDE3E6))
+                        : (dark ? Colors.white.withAlpha(8) : Colors.white)),
               borderRadius: BorderRadius.circular(10),
               border: Border.all(
                 color: active
                     ? Colors.transparent
-                    : (dark ? Colors.white.withAlpha(20) : const Color(0xFFE3D6DA)),
+                    : (dark
+                          ? Colors.white.withAlpha(20)
+                          : const Color(0xFFE3D6DA)),
               ),
               boxShadow: active
-                  ? [BoxShadow(color: DeskColors.blood.withAlpha(60), blurRadius: 10, offset: const Offset(0, 3))]
+                  ? [
+                      BoxShadow(
+                        color: DeskColors.blood.withAlpha(60),
+                        blurRadius: 10,
+                        offset: const Offset(0, 3),
+                      ),
+                    ]
                   : const [],
             ),
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                IconTheme(data: IconThemeData(color: fg), child: icon),
+                IconTheme(
+                  data: IconThemeData(color: fg),
+                  child: icon,
+                ),
                 const SizedBox(width: 7),
                 Text(
                   widget.label,
@@ -1048,7 +1236,11 @@ class _SessionTabState extends State<_SessionTab> {
                     onTap: widget.onClose,
                     child: Padding(
                       padding: const EdgeInsets.all(3),
-                      child: Icon(Icons.close_rounded, size: 14, color: fg.withAlpha(200)),
+                      child: Icon(
+                        Icons.close_rounded,
+                        size: 14,
+                        color: fg.withAlpha(200),
+                      ),
                     ),
                   ),
                 ] else
@@ -1068,22 +1260,41 @@ class _CloseSessionDialog extends StatelessWidget {
     final l10n = AppLocalizations.of(context);
     return AlertDialog(
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-      title: Text(l10n.translate('deskCloseSessionTitle'),
-          style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.w800)),
-      content: Text(l10n.translate('deskCloseSessionBody'),
-          style: const TextStyle(fontFamily: 'Cairo')),
+      title: Text(
+        l10n.translate('deskCloseSessionTitle'),
+        style: const TextStyle(
+          fontFamily: 'Cairo',
+          fontWeight: FontWeight.w800,
+        ),
+      ),
+      content: Text(
+        l10n.translate('deskCloseSessionBody'),
+        style: const TextStyle(fontFamily: 'Cairo'),
+      ),
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context, false),
-          child: Text(l10n.translate('cancel'), style: const TextStyle(fontFamily: 'Cairo')),
+          child: Text(
+            l10n.translate('cancel'),
+            style: const TextStyle(fontFamily: 'Cairo'),
+          ),
         ),
         FilledButton(
           style: FilledButton.styleFrom(
-            minimumSize: const Size(0, 44), // the app theme makes buttons full-width
-            backgroundColor: DeskColors.blood),
+            minimumSize: const Size(
+              0,
+              44,
+            ), // the app theme makes buttons full-width
+            backgroundColor: DeskColors.blood,
+          ),
           onPressed: () => Navigator.pop(context, true),
-          child: Text(l10n.translate('deskCloseSessionOk'),
-              style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.w700)),
+          child: Text(
+            l10n.translate('deskCloseSessionOk'),
+            style: const TextStyle(
+              fontFamily: 'Cairo',
+              fontWeight: FontWeight.w700,
+            ),
+          ),
         ),
       ],
     );

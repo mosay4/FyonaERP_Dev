@@ -43,12 +43,20 @@ void main() {
     test('each sale session keeps its own customer', () {
       expect(n.open(DesktopSessionKind.sale), RouteNames.salesAdd);
       final first = c.read(desktopSessionsProvider).activeId;
-      c.read(saleDraftProvider.notifier).setCustomer(SaleCustomer(id: 'c1', name: 'Ali'));
+      c
+          .read(saleDraftProvider.notifier)
+          .setCustomer(SaleCustomer(id: 'c1', name: 'Ali'));
 
       n.open(DesktopSessionKind.sale);
       final second = c.read(desktopSessionsProvider).activeId;
-      expect(c.read(saleDraftProvider).customer, isNull, reason: 'a new session is empty');
-      c.read(saleDraftProvider.notifier).setCustomer(SaleCustomer(id: 'c2', name: 'Sara'));
+      expect(
+        c.read(saleDraftProvider).customer,
+        isNull,
+        reason: 'a new session is empty',
+      );
+      c
+          .read(saleDraftProvider.notifier)
+          .setCustomer(SaleCustomer(id: 'c2', name: 'Sara'));
 
       n.activate(first);
       expect(c.read(saleDraftProvider).customer?.id, 'c1');
@@ -62,9 +70,12 @@ void main() {
 
     test('purchase and sale drafts never mix', () {
       n.open(DesktopSessionKind.sale);
-      c.read(saleDraftProvider.notifier).setCustomer(SaleCustomer(id: 'c1', name: 'Ali'));
+      c
+          .read(saleDraftProvider.notifier)
+          .setCustomer(SaleCustomer(id: 'c1', name: 'Ali'));
       n.open(DesktopSessionKind.purchase);
-      c.read(purchaseDraftProvider.notifier)
+      c
+          .read(purchaseDraftProvider.notifier)
           .setSupplier(const PurchaseSupplier(id: 's1', name: 'Supplier'));
       final sale = c.read(desktopSessionsProvider).sessions[1].id;
       n.activate(sale);
@@ -99,7 +110,10 @@ void main() {
       n.open(DesktopSessionKind.sale);
       final id = c.read(desktopSessionsProvider).activeId;
       n.showWorkspace(RouteNames.customers);
-      expect(c.read(desktopSessionsProvider).active.location, RouteNames.customers);
+      expect(
+        c.read(desktopSessionsProvider).active.location,
+        RouteNames.customers,
+      );
       n.openOrFocus(DesktopSessionKind.sale);
       expect(c.read(desktopSessionsProvider).activeId, id);
       expect(c.read(desktopSessionsProvider).sessions, hasLength(2));
@@ -118,9 +132,14 @@ void main() {
       final combos = kDesktopDefaultShortcuts.values.toList();
       expect(combos.toSet(), hasLength(combos.length));
       expect(combos.every((k) => k.usable), isTrue);
-      expect(kDesktopShortcutGroups.values.expand((g) => g).toSet(),
-          DesktopAction.values.toSet());
-      expect(kDesktopDefaultShortcuts[DesktopAction.newSale]!.label, 'Ctrl + N');
+      expect(
+        kDesktopShortcutGroups.values.expand((g) => g).toSet(),
+        DesktopAction.values.toSet(),
+      );
+      expect(
+        kDesktopDefaultShortcuts[DesktopAction.newSale]!.label,
+        'Ctrl + N',
+      );
     });
 
     test('binding a used combination swaps the two', () {
@@ -130,8 +149,15 @@ void main() {
       n.bind(DesktopAction.newSale, home);
       expect(n.state.keys[DesktopAction.newSale], home);
       expect(n.state.keys[DesktopAction.home], oldSale);
-      n.bind(DesktopAction.home, const DesktopKeys(LogicalKeyboardKey.keyQ, ctrl: false));
-      expect(n.state.keys[DesktopAction.home], oldSale, reason: 'a key alone is refused');
+      n.bind(
+        DesktopAction.home,
+        const DesktopKeys(LogicalKeyboardKey.keyQ, ctrl: false),
+      );
+      expect(
+        n.state.keys[DesktopAction.home],
+        oldSale,
+        reason: 'a key alone is refused',
+      );
     });
 
     test('switches turn one or all off', () {
@@ -147,7 +173,10 @@ void main() {
 
     test('saved settings survive a restart', () async {
       final n = DesktopShortcutsNotifier();
-      n.bind(DesktopAction.reports, const DesktopKeys(LogicalKeyboardKey.keyY, alt: true, ctrl: false));
+      n.bind(
+        DesktopAction.reports,
+        const DesktopKeys(LogicalKeyboardKey.keyY, alt: true, ctrl: false),
+      );
       n.setOn(DesktopAction.debts, false);
       await Future<void>.delayed(const Duration(milliseconds: 20));
       final again = DesktopShortcutsNotifier();

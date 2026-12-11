@@ -22,24 +22,31 @@ void main() {
     expect(DeviceKeyIdentity.cachedDeviceId, id);
   });
 
-  test('public key is a P-256 SubjectPublicKeyInfo, signature is DER', () async {
-    final k = DesktopDeviceKeyIdentity();
-    final der = base64.decode(await k.publicKey());
-    expect(der.length, 91);
-    expect(der.sublist(0, 2), [0x30, 0x59]);
-    expect(der[26], 0x04); // uncompressed point
-    final sig = base64.decode(await k.signProof(nonce: 'n1', purpose: 'login'));
-    expect(sig.first, 0x30);
-    expect(sig[1], sig.length - 2);
-    final out = Platform.environment['FYONA_DESKTOP_PROOF_OUT'];
-    if (out != null) {
-      File(out).writeAsStringSync(jsonEncode({
-        'pk': await k.publicKey(),
-        'id': await k.deviceId(),
-        'sig': base64.encode(sig),
-      }));
-    }
-  });
+  test(
+    'public key is a P-256 SubjectPublicKeyInfo, signature is DER',
+    () async {
+      final k = DesktopDeviceKeyIdentity();
+      final der = base64.decode(await k.publicKey());
+      expect(der.length, 91);
+      expect(der.sublist(0, 2), [0x30, 0x59]);
+      expect(der[26], 0x04); // uncompressed point
+      final sig = base64.decode(
+        await k.signProof(nonce: 'n1', purpose: 'login'),
+      );
+      expect(sig.first, 0x30);
+      expect(sig[1], sig.length - 2);
+      final out = Platform.environment['FYONA_DESKTOP_PROOF_OUT'];
+      if (out != null) {
+        File(out).writeAsStringSync(
+          jsonEncode({
+            'pk': await k.publicKey(),
+            'id': await k.deviceId(),
+            'sig': base64.encode(sig),
+          }),
+        );
+      }
+    },
+  );
 
   test('computer descriptor names the operating system', () async {
     final d = await DesktopDeviceKeyIdentity().descriptor();
@@ -49,7 +56,10 @@ void main() {
   });
 
   test('der integers keep a leading zero for high bits', () {
-    final der = DesktopDeviceKeyIdentity.derSignature(BigInt.from(0x80), BigInt.one);
+    final der = DesktopDeviceKeyIdentity.derSignature(
+      BigInt.from(0x80),
+      BigInt.one,
+    );
     expect(der, [0x30, 7, 0x02, 2, 0x00, 0x80, 0x02, 1, 0x01]);
   });
 }

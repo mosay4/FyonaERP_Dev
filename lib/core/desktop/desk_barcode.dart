@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'desk_serial_scanner.dart';
 import 'desktop_edition.dart';
 
 /// A USB / Bluetooth barcode scanner on the computer (owner 11-12).
@@ -32,11 +33,52 @@ class DeskBarcode {
   static final _buf = StringBuffer();
   static int? _lastMs;
 
+  static DeskSerialScanners? _serial;
+
   /// Listens once (re-attached if the keyboard's handlers were reset).
+  /// On Windows the COM-port scanners (Virtual COM, RS-232, Bluetooth SPP)
+  /// are watched too.
   static void _ensureInstalled() {
     HardwareKeyboard.instance
       ..removeHandler(_onKey)
       ..addHandler(_onKey);
+    if (_serial == null && deskSerialAvailable) {
+      _serial = DeskSerialScanners(
+        WindowsSerialBackend(),
+        (code, port) => submit(code, source: port),
+      )..start();
+    }
+  }
+
+  /// The clock [submit] uses (tests replace it).
+  @visibleForTesting
+  static int Function() clockMs = _realMs;
+  static int _realMs() => _clock.elapsedMilliseconds;
+
+  static String? _lastCode;
+  static String? _lastSource;
+  static int _lastAt = -100000;
+
+  /// One code read by any scanner (keyboard-type or COM port) → the screen
+  /// on top. The same code twice from two channels of one device (some
+  /// send both) or an echo a few ms later counts once; a real second scan
+  /// (scanners need ≥ 150 ms between reads) always counts. Returns whether
+  /// a screen took it.
+  static bool submit(String raw, {String source = 'keyboard'}) {
+    final code = deskCleanScan(raw);
+    if (code.length < minLength) return false;
+    final now = clockMs();
+    final dt = now - _lastAt;
+    if (code == _lastCode && ((source != _lastSource && dt < 120) || dt < 30)) {
+      return true;
+    }
+    final target = _current();
+    if (target == null) return false;
+    _lastCode = code;
+    _lastSource = source;
+    _lastAt = now;
+    target._deliver(code);
+    return true;
   }
 
   /// For tests: forget any half-read burst.
@@ -44,6 +86,14 @@ class DeskBarcode {
   static void reset() {
     _buf.clear();
     _lastMs = null;
+  }
+
+  /// For tests: forget the last delivered code too.
+  @visibleForTesting
+  static void resetAll() {
+    reset();
+    _lastCode = _lastSource = null;
+    _lastAt = -100000;
   }
 
   static bool _onKey(KeyEvent e) {
@@ -59,13 +109,13 @@ class DeskBarcode {
     if (key == LogicalKeyboardKey.enter ||
         key == LogicalKeyboardKey.numpadEnter ||
         key == LogicalKeyboardKey.tab) {
-      final code = _buf.toString().trim();
+      final typed = _buf.toString();
+      final code = deskCleanScan(typed);
       reset();
       if (!gapOk || code.length < minLength) return false;
-      final target = _current();
-      if (target == null) return false;
-      _takeBackFromField(code);
-      target._deliver(code);
+      if (_current() == null) return false;
+      _takeBackFromField(typed.trim());
+      submit(code);
       return true; // the Enter is the scanner's, not the form's
     }
     final ch = e.character;
@@ -130,8 +180,17 @@ class _DeskScanTargetState extends State<DeskScanTarget> {
     DeskBarcode._targets.add(this);
   }
 
+  Future<void> _queue = Future.value();
+
+  /// Scans are handled one after another, in order: a fast series of the
+  /// same product adds up on one line and none is lost.
   void _deliver(String code) {
-    unawaited(Future.sync(() => widget.onScan(code)));
+    _queue = _queue.then((_) async {
+      if (!mounted) return;
+      try {
+        await widget.onScan(code);
+      } catch (_) {}
+    });
   }
 
   @override

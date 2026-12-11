@@ -275,12 +275,33 @@ extension BusinessCommerceReads on BusinessLedger {
   /// then the product's own code, then the extra codes.
   Future<Map<String, dynamic>?> commerceResolveBarcode(
     BusinessLedgerAccess access,
-    String code,
-  ) {
+    String code, {
+    bool unambiguous = false,
+  }) {
     final branch = _branch(access, BusinessLedgerAction.readInventory);
-    return _directory._transaction(
-      (txn) => _commerceCodeMatch(txn, branch, code),
-    );
+    return _directory._transaction((txn) async {
+      // Computer scanner (owner 11-12): a code that more than one product
+      // carries is not a match — never add a product at random.
+      if (unambiguous) {
+        final owners = await txn.rawQuery(
+          '''
+          SELECT COUNT(DISTINCT product_id) AS n FROM (
+            SELECT product_id FROM $_commerceUnits
+              WHERE branch_id = ? AND barcode = ? AND is_active = 1
+            UNION ALL
+            SELECT id FROM $_commerceProducts
+              WHERE branch_id = ? AND barcode = ? AND deleted_us IS NULL AND is_active = 1
+            UNION ALL
+            SELECT product_id FROM $_commerceBarcodes
+              WHERE branch_id = ? AND barcode = ?
+          )
+          ''',
+          [branch, code, branch, code, branch, code],
+        );
+        if (((owners.first['n'] as int?) ?? 0) > 1) return null;
+      }
+      return _commerceCodeMatch(txn, branch, code);
+    });
   }
 
   Future<Map<String, dynamic>?> _commerceCodeMatch(

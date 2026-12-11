@@ -11,14 +11,18 @@ import 'package:fyona_flutter/features/subscription/presentation/providers/subsc
 
 void main() {
   for (final dark in [false, true]) {
-    testWidgets('plan page lays out cleanly (${dark ? 'dark' : 'light'})', (tester) async {
+    testWidgets('plan page lays out cleanly (${dark ? 'dark' : 'light'})', (
+      tester,
+    ) async {
       await tester.runAsync(() => AppLocalizations.preload('ar'));
       tester.view.physicalSize = const Size(1600, 1000);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
-      await tester.pumpWidget(ProviderScope(
-        overrides: [
-          subscriptionStatusProvider.overrideWith((ref) async => {
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            subscriptionStatusProvider.overrideWith(
+              (ref) async => {
                 'edition': 'desktop',
                 'desktop': {
                   'active': false,
@@ -32,17 +36,21 @@ void main() {
                     'trial': {'days': 7},
                   },
                 },
-              }),
-          myInvitationsProvider.overrideWith((ref) async => <Map<String, dynamic>>[]),
-        ],
-        child: MaterialApp(
-          theme: dark ? AppTheme.darkTheme : AppTheme.lightTheme,
-          locale: const Locale('ar'),
-          supportedLocales: AppLocalizations.supportedLocales,
-          localizationsDelegates: AppLocalizations.localizationsDelegates,
-          home: const DesktopPlanPage(),
+              },
+            ),
+            myInvitationsProvider.overrideWith(
+              (ref) async => <Map<String, dynamic>>[],
+            ),
+          ],
+          child: MaterialApp(
+            theme: dark ? AppTheme.darkTheme : AppTheme.lightTheme,
+            locale: const Locale('ar'),
+            supportedLocales: AppLocalizations.supportedLocales,
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            home: const DesktopPlanPage(),
+          ),
         ),
-      ));
+      );
       await tester.pump(const Duration(milliseconds: 300));
       await tester.pump(const Duration(milliseconds: 300));
       expect(tester.takeException(), isNull);

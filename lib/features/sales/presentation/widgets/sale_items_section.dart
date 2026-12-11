@@ -110,6 +110,28 @@ class _SaleItemsSectionState extends ConsumerState<SaleItemsSection> {
     }
   }
 
+  /// Computer + scanner (owner 11-12): scanning a product already on the
+  /// invoice adds to its quantity instead of a second line. Only a plain
+  /// line (same product and unit, no lot/expiry/new product) is merged;
+  /// prices and totals stay the line's own.
+  bool _bumpScannedLine(String? productId, String? unitId, double add) {
+    if (productId == null) return false;
+    final notifier = ref.read(saleDraftProvider.notifier);
+    final items = ref.read(saleDraftProvider).items;
+    for (var i = 0; i < items.length; i++) {
+      final it = items[i];
+      if (it.productId == productId &&
+          it.unitId == unitId &&
+          it.newProduct == null &&
+          it.lotNumber == null &&
+          it.expiryDate == null) {
+        notifier.updateItem(i, it.copyWith(quantity: it.quantity + add));
+        return true;
+      }
+    }
+    return false;
+  }
+
   Future<void> _addByBarcode({bool sound = false}) async {
     final code = _barcodeCtrl.text.trim();
     if (code.isEmpty) return;
@@ -119,6 +141,12 @@ class _SaleItemsSectionState extends ConsumerState<SaleItemsSection> {
       if (!mounted) return;
       final p = Map<String, dynamic>.from(res['product'] as Map);
       final u = Map<String, dynamic>.from(res['unit'] as Map);
+      if (sound && _bumpScannedLine(p['id']?.toString(), u['id']?.toString(),
+          (res['suggested_quantity'] as num?)?.toDouble() ?? 1)) {
+        _barcodeCtrl.clear();
+        unawaited(ScanSfx.success());
+        return;
+      }
       ref.read(saleDraftProvider.notifier).addItem(SaleItem(
             productId: p['id']?.toString(),
             unitId: u['id']?.toString(),

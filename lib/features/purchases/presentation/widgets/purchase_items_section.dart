@@ -28,6 +28,7 @@ import '../../../inventory/presentation/providers/warehouse_settings.dart';
 import 'purchase_payment_section.dart' show applyPurchaseInvoiceCurrency;
 import 'package:fyona_flutter/shared/widgets/fyona_text_field.dart';
 import '../../../../core/desktop/desk_barcode.dart';
+import '../../../../core/desktop/desktop_edition.dart';
 
 /// Products & services for a purchase invoice: search, barcode, quick-add.
 /// Same compact language as the sale items section.
@@ -248,6 +249,26 @@ class PurchaseItemsSection extends ConsumerWidget {
     final unit = existing.$2;
     // Product found by barcode → success beep in sync with the added line.
     unawaited(ScanSfx.success());
+    if (DesktopEdition.enabled) {
+      // Computer (owner 11-12): the same product scanned again adds to its
+      // line's quantity instead of a second line (plain lines only).
+      final notifier = ref.read(purchaseDraftProvider.notifier);
+      final items = ref.read(purchaseDraftProvider).items;
+      final pid = product['id']?.toString();
+      final uid = unit?['id']?.toString();
+      for (var i = 0; i < items.length; i++) {
+        final it = items[i];
+        if (pid != null &&
+            it.productId == pid &&
+            it.unitId == uid &&
+            it.newProduct == null &&
+            it.lotNumber == null &&
+            it.expiryDate == null) {
+          notifier.updateItem(i, it.copyWith(quantity: it.quantity + 1));
+          return;
+        }
+      }
+    }
     ref.read(purchaseDraftProvider.notifier).addItem(SaleItem(
           productId: product['id']?.toString(),
           unitId: unit?['id']?.toString(),

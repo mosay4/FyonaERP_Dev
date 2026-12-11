@@ -21,15 +21,19 @@ class DeskIntroGate extends StatefulWidget {
   static const every = Duration(days: 3);
 
   /// Whether the intro is due (pure, for tests).
-  static bool due(DateTime? last, DateTime now) => last == null || now.difference(last) >= every;
+  static bool due(DateTime? last, DateTime now) =>
+      last == null || now.difference(last) >= every;
 
   @override
   State<DeskIntroGate> createState() => _DeskIntroGateState();
 }
 
-class _DeskIntroGateState extends State<DeskIntroGate> with SingleTickerProviderStateMixin {
-  late final AnimationController _c =
-      AnimationController(vsync: this, duration: const Duration(milliseconds: 4400));
+class _DeskIntroGateState extends State<DeskIntroGate>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 4400),
+  );
   bool _show = false;
   bool _done = false;
 
@@ -101,7 +105,10 @@ class _DeskIntroGateState extends State<DeskIntroGate> with SingleTickerProvider
               // Above the app's Navigator: its own Material for text styles.
               child: Material(
                 type: MaterialType.transparency,
-                child: AnimatedBuilder(animation: _c, builder: (context, _) => _IntroScene(t: _c.value)),
+                child: AnimatedBuilder(
+                  animation: _c,
+                  builder: (context, _) => _IntroScene(t: _c.value),
+                ),
               ),
             ),
           ),
@@ -115,8 +122,12 @@ class _IntroScene extends StatelessWidget {
   const _IntroScene({required this.t});
   final double t;
 
-  static double _seg(double t, double a, double b, [Curve curve = Curves.easeOutCubic]) =>
-      curve.transform(((t - a) / (b - a)).clamp(0.0, 1.0));
+  static double _seg(
+    double t,
+    double a,
+    double b, [
+    Curve curve = Curves.easeOutCubic,
+  ]) => curve.transform(((t - a) / (b - a)).clamp(0.0, 1.0));
 
   @override
   Widget build(BuildContext context) {
@@ -136,7 +147,12 @@ class _IntroScene extends StatelessWidget {
           decoration: const BoxDecoration(
             gradient: RadialGradient(
               radius: 1.15,
-              colors: [DeskColors.garnet, DeskColors.blood, DeskColors.liver, DeskColors.ink],
+              colors: [
+                DeskColors.garnet,
+                DeskColors.blood,
+                DeskColors.liver,
+                DeskColors.ink,
+              ],
               stops: [0, .32, .68, 1],
             ),
           ),
@@ -161,10 +177,12 @@ class _IntroScene extends StatelessWidget {
                   height: 560 + 160 * glow,
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
-                    gradient: RadialGradient(colors: [
-                      const Color(0xFFFF8FA3).withValues(alpha: .34),
-                      Colors.transparent,
-                    ]),
+                    gradient: RadialGradient(
+                      colors: [
+                        const Color(0xFFFF8FA3).withValues(alpha: .34),
+                        Colors.transparent,
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -185,13 +203,29 @@ class _IntroScene extends StatelessWidget {
                         crossAxisAlignment: CrossAxisAlignment.center,
                         children: [
                           ImageFiltered(
-                            imageFilter: ui.ImageFilter.blur(sigmaX: 8 * (1 - words), sigmaY: 8 * (1 - words)),
+                            imageFilter: ui.ImageFilter.blur(
+                              sigmaX: 8 * (1 - words),
+                              sigmaY: 8 * (1 - words),
+                            ),
                             child: Text(
                               'FYONA',
-                              style: DeskGlass.text(62, weight: FontWeight.w900, height: 1).copyWith(
-                                letterSpacing: 10 + 22 * (1 - words),
-                                shadows: [Shadow(color: Colors.black.withValues(alpha: .35), blurRadius: 18, offset: const Offset(0, 6))],
-                              ),
+                              style:
+                                  DeskGlass.text(
+                                    62,
+                                    weight: FontWeight.w900,
+                                    height: 1,
+                                  ).copyWith(
+                                    letterSpacing: 10 + 22 * (1 - words),
+                                    shadows: [
+                                      Shadow(
+                                        color: Colors.black.withValues(
+                                          alpha: .35,
+                                        ),
+                                        blurRadius: 18,
+                                        offset: const Offset(0, 6),
+                                      ),
+                                    ],
+                                  ),
                             ),
                           ),
                           SizedBox(width: 14 + 30 * (1 - erp.clamp(0.0, 1.0))),
@@ -200,7 +234,12 @@ class _IntroScene extends StatelessWidget {
                             child: Transform.scale(
                               scale: .7 + .3 * erp,
                               child: Container(
-                                padding: const EdgeInsets.fromLTRB(16, 8, 14, 8),
+                                padding: const EdgeInsets.fromLTRB(
+                                  16,
+                                  8,
+                                  14,
+                                  8,
+                                ),
                                 decoration: BoxDecoration(
                                   borderRadius: BorderRadius.circular(14),
                                   gradient: const LinearGradient(
@@ -209,13 +248,26 @@ class _IntroScene extends StatelessWidget {
                                     end: Alignment.bottomRight,
                                   ),
                                   boxShadow: [
-                                    BoxShadow(color: Colors.black.withValues(alpha: .35), blurRadius: 20, offset: const Offset(0, 8)),
+                                    BoxShadow(
+                                      color: Colors.black.withValues(
+                                        alpha: .35,
+                                      ),
+                                      blurRadius: 20,
+                                      offset: const Offset(0, 8),
+                                    ),
                                   ],
                                 ),
                                 child: Text(
                                   'ERP',
-                                  style: DeskGlass.text(40, weight: FontWeight.w900, height: 1)
-                                      .copyWith(color: DeskColors.liver, letterSpacing: 5),
+                                  style:
+                                      DeskGlass.text(
+                                        40,
+                                        weight: FontWeight.w900,
+                                        height: 1,
+                                      ).copyWith(
+                                        color: DeskColors.liver,
+                                        letterSpacing: 5,
+                                      ),
                                 ),
                               ),
                             ),
@@ -230,11 +282,13 @@ class _IntroScene extends StatelessWidget {
                     height: 2,
                     decoration: BoxDecoration(
                       borderRadius: BorderRadius.circular(2),
-                      gradient: LinearGradient(colors: [
-                        Colors.white.withValues(alpha: 0),
-                        Colors.white.withValues(alpha: .85),
-                        Colors.white.withValues(alpha: 0),
-                      ]),
+                      gradient: LinearGradient(
+                        colors: [
+                          Colors.white.withValues(alpha: 0),
+                          Colors.white.withValues(alpha: .85),
+                          Colors.white.withValues(alpha: 0),
+                        ],
+                      ),
                     ),
                   ),
                 ],
@@ -254,8 +308,12 @@ class _LogoMark extends StatelessWidget {
   const _LogoMark({required this.t});
   final double t;
 
-  static double _seg(double t, double a, double b, [Curve curve = Curves.easeOutCubic]) =>
-      curve.transform(((t - a) / (b - a)).clamp(0.0, 1.0));
+  static double _seg(
+    double t,
+    double a,
+    double b, [
+    Curve curve = Curves.easeOutCubic,
+  ]) => curve.transform(((t - a) / (b - a)).clamp(0.0, 1.0));
 
   @override
   Widget build(BuildContext context) {
@@ -272,19 +330,30 @@ class _LogoMark extends StatelessWidget {
       children: [
         if (ripple > 0 && ripple < 1)
           for (final k in [0.0, .25])
-            Builder(builder: (_) {
-              final r = ((ripple - k) / (1 - k)).clamp(0.0, 1.0);
-              return Container(
-                width: d + 150 * r,
-                height: d + 150 * r,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  border: Border.all(color: Colors.white.withValues(alpha: .4 * (1 - r)), width: 1.6),
-                ),
-              );
-            }),
-        SizedBox.square(dimension: 262, child: CustomPaint(painter: _Ring(ring, orbit: orbit))),
-        SizedBox.square(dimension: 226, child: CustomPaint(painter: _Ring(ring, reverse: true))),
+            Builder(
+              builder: (_) {
+                final r = ((ripple - k) / (1 - k)).clamp(0.0, 1.0);
+                return Container(
+                  width: d + 150 * r,
+                  height: d + 150 * r,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      color: Colors.white.withValues(alpha: .4 * (1 - r)),
+                      width: 1.6,
+                    ),
+                  ),
+                );
+              },
+            ),
+        SizedBox.square(
+          dimension: 262,
+          child: CustomPaint(painter: _Ring(ring, orbit: orbit)),
+        ),
+        SizedBox.square(
+          dimension: 226,
+          child: CustomPaint(painter: _Ring(ring, reverse: true)),
+        ),
         // The flash the disc lands in.
         if (flash > 0)
           Container(
@@ -292,11 +361,13 @@ class _LogoMark extends StatelessWidget {
             height: 120 + 220 * flash,
             decoration: BoxDecoration(
               shape: BoxShape.circle,
-              gradient: RadialGradient(colors: [
-                Colors.white.withValues(alpha: .9 * flash),
-                const Color(0xFFFFB3C0).withValues(alpha: .4 * flash),
-                Colors.transparent,
-              ]),
+              gradient: RadialGradient(
+                colors: [
+                  Colors.white.withValues(alpha: .9 * flash),
+                  const Color(0xFFFFB3C0).withValues(alpha: .4 * flash),
+                  Colors.transparent,
+                ],
+              ),
             ),
           ),
         Transform.scale(
@@ -307,11 +378,27 @@ class _LogoMark extends StatelessWidget {
             padding: const EdgeInsets.all(20),
             decoration: BoxDecoration(
               shape: BoxShape.circle,
-              gradient: const RadialGradient(colors: [Color(0xFF262022), Colors.black], radius: .85),
-              border: Border.all(color: Colors.white.withValues(alpha: .55), width: 1.4),
+              gradient: const RadialGradient(
+                colors: [Color(0xFF262022), Colors.black],
+                radius: .85,
+              ),
+              border: Border.all(
+                color: Colors.white.withValues(alpha: .55),
+                width: 1.4,
+              ),
               boxShadow: [
-                BoxShadow(color: Colors.black.withValues(alpha: .5), blurRadius: 50, offset: const Offset(0, 20)),
-                BoxShadow(color: const Color(0xFFFF8FA3).withValues(alpha: .4 * disc.clamp(0.0, 1.0)), blurRadius: 80, spreadRadius: 4),
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: .5),
+                  blurRadius: 50,
+                  offset: const Offset(0, 20),
+                ),
+                BoxShadow(
+                  color: const Color(
+                    0xFFFF8FA3,
+                  ).withValues(alpha: .4 * disc.clamp(0.0, 1.0)),
+                  blurRadius: 80,
+                  spreadRadius: 4,
+                ),
               ],
             ),
             child: ClipOval(
@@ -322,7 +409,9 @@ class _LogoMark extends StatelessWidget {
                   end: Alignment.bottomRight,
                   colors: [
                     Colors.white.withValues(alpha: 0),
-                    Colors.white.withValues(alpha: sweep > 0 && sweep < 1 ? .7 : 0),
+                    Colors.white.withValues(
+                      alpha: sweep > 0 && sweep < 1 ? .7 : 0,
+                    ),
                     Colors.white.withValues(alpha: 0),
                   ],
                   stops: [
@@ -336,8 +425,14 @@ class _LogoMark extends StatelessWidget {
                   child: Transform.scale(
                     scale: 1.3 - .3 * focus,
                     child: ImageFiltered(
-                      imageFilter: ui.ImageFilter.blur(sigmaX: 10 * (1 - focus), sigmaY: 10 * (1 - focus)),
-                      child: Image.asset(FyonaLogoBadge.asset, fit: BoxFit.contain),
+                      imageFilter: ui.ImageFilter.blur(
+                        sigmaX: 10 * (1 - focus),
+                        sigmaY: 10 * (1 - focus),
+                      ),
+                      child: Image.asset(
+                        FyonaLogoBadge.asset,
+                        fit: BoxFit.contain,
+                      ),
                     ),
                   ),
                 ),
@@ -389,10 +484,14 @@ class _Ring extends CustomPainter {
     final c = size.center(Offset.zero);
     final r = size.width / 2 - 4;
     final rect = Rect.fromCircle(center: c, radius: r);
-    canvas.drawCircle(c, r, Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1
-      ..color = Colors.white.withValues(alpha: .12 * p));
+    canvas.drawCircle(
+      c,
+      r,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1
+        ..color = Colors.white.withValues(alpha: .12 * p),
+    );
     final dir = reverse ? -1.0 : 1.0;
     canvas.drawArc(
       rect,
@@ -404,7 +503,11 @@ class _Ring extends CustomPainter {
         ..strokeCap = StrokeCap.round
         ..strokeWidth = reverse ? 1.4 : 3
         ..shader = SweepGradient(
-          colors: [Colors.white.withValues(alpha: .1), Colors.white, const Color(0xFFFFD9DF)],
+          colors: [
+            Colors.white.withValues(alpha: .1),
+            Colors.white,
+            const Color(0xFFFFD9DF),
+          ],
           transform: const GradientRotation(-math.pi / 2),
         ).createShader(rect),
     );
@@ -412,12 +515,22 @@ class _Ring extends CustomPainter {
     final a = (reverse ? math.pi / 2 : -math.pi / 2) + dir * 2 * math.pi * p;
     if (orbit > 0 && orbit < 1) {
       final o = -math.pi / 2 + 2 * math.pi * orbit;
-      canvas.drawCircle(Offset(c.dx + r * math.cos(o), c.dy + r * math.sin(o)), 4.5,
-          Paint()..color = Colors.white..maskFilter = const MaskFilter.blur(BlurStyle.normal, 3));
+      canvas.drawCircle(
+        Offset(c.dx + r * math.cos(o), c.dy + r * math.sin(o)),
+        4.5,
+        Paint()
+          ..color = Colors.white
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 3),
+      );
     }
     if (p < 1) {
-      canvas.drawCircle(Offset(c.dx + r * math.cos(a), c.dy + r * math.sin(a)), 5,
-          Paint()..color = Colors.white..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4));
+      canvas.drawCircle(
+        Offset(c.dx + r * math.cos(a), c.dy + r * math.sin(a)),
+        5,
+        Paint()
+          ..color = Colors.white
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4),
+      );
     }
   }
 
@@ -430,7 +543,12 @@ class _Particles extends CustomPainter {
   final double t;
   static final _seeds = List.generate(38, (i) {
     final r = math.Random(i * 7919);
-    return (r.nextDouble(), r.nextDouble(), 1.5 + r.nextDouble() * 3.5, .3 + r.nextDouble() * .7);
+    return (
+      r.nextDouble(),
+      r.nextDouble(),
+      1.5 + r.nextDouble() * 3.5,
+      .3 + r.nextDouble() * .7,
+    );
   });
 
   @override
@@ -447,7 +565,9 @@ class _Particles extends CustomPainter {
         p,
         s,
         Paint()
-          ..color = Colors.white.withValues(alpha: .22 * fade * (0.4 + 0.6 * math.sin(math.pi * dy)))
+          ..color = Colors.white.withValues(
+            alpha: .22 * fade * (0.4 + 0.6 * math.sin(math.pi * dy)),
+          )
           ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 2),
       );
     }

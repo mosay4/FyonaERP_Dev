@@ -2,6 +2,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 import 'package:uuid/enums.dart';
+import '../../../../core/desktop/desktop_edition.dart';
 import '../../../../core/services/currency/currency_engine.dart' show currencyEngineProvider;
 
 import '../../../../core/network/api_client.dart';
@@ -1178,7 +1179,11 @@ final class LocalCommerceBridge {
     final hit = await _run(
       {BusinessLedgerAction.readInventory},
       ['inventory'],
-      (ledger, grant) => ledger.commerceResolveBarcode(grant, code),
+      (ledger, grant) => ledger.commerceResolveBarcode(
+        grant,
+        code,
+        unambiguous: DesktopEdition.enabled,
+      ),
     );
     if (hit == null) throw const DirectoryAccessDenied();
     final productRow = await product('${hit['product_id']}');

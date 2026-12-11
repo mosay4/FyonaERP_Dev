@@ -28,7 +28,12 @@ enum DesktopAction {
 
 /// One key combination: Ctrl/Alt/Shift + a key.
 class DesktopKeys {
-  const DesktopKeys(this.key, {this.ctrl = true, this.alt = false, this.shift = false});
+  const DesktopKeys(
+    this.key, {
+    this.ctrl = true,
+    this.alt = false,
+    this.shift = false,
+  });
 
   final LogicalKeyboardKey key;
   final bool ctrl;
@@ -46,11 +51,11 @@ class DesktopKeys {
 
   /// «Ctrl + N».
   String get label => [
-        if (ctrl) 'Ctrl',
-        if (alt) 'Alt',
-        if (shift) 'Shift',
-        _keyName(key),
-      ].join(' + ');
+    if (ctrl) 'Ctrl',
+    if (alt) 'Alt',
+    if (shift) 'Shift',
+    _keyName(key),
+  ].join(' + ');
 
   static String _keyName(LogicalKeyboardKey key) {
     if (key == LogicalKeyboardKey.tab) return 'Tab';
@@ -59,8 +64,12 @@ class DesktopKeys {
     return label.length == 1 ? label.toUpperCase() : label;
   }
 
-  Map<String, dynamic> toJson() =>
-      {'k': key.keyId, 'c': ctrl, 'a': alt, 's': shift};
+  Map<String, dynamic> toJson() => {
+    'k': key.keyId,
+    'c': ctrl,
+    'a': alt,
+    's': shift,
+  };
 
   static DesktopKeys? fromJson(Object? raw) {
     if (raw is! Map) return null;
@@ -68,8 +77,12 @@ class DesktopKeys {
     if (id is! int) return null;
     final key = LogicalKeyboardKey.findKeyByKeyId(id);
     if (key == null) return null;
-    return DesktopKeys(key,
-        ctrl: raw['c'] == true, alt: raw['a'] == true, shift: raw['s'] == true);
+    return DesktopKeys(
+      key,
+      ctrl: raw['c'] == true,
+      alt: raw['a'] == true,
+      shift: raw['s'] == true,
+    );
   }
 
   /// A key alone (no Ctrl/Alt) would steal typing in invoice fields.
@@ -144,10 +157,10 @@ class DesktopShortcutsState {
   final Set<DesktopAction> off;
 
   static DesktopShortcutsState get defaults => DesktopShortcutsState(
-        enabled: true,
-        keys: Map.of(kDesktopDefaultShortcuts),
-        off: const {},
-      );
+    enabled: true,
+    keys: Map.of(kDesktopDefaultShortcuts),
+    off: const {},
+  );
 
   bool isOn(DesktopAction a) => enabled && !off.contains(a);
 
@@ -155,7 +168,8 @@ class DesktopShortcutsState {
   DesktopAction? actionFor(KeyEvent event) {
     if (!enabled) return null;
     for (final entry in keys.entries) {
-      if (!off.contains(entry.key) && entry.value.matches(event)) return entry.key;
+      if (!off.contains(entry.key) && entry.value.matches(event))
+        return entry.key;
     }
     return null;
   }
@@ -172,12 +186,11 @@ class DesktopShortcutsState {
     bool? enabled,
     Map<DesktopAction, DesktopKeys>? keys,
     Set<DesktopAction>? off,
-  }) =>
-      DesktopShortcutsState(
-        enabled: enabled ?? this.enabled,
-        keys: keys ?? this.keys,
-        off: off ?? this.off,
-      );
+  }) => DesktopShortcutsState(
+    enabled: enabled ?? this.enabled,
+    keys: keys ?? this.keys,
+    off: off ?? this.off,
+  );
 }
 
 class DesktopShortcutsNotifier extends StateNotifier<DesktopShortcutsState> {
@@ -222,7 +235,9 @@ class DesktopShortcutsNotifier extends StateNotifier<DesktopShortcutsState> {
         _prefKey,
         jsonEncode({
           'enabled': state.enabled,
-          'keys': {for (final e in state.keys.entries) e.key.name: e.value.toJson()},
+          'keys': {
+            for (final e in state.keys.entries) e.key.name: e.value.toJson(),
+          },
           'off': [for (final a in state.off) a.name],
         }),
       );
@@ -262,5 +277,5 @@ class DesktopShortcutsNotifier extends StateNotifier<DesktopShortcutsState> {
 
 final desktopShortcutsProvider =
     StateNotifierProvider<DesktopShortcutsNotifier, DesktopShortcutsState>(
-  (ref) => DesktopShortcutsNotifier(),
-);
+      (ref) => DesktopShortcutsNotifier(),
+    );

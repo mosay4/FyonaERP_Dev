@@ -35,7 +35,9 @@ abstract final class DeskBackground {
     }
     try {
       await trayManager.setIcon(
-        Platform.isWindows ? 'assets/images/tray_icon.ico' : 'assets/images/tray_icon.png',
+        Platform.isWindows
+            ? 'assets/images/tray_icon.ico'
+            : 'assets/images/tray_icon.png',
       );
       await trayManager.setToolTip('FYONA');
       await _menu();
@@ -57,11 +59,15 @@ abstract final class DeskBackground {
     }
   }
 
-  static Future<void> _menu() => trayManager.setContextMenu(Menu(items: [
+  static Future<void> _menu() => trayManager.setContextMenu(
+    Menu(
+      items: [
         MenuItem(key: 'open', label: AppLocalizations.t('deskTrayOpen')),
         MenuItem.separator(),
         MenuItem(key: 'quit', label: AppLocalizations.t('deskTrayQuit')),
-      ]));
+      ],
+    ),
+  );
 
   /// Brings the window back (tray click, a tapped notification).
   static Future<void> show() async {

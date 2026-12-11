@@ -14,20 +14,24 @@ void main() {
     tester.view.physicalSize = const Size(1600, 1000);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    await tester.pumpWidget(ProviderScope(
-      child: MaterialApp(
-        theme: AppTheme.lightTheme,
-        locale: const Locale('ar'),
-        supportedLocales: AppLocalizations.supportedLocales,
-        localizationsDelegates: AppLocalizations.localizationsDelegates,
-        home: const DesktopSubscribePage(plan: {
-          'price': 120,
-          'currency': 'USD',
-          'duration_days': 365,
-          'name_ar': 'اشتراك التاجر',
-        }),
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(
+          theme: AppTheme.lightTheme,
+          locale: const Locale('ar'),
+          supportedLocales: AppLocalizations.supportedLocales,
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          home: const DesktopSubscribePage(
+            plan: {
+              'price': 120,
+              'currency': 'USD',
+              'duration_days': 365,
+              'name_ar': 'اشتراك التاجر',
+            },
+          ),
+        ),
       ),
-    ));
+    );
     await tester.pump(const Duration(milliseconds: 400));
     await tester.pump(const Duration(milliseconds: 400));
     expect(tester.takeException(), isNull);

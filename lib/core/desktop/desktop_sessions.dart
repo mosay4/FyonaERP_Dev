@@ -43,29 +43,33 @@ class DesktopSessionsState {
   final List<DesktopSession> sessions;
   final String activeId;
 
-  DesktopSession get active =>
-      sessions.firstWhere((s) => s.id == activeId, orElse: () => sessions.first);
+  DesktopSession get active => sessions.firstWhere(
+    (s) => s.id == activeId,
+    orElse: () => sessions.first,
+  );
 }
 
 /// Max open sessions (a full top bar stays readable).
 const kDesktopMaxSessions = 12;
 
 String desktopSessionHome(DesktopSessionKind kind) => switch (kind) {
-      DesktopSessionKind.sale => RouteNames.salesAdd,
-      DesktopSessionKind.purchase => RouteNames.purchasesAdd,
-      DesktopSessionKind.workspace => RouteNames.banks,
-    };
+  DesktopSessionKind.sale => RouteNames.salesAdd,
+  DesktopSessionKind.purchase => RouteNames.purchasesAdd,
+  DesktopSessionKind.workspace => RouteNames.banks,
+};
 
 class DesktopSessionsNotifier extends StateNotifier<DesktopSessionsState> {
   DesktopSessionsNotifier(this._ref)
-      : super(DesktopSessionsState([
+    : super(
+        DesktopSessionsState([
           DesktopSession(
             id: 'workspace',
             kind: DesktopSessionKind.workspace,
             number: 0,
             location: RouteNames.banks,
           ),
-        ], 'workspace'));
+        ], 'workspace'),
+      );
 
   final Ref _ref;
   int _seq = 0;
@@ -120,7 +124,10 @@ class DesktopSessionsNotifier extends StateNotifier<DesktopSessionsState> {
       location: desktopSessionHome(kind),
     );
     _restoreDraft(session); // a fresh, empty invoice
-    state = DesktopSessionsState(_renumber([...state.sessions, session]), session.id);
+    state = DesktopSessionsState(
+      _renumber([...state.sessions, session]),
+      session.id,
+    );
     return session.location;
   }
 
@@ -230,9 +237,19 @@ class DesktopSessionsNotifier extends StateNotifier<DesktopSessionsState> {
       for (final s in sessions)
         switch (s.kind) {
           DesktopSessionKind.sale => DesktopSession(
-              id: s.id, kind: s.kind, number: ++sale, location: s.location, draft: s.draft),
+            id: s.id,
+            kind: s.kind,
+            number: ++sale,
+            location: s.location,
+            draft: s.draft,
+          ),
           DesktopSessionKind.purchase => DesktopSession(
-              id: s.id, kind: s.kind, number: ++purchase, location: s.location, draft: s.draft),
+            id: s.id,
+            kind: s.kind,
+            number: ++purchase,
+            location: s.location,
+            draft: s.draft,
+          ),
           DesktopSessionKind.workspace => s,
         },
     ];
@@ -241,5 +258,5 @@ class DesktopSessionsNotifier extends StateNotifier<DesktopSessionsState> {
 
 final desktopSessionsProvider =
     StateNotifierProvider<DesktopSessionsNotifier, DesktopSessionsState>(
-  DesktopSessionsNotifier.new,
-);
+      DesktopSessionsNotifier.new,
+    );

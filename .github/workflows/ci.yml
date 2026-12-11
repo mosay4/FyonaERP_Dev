@@ -385,18 +385,54 @@ jobs:
           # The Firebase C++ SDK declares cmake_minimum_required < 3.5, which
           # CMake 4 rejects without this policy floor.
           CMAKE_POLICY_VERSION_MINIMUM: '3.5'
+        # Debug symbols go to a side folder (smaller app, same code); they
+        # are kept as an artifact to read crash traces.
         run: >-
           flutter build windows --release $QA_DEFINES
+          --split-debug-info=build/windows-symbols
           --dart-define=FYONA_DIRECTORY_SETUP_URL=https://qa.fyonacompany.com:18443/api/v1
-      # The computer edition test build (owner 11-12): the QA server only.
-      - name: Package the Windows test build
+      # Owner 11-12: the smallest package with every feature, as ONE setup
+      # file. Link-time leftovers (.lib/.exp/.pdb) are never loaded by the
+      # app; the Visual C++ runtime goes app-local so any PC runs it.
+      - name: Trim the Windows build
         shell: pwsh
-        run: Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath fyona-windows-qa.zip
+        run: |
+          $r = 'build/windows/x64/runner/Release'
+          Get-ChildItem $r -Recurse -Include *.lib,*.exp,*.pdb,*.ilk | Remove-Item -Force
+          foreach ($d in 'msvcp140.dll','vcruntime140.dll','vcruntime140_1.dll') {
+            Copy-Item "$env:WINDIR\System32\$d" $r -Force
+          }
+          "{0:N1} MB unpacked" -f ((Get-ChildItem $r -Recurse | Measure-Object Length -Sum).Sum / 1MB)
+      - name: One-file Windows setup
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
+          $v = (Select-String -Path pubspec.yaml -Pattern '^version:\s*([0-9.]+)').Matches[0].Groups[1].Value
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Qp "/DAppVersion=$v" windows\installer\fyona_setup.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-Item build/windows/installer/FYONA-ERP-Setup.exe | Select-Object Name, @{n='MB';e={[math]::Round($_.Length/1MB,1)}}
+      - name: The setup installs and the app starts
+        shell: pwsh
+        run: |
+          $p = Start-Process build/windows/installer/FYONA-ERP-Setup.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/TASKS=' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "setup exit $($p.ExitCode)" }
+          $exe = "$env:LOCALAPPDATA\Programs\FYONA ERP\fyona_flutter.exe"
+          if (-not (Test-Path $exe)) { throw 'not installed' }
+          $app = Start-Process $exe -PassThru
+          Start-Sleep -Seconds 20
+          if ($app.HasExited) { throw "app exited with $($app.ExitCode)" }
+          "running, memory {0:N0} MB" -f ($app.WorkingSet64 / 1MB)
+          Stop-Process -Id $app.Id -Force
       - uses: actions/upload-artifact@v4
         with:
-          name: fyona-windows-qa
-          path: fyona-windows-qa.zip
+          name: fyona-windows-setup
+          path: build/windows/installer/FYONA-ERP-Setup.exe
           retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fyona-windows-symbols
+          path: build/windows-symbols
+          retention-days: 30
 
   # Manual only: real-size continuous-backup restores on a new device
   # (two branches, photos, invoices), with SIGKILLs mid-restore.

@@ -31,7 +31,7 @@ class _Sales extends SalesApi {
 void main() {
   setUp(() {
     DesktopEdition.debugOverride = true;
-    DeskBarcode.reset();
+    DeskBarcode.resetAll();
     DeskBarcode.maxGap = const Duration(milliseconds: 300);
   });
   tearDown(() {
@@ -42,17 +42,23 @@ void main() {
   testWidgets('a scan on the sale invoice adds the product', (tester) async {
     await tester.runAsync(() => AppLocalizations.preload('ar'));
     final api = _Sales();
-    final container = ProviderContainer(overrides: [salesApiProvider.overrideWithValue(api)]);
+    final container = ProviderContainer(
+      overrides: [salesApiProvider.overrideWithValue(api)],
+    );
     addTearDown(container.dispose);
-    await tester.pumpWidget(UncontrolledProviderScope(
-      container: container,
-      child: MaterialApp(
-        locale: const Locale('ar'),
-        supportedLocales: AppLocalizations.supportedLocales,
-        localizationsDelegates: AppLocalizations.localizationsDelegates,
-        home: const Scaffold(body: SingleChildScrollView(child: SaleItemsSection())),
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          locale: const Locale('ar'),
+          supportedLocales: AppLocalizations.supportedLocales,
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          home: const Scaffold(
+            body: SingleChildScrollView(child: SaleItemsSection()),
+          ),
+        ),
       ),
-    ));
+    );
     await tester.pumpAndSettle();
     for (final ch in '12345678'.split('')) {
       final key = LogicalKeyboardKey(0x00000000030 + int.parse(ch));
