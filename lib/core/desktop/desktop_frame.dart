@@ -357,6 +357,10 @@ class DeskContentFrame extends StatelessWidget {
         elevatedButtonTheme: ElevatedButtonThemeData(style: _size(t.elevatedButtonTheme.style)),
         filledButtonTheme: FilledButtonThemeData(style: _size(t.filledButtonTheme.style)),
         outlinedButtonTheme: OutlinedButtonThemeData(style: _size(t.outlinedButtonTheme.style)),
+        // Sheets keep a panel's width on a wide screen.
+        bottomSheetTheme: t.bottomSheetTheme.copyWith(
+          constraints: const BoxConstraints(maxWidth: 600),
+        ),
       );
 
   @override

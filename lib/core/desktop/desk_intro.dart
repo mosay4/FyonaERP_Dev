@@ -97,7 +97,11 @@ class _DeskIntroGateState extends State<DeskIntroGate> with SingleTickerProvider
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
               onTap: _skip,
-              child: AnimatedBuilder(animation: _c, builder: (context, _) => _IntroScene(t: _c.value)),
+              // Above the app's Navigator: its own Material for text styles.
+              child: Material(
+                type: MaterialType.transparency,
+                child: AnimatedBuilder(animation: _c, builder: (context, _) => _IntroScene(t: _c.value)),
+              ),
             ),
           ),
         ),

@@ -565,7 +565,14 @@ class _DesktopSubscribePageState extends ConsumerState<DesktopSubscribePage> {
             Expanded(child: Text(l10n.translate('deskSubSecure'), style: DeskGlass.text(12.5, alpha: 0.8, height: 1.5))),
           ]),
           const SizedBox(height: 22),
-          AnimatedSwitcher(duration: const Duration(milliseconds: 260), child: state),
+          AnimatedSwitcher(
+            duration: const Duration(milliseconds: 260),
+            layoutBuilder: (current, previous) => Stack(
+              alignment: AlignmentDirectional.topStart,
+              children: [...previous, ?current],
+            ),
+            child: state,
+          ),
         ],
       ),
     );

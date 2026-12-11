@@ -819,9 +819,10 @@ class _BusinessBanksPageState extends ConsumerState<BusinessBanksPage> {
     return Column(
       children: [
         Row(
+          mainAxisAlignment: MainAxisAlignment.center,
           children: [
             if (ref.watch(employeeCanProvider('banks.add_delete')))
-              Expanded(
+              _ActionSlot(
                 child: ElevatedButton.icon(
                   onPressed: () {
                     setState(() {
@@ -871,7 +872,7 @@ class _BusinessBanksPageState extends ConsumerState<BusinessBanksPage> {
                 ref.watch(employeeCanProvider('banks.transfer')))
               SizedBox(width: 10),
             if (ref.watch(employeeCanProvider('banks.transfer')))
-              Expanded(
+              _ActionSlot(
                 child: ElevatedButton.icon(
                   onPressed: () {
                     setState(() {
@@ -2560,4 +2561,17 @@ class _InputField extends StatelessWidget {
       ),
     );
   }
+}
+
+
+/// The Banks buttons: half the row each on phones; on the computer a
+/// compact button (owner 11-12: «buttons as wide as the screen»).
+class _ActionSlot extends StatelessWidget {
+  const _ActionSlot({required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => DesktopEdition.enabled
+      ? SizedBox(width: 230, child: child)
+      : Expanded(child: child);
 }

@@ -134,6 +134,7 @@ class _DesktopPlanPageState extends ConsumerState<DesktopPlanPage> {
                             onSubscribe: () => _subscribe(plan),
                             onTrial: _startTrial,
                             onEnter: () => context.go('/account-entry'),
+                            trial: status?['is_trial'] == true,
                           );
                           final side = Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -219,8 +220,10 @@ class _PlanCard extends StatelessWidget {
     required this.onSubscribe,
     required this.onTrial,
     required this.onEnter,
+    required this.trial,
   });
 
+  final bool trial;
   final Map<String, dynamic> plan;
   final Map<String, dynamic> desk;
   final bool ar;
@@ -237,7 +240,8 @@ class _PlanCard extends StatelessWidget {
       for (final f in (plan[ar ? 'features_ar' : 'features_en'] as List? ?? const [])) '$f',
     ];
     final active = desk['active'] == true;
-    final isTrial = desk['plan'] == 'trial';
+    // desktop.plan carries the price; the trial flag is the status's.
+    final isTrial = trial;
     final pending = desk['pending_request'] != null;
     final trialOpen = desk['trial_available'] == true;
     final selling = plan['enabled'] != false;

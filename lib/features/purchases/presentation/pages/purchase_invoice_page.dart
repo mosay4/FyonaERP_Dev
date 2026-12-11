@@ -1,3 +1,5 @@
+import 'package:fyona_flutter/core/desktop/desk_invoice_layout.dart';
+import 'package:fyona_flutter/core/desktop/desktop_edition.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -329,7 +331,40 @@ class _PurchaseInvoicePageState extends ConsumerState<PurchaseInvoicePage>
         ),
       ),
       body: SafeArea(
-        child: Column(
+        child: DesktopEdition.enabled
+            ? DeskInvoiceBody(
+                fresh: _freshCurve,
+                controller: _scroll,
+                main: [
+                  _sectionFrame(
+                      hl == 'supplier',
+                      l10n.translate('saleErrNeedSupplier'),
+                      KeyedSubtree(
+                          key: _supplierKey,
+                          child: const PurchaseSupplierSection())),
+                  const SizedBox(height: 12),
+                  _sectionFrame(
+                      hl == 'items',
+                      l10n.translate('saleErrEmpty'),
+                      KeyedSubtree(
+                          key: _itemsKey, child: const PurchaseItemsSection())),
+                  const SizedBox(height: 12),
+                ],
+                side: [
+                  _sectionFrame(
+                      hl == 'payment',
+                      l10n.translate('saleNeedPayMode'),
+                      KeyedSubtree(
+                          key: _paymentKey,
+                          child: PurchasePaymentSection(allowedModes: widget.debtMode
+                          ? const ['partial', 'credit']
+                          : const ['full', 'partial', 'credit']))),
+                  const SizedBox(height: 12),
+                  const _TotalsCard(),
+                ],
+                issue: _IssueBar(onIssue: _issue, isLocal: _source is LocalPurchaseApi),
+              )
+            : Column(
           children: [
             Expanded(
               child: FadeTransition(
