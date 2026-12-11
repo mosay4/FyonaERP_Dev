@@ -116,7 +116,8 @@ class DesktopDeviceKeyIdentity extends DeviceKeyIdentity {
       name: host.isEmpty ? (DeviceIdentity.name.isEmpty ? label : DeviceIdentity.name) : host,
       model: label,
       os: os,
-      osVersion: version.length > 60 ? version.substring(0, 60) : version,
+      // The server keeps "os version" in 50 characters (user_sessions).
+      osVersion: version.length > 30 ? version.substring(0, 30).trim() : version,
     );
   }
 

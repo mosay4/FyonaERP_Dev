@@ -45,6 +45,7 @@ void main() {
     final d = await DesktopDeviceKeyIdentity().descriptor();
     expect(d.os, Platform.operatingSystem);
     expect(d.model, isNotEmpty);
+    expect('${d.os} ${d.osVersion}'.length, lessThanOrEqualTo(50));
   });
 
   test('der integers keep a leading zero for high bits', () {
