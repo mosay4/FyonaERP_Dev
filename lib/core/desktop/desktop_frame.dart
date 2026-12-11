@@ -121,7 +121,9 @@ class _DesktopFrameState extends ConsumerState<DesktopFrame> {
   /// The screen really on top (including pushed pages).
   String _liveLocation() {
     try {
-      final path = _delegate?.currentConfiguration.uri.path;
+      // `state` is the top-most page (a pushed one included); the
+      // configuration's uri stays on the base location.
+      final path = _delegate?.state.uri.path;
       if (path != null && path.isNotEmpty) return path;
     } catch (_) {}
     return widget.location;
