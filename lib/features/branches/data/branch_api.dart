@@ -1076,8 +1076,8 @@ class BranchApi {
     // Branches born on this device (or renamed/archived here) are selectable
     // offline like any other branch of the owner's own company.
     final pending = await _pendingBranchOps(_scope);
-    if (pending.isEmpty) return rows;
-    return [
+    if (pending.isEmpty) return _withDeviceNames(rows);
+    return _withDeviceNames([
       for (final company in rows)
         if (company['organization_id'] == _homeOrganization && company['role'] != 'member')
           {
@@ -1086,6 +1086,36 @@ class BranchApi {
               for (final b in (company['branches'] as List? ?? const []))
                 if (b is Map) Map<String, dynamic>.from(b),
             ]),
+          }
+        else
+          company,
+    ]);
+  }
+
+  /// Owner 11-12: a branch renamed in «إدارة الفروع» keeps the account
+  /// holder's name in the switcher — the name lives on the device (saved
+  /// branch list) while the access list comes from the server. The user's
+  /// own branches always show the device's name, everywhere.
+  Future<List<Map<String, dynamic>>> _withDeviceNames(
+      List<Map<String, dynamic>> rows) async {
+    final names = <String, String>{
+      for (final r in await savedList())
+        if ('${r['name'] ?? ''}'.trim().isNotEmpty) '${r['id']}': '${r['name']}'.trim(),
+    };
+    if (names.isEmpty) return rows;
+    return [
+      for (final company in rows)
+        if (company['organization_id'] == _homeOrganization && company['role'] != 'member')
+          {
+            ...company,
+            'branches': [
+              for (final b in (company['branches'] as List? ?? const []))
+                if (b is Map)
+                  {
+                    ...Map<String, dynamic>.from(b),
+                    if (names.containsKey('${b['id']}')) 'name': names['${b['id']}'],
+                  },
+            ],
           }
         else
           company,
@@ -1105,7 +1135,7 @@ class BranchApi {
       if (_owner != null) {
         await _cacheJson(BranchScope.accessCacheKey(_owner), out);
       }
-      return out;
+      return _withDeviceNames(out);
     } catch (e) {
       if (isConnectionError(e)) {
         final cached = await cachedAccess();

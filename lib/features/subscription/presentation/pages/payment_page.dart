@@ -32,6 +32,8 @@ import '../providers/apple_iap_provider.dart';
 import '../../../../core/di/providers.dart' show apiClientProvider;
 import '../widgets/apple_store_section.dart';
 import '../../data/payment_methods_cache.dart';
+import '../../data/payment_methods_config.dart';
+import '../../../../shared/providers/platform_controls_provider.dart';
 
 enum _PaymentMethod { bank, electronic, apple }
 
@@ -106,6 +108,8 @@ class _PaymentPageState extends ConsumerState<PaymentPage> {
       });
     }
     _loadStripeState();
+    // Owner 11-12: the admin's payment switches and transfer accounts.
+    Future.microtask(() => ref.read(platformControlsProvider.notifier).refresh());
     // iOS: App Store products, storefront and server switch (no-op elsewhere).
     Future.microtask(() => ref.read(appleIapProvider.notifier).load());
   }
@@ -119,12 +123,29 @@ class _PaymentPageState extends ConsumerState<PaymentPage> {
   /// Store storefronts where Apple allows other purchase methods.
   /// Owner 05-12: same as Android — bank transfer first (default), then
   /// international methods, then App Store.
+  /// Owner 11-12: a method the admin switched off disappears.
   List<_PaymentMethod> _methods(AppleIapState apple) => [
-        if (apple.externalAllowed) _PaymentMethod.bank,
+        if (apple.externalAllowed && _pm.bankTransferOpen) _PaymentMethod.bank,
         if (apple.externalAllowed && _stripeEnabled) _PaymentMethod.electronic,
-        if (apple.showApple && widget.period == 'yearly' && applePlanProducts.containsKey(_packageKey))
+        if (_pm.apple && apple.showApple && widget.period == 'yearly' && applePlanProducts.containsKey(_packageKey))
           _PaymentMethod.apple,
       ];
+
+  /// The admin's payment settings (built-in values until they arrive).
+  PaymentMethodsConfig get _pm => PaymentMethodsConfig.fromJson(
+        ref.read(platformControlsProvider).valueOrNull?.paymentMethods ?? const {},
+      );
+
+  /// A value the admin did not change keeps its translation.
+  String _shown(TransferAccount a, String field, String localized) {
+    final builtIn = PaymentMethodsConfig.builtIn(a.id);
+    final (now, before) = switch (field) {
+      'title' => (a.title, builtIn.title),
+      'holder' => (a.holder, builtIn.holder),
+      _ => (a.number, builtIn.number),
+    };
+    return now == before ? localized : now;
+  }
 
   /// The plan's display name; a raw package id («premium») is never shown.
   String get _planLabel {
@@ -172,6 +193,7 @@ class _PaymentPageState extends ConsumerState<PaymentPage> {
     final statusMap = ref.watch(subscriptionStatusProvider).valueOrNull;
     final hasPending = statusMap?['status'] == 'pending';
     final apple = ref.watch(appleIapProvider);
+    ref.watch(platformControlsProvider); // admin payment switches → rebuild
     ref.listen<AppleIapState>(appleIapProvider, (prev, next) {
       if (prev?.outcome != next.outcome) _onAppleOutcome(next);
     });
@@ -476,18 +498,22 @@ class _PaymentPageState extends ConsumerState<PaymentPage> {
   }
 
   List<Widget> _buildCountrySections() {
+    final pm = _pm;
+    final gap = SizedBox(height: R.spacing(context, AppSpacing.sm));
+    final sections = <Widget>[
+      if (pm.groupOpen('ye')) _countrySection(0, '🇾🇪', 'اليمن', _yeAccounts),
+      if (pm.groupOpen('sy')) _countrySection(1, '🇸🇾', 'سوريا', _syAccounts),
+      if (pm.groupOpen('global'))
+        _countrySection(
+          2,
+          '🌍',
+          '',
+          _globalAccounts,
+          titleOverride: AppLocalizations.of(context).translate('subPayIntlTransfer'),
+        ),
+    ];
     return [
-      _countrySection(0, '🇾🇪', 'اليمن', _yeAccounts),
-      SizedBox(height: R.spacing(context, AppSpacing.sm)),
-      _countrySection(1, '🇸🇾', 'سوريا', _syAccounts),
-      SizedBox(height: R.spacing(context, AppSpacing.sm)),
-      _countrySection(
-        2,
-        '🌍',
-        '',
-        _globalAccounts,
-        titleOverride: AppLocalizations.of(context).translate('subPayIntlTransfer'),
-      ),
+      for (var i = 0; i < sections.length; i++) ...[if (i > 0) gap, sections[i]],
     ];
   }
 
@@ -1462,89 +1488,115 @@ class _PaymentPageState extends ConsumerState<PaymentPage> {
     );
   }
 
-  List<Widget> get _yeAccounts => [
-    _paymentMethodAccordion(
-      AppLocalizations.of(context).translate('subPayProviderAlQatibi'),
-      [
-        _holderNote('الحساب بإسم : عبدالرحمن عادل القرشي'),
-        _methodCard(
-          AppLocalizations.of(context).translate('subPayProviderAlQatibi'),
-          '487876714',
-          currency: 'YER/USD/SAR',
-          imageAsset: 'assets/images/banks/qutaibi.jpg',
-        ),
-      ],
-      logos: const ['assets/images/banks/qutaibi.jpg'],
-    ),
-    SizedBox(height: R.spacing(context, AppSpacing.sm)),
-    _paymentMethodAccordion(
-      'بنك الكريمي ( حاسب )',
-      [
-        _holderNote('الحساب بإسم : فيونا | FYONA'),
-        _methodCard('نقطة حاسب :', '1312423', imageAsset: 'assets/images/banks/kuraimi.jpg'),
-      ],
-      logos: const ['assets/images/banks/kuraimi.jpg'],
-    ),
-    SizedBox(height: R.spacing(context, AppSpacing.sm)),
-    _paymentMethodAccordion(
-      'جيب ( مشتريات )',
-      [
-        _holderNote('الحساب بإسم : فيونا | FYONA'),
-        _methodCard('نقطة مشتريات :', '945576', imageAsset: 'assets/images/banks/jeep.jpg'),
-      ],
-      logos: const ['assets/images/banks/jeep.jpg'],
-    ),
-    SizedBox(height: R.spacing(context, AppSpacing.sm)),
-    _paymentMethodAccordion(
-      AppLocalizations.of(context).translate('subPayLocalNetworkTransfer'),
-      [
-        _nameRow(AppLocalizations.of(context).translate('subPayNameLabel'), 'عبدالرحمن عادل عبده مجاهد القرشي'),
-        _nameRow(AppLocalizations.of(context).translate('subPayAccountLabel'), '٧٨٥٧١٧٥٦٠'),
-        Padding(
-          padding: const EdgeInsets.only(top: 8),
-          child: Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              // Only the icon files that actually exist (net_4.jpg was
-              // removed) — same layout, sizes and spacing as before.
-              for (final n in const [1, 2, 3, 5, 6, 7])
-                _logoIcon('assets/images/transfers/net_$n.jpg', size: 40),
-            ],
+  List<Widget> get _yeAccounts {
+    final l10n = AppLocalizations.of(context);
+    final pm = _pm;
+    final items = <Widget>[];
+    final qutaibi = pm.account('qutaibi');
+    if (qutaibi != null) {
+      final title = _shown(qutaibi, 'title', l10n.translate('subPayProviderAlQatibi'));
+      items.add(_paymentMethodAccordion(
+        title,
+        [
+          _holderNote('الحساب بإسم : ${qutaibi.holder}'),
+          _methodCard(
+            title,
+            qutaibi.number,
+            currency: 'YER/USD/SAR',
+            imageAsset: 'assets/images/banks/qutaibi.jpg',
           ),
-        ),
-      ],
-    ),
-  ];
+        ],
+        logos: const ['assets/images/banks/qutaibi.jpg'],
+      ));
+    }
+    final kuraimi = pm.account('kuraimi');
+    if (kuraimi != null) {
+      items.add(_paymentMethodAccordion(
+        kuraimi.title,
+        [
+          _holderNote('الحساب بإسم : ${kuraimi.holder}'),
+          _methodCard('نقطة حاسب :', kuraimi.number, imageAsset: 'assets/images/banks/kuraimi.jpg'),
+        ],
+        logos: const ['assets/images/banks/kuraimi.jpg'],
+      ));
+    }
+    final jeeb = pm.account('jeeb');
+    if (jeeb != null) {
+      items.add(_paymentMethodAccordion(
+        jeeb.title,
+        [
+          _holderNote('الحساب بإسم : ${jeeb.holder}'),
+          _methodCard('نقطة مشتريات :', jeeb.number, imageAsset: 'assets/images/banks/jeep.jpg'),
+        ],
+        logos: const ['assets/images/banks/jeep.jpg'],
+      ));
+    }
+    final network = pm.account('network');
+    if (network != null) {
+      items.add(_paymentMethodAccordion(
+        _shown(network, 'title', l10n.translate('subPayLocalNetworkTransfer')),
+        [
+          _nameRow(l10n.translate('subPayNameLabel'), network.holder),
+          _nameRow(l10n.translate('subPayAccountLabel'), network.number),
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                // Only the icon files that actually exist (net_4.jpg was
+                // removed) — same layout, sizes and spacing as before.
+                for (final n in const [1, 2, 3, 5, 6, 7])
+                  _logoIcon('assets/images/transfers/net_$n.jpg', size: 40),
+              ],
+            ),
+          ),
+        ],
+      ));
+    }
+    final gap = SizedBox(height: R.spacing(context, AppSpacing.sm));
+    return [
+      for (var i = 0; i < items.length; i++) ...[if (i > 0) gap, items[i]],
+    ];
+  }
 
-  List<Widget> get _syAccounts => [
-    _nameRow(_tr('subPayShamCashHint', 'الحساب بإسم'), 'زكريا حميد ايوب'),
-    _methodCard(
-      AppLocalizations.of(context).translate('subPayProviderShamCash'),
-      '563f7e6f1dd63d917a43bb03b813ea5b',
-      imageAsset: 'assets/images/banks/shamcash.jpg',
-    ),
-  ];
+  List<Widget> get _syAccounts {
+    final sham = _pm.account('shamcash');
+    if (sham == null) return const [];
+    return [
+      _nameRow(_tr('subPayShamCashHint', 'الحساب بإسم'), sham.holder),
+      _methodCard(
+        _shown(sham, 'title', AppLocalizations.of(context).translate('subPayProviderShamCash')),
+        sham.number,
+        imageAsset: 'assets/images/banks/shamcash.jpg',
+      ),
+    ];
+  }
 
-  List<Widget> get _globalAccounts => [
-    _paymentMethodAccordion(
-      AppLocalizations.of(context).translate('subPayWU_MG'),
-      [
-        _nameRow(
-          AppLocalizations.of(context).translate('subPayRecipientName'),
-          AppLocalizations.of(context).translate('subPayGlobalRecipientName'),
-        ),
-        _nameRow(
-          AppLocalizations.of(context).translate('subPayAccountLabel'),
-          AppLocalizations.of(context).translate('subPayGlobalRecipientNumber'),
-        ),
-      ],
-      logos: const [
-        'assets/images/international/westernunion.jpg',
-        'assets/images/international/moneygram.jpg',
-      ],
-    ),
-  ];
+  List<Widget> get _globalAccounts {
+    final wu = _pm.account('western_union');
+    if (wu == null) return const [];
+    final l10n = AppLocalizations.of(context);
+    return [
+      _paymentMethodAccordion(
+        _shown(wu, 'title', l10n.translate('subPayWU_MG')),
+        [
+          _nameRow(
+            l10n.translate('subPayRecipientName'),
+            _shown(wu, 'holder', l10n.translate('subPayGlobalRecipientName')),
+          ),
+          _nameRow(
+            l10n.translate('subPayAccountLabel'),
+            _shown(wu, 'number', l10n.translate('subPayGlobalRecipientNumber')),
+          ),
+        ],
+        logos: const [
+          'assets/images/international/westernunion.jpg',
+          'assets/images/international/moneygram.jpg',
+        ],
+      ),
+    ];
+  }
 
   Widget _buildUploadSection() {
     return Container(

@@ -476,10 +476,12 @@ class PersonalFinanceNotifier extends StateNotifier<PersonalFinanceState> {
     if (_guardMaintenance('personal/debts')) return;
     try {
       final service = _ref.read(personalFinanceServiceProvider);
-      await service.updateDebt(debt);
+      await service.updateDebt(debt, currencyEngine: _ref.read(currencyEngineProvider));
       final debtsList = await service.getDebts();
       state = state.copyWith(debts: debtsList);
       _triggerAutoSync();
+    } on MissingExchangeRate {
+      state = state.copyWith(error: AppLocalizations.t('personalErrNoRateForCurrencyChange'));
     } catch (e) {
       state = state.copyWith(error: AppLocalizations.t('personalErrUpdateDebt'));
     }
@@ -750,10 +752,12 @@ class PersonalFinanceNotifier extends StateNotifier<PersonalFinanceState> {
     if (_guardMaintenance('personal/savings')) return;
     try {
       final service = _ref.read(personalFinanceServiceProvider);
-      await service.updateSavingsGoal(goal);
+      await service.updateSavingsGoal(goal, currencyEngine: _ref.read(currencyEngineProvider));
       final goals = await service.getSavingsGoals();
       state = state.copyWith(savingsGoals: goals);
       _triggerAutoSync();
+    } on MissingExchangeRate {
+      state = state.copyWith(error: AppLocalizations.t('personalErrNoRateForCurrencyChange'));
     } catch (e) {
       state = state.copyWith(error: AppLocalizations.t('personalErrUpdateGoal'));
     }

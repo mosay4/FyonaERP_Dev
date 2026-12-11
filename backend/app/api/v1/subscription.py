@@ -590,6 +590,14 @@ async def subscribe(
     if currency not in {"SAR", "USD", "EUR", "YER_OLD", "YER_NEW", "AED", "EGP", "KWD", "QAR", "BHD", "OMR", "TRY"}:
         currency = "SAR"
 
+    # Owner 11-12: the admin can switch bank transfer off — refused here
+    # too, so an older app (or a stale screen) cannot send a receipt.
+    from app.domain.services import payment_methods_config as _pmc
+    from app.domain.services.admin_settings_service import AdminSettingsService as _Ctl
+    _pm_stored = (await _Ctl(db).get_controls()).get("payment_methods")
+    if not _pmc.bank_transfer_open(_pm_stored):
+        raise HTTPException(status_code=400, detail="الدفع بالتحويل البنكي متوقف حالياً")
+
     # Guards BEFORE any file upload: single active subscription + one
     # PENDING request per org (no duplicate receipts on disk either).
     _guard_org = await _get_org(org_id, db)

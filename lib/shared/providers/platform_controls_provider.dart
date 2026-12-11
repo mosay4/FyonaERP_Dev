@@ -87,6 +87,9 @@ class PlatformControls {
   final Map<String, dynamic> discounts;
   final Map<String, dynamic> urgencyCountdown;
   final Map<String, dynamic> subscriberCounter;
+  /// Owner 11-12: admin switches for bank transfer / Stripe / Apple and the
+  /// bank-transfer accounts (see PaymentMethodsConfig).
+  final Map<String, dynamic> paymentMethods;
 
   const PlatformControls({
     this.maintenance = const {},
@@ -96,6 +99,7 @@ class PlatformControls {
     this.discounts = const {},
     this.urgencyCountdown = const {},
     this.subscriberCounter = const {},
+    this.paymentMethods = const {},
   });
 
   factory PlatformControls.fromJson(Map<String, dynamic> json) => PlatformControls(
@@ -106,6 +110,7 @@ class PlatformControls {
         discounts: json['discounts'] is Map ? Map<String, dynamic>.from(json['discounts'] as Map) : const {},
         urgencyCountdown: json['urgency_countdown'] is Map ? Map<String, dynamic>.from(json['urgency_countdown'] as Map) : const {},
         subscriberCounter: json['subscriber_counter'] is Map ? Map<String, dynamic>.from(json['subscriber_counter'] as Map) : const {},
+        paymentMethods: json['payment_methods'] is Map ? Map<String, dynamic>.from(json['payment_methods'] as Map) : const {},
       );
 
   Map<String, dynamic> toJson() => {
@@ -116,6 +121,7 @@ class PlatformControls {
         'discounts': discounts,
         'urgency_countdown': urgencyCountdown,
         'subscriber_counter': subscriberCounter,
+        'payment_methods': paymentMethods,
       };
 
   static const _cacheKey = 'platform_controls_cache';
@@ -430,4 +436,4 @@ class PlatformControlsNotifier extends AsyncNotifier<PlatformControls> {
 
 final platformControlsProvider =
     AsyncNotifierProvider<PlatformControlsNotifier, PlatformControls>(
-        PlatformControlsNotifier.new);
+        PlatformControlsNotifier.new);

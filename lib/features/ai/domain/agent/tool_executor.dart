@@ -1593,7 +1593,7 @@ class ToolExecutor {
       }),
       run: () async {
         try {
-          await _service.updateSavingsGoal(updated);
+          await _service.updateSavingsGoal(updated, currencyEngine: _fxEngine);
         } catch (e) {
           return SaraVerificationResult(
             state: SaraVerificationState.failed,
@@ -1917,7 +1917,7 @@ class ToolExecutor {
       }),
       run: () async {
         try {
-          await _service.updateDebt(updated);
+          await _service.updateDebt(updated, currencyEngine: _fxEngine);
         } catch (e) {
           return SaraVerificationResult(
             state: SaraVerificationState.failed,

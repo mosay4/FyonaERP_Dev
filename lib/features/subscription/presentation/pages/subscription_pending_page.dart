@@ -200,11 +200,46 @@ class _SubscriptionPendingPageState extends ConsumerState<SubscriptionPendingPag
                   textAlign: TextAlign.center,
                   style:  TextStyle(fontFamily: 'Cairo', fontSize: 22, fontWeight: FontWeight.w900, color: AppColors.textPrimary),
                 ),
-                const SizedBox(height: 14),
-                Text(
-                  'سيقوم فريقنا بمراجعة طلبك في أقرب وقت. عند الموافقة سيوصلك إشعار في التطبيق يحتوي على جميع تفاصيل اشتراكك.',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(fontFamily: 'Cairo', fontSize: 14, color: AppColors.textSecondary, height: 1.9),
+                const SizedBox(height: 20),
+                // Owner 11-12: same words, a cleaner card and type.
+                Container(
+                  constraints: const BoxConstraints(maxWidth: 380),
+                  padding: const EdgeInsets.fromLTRB(20, 18, 20, 20),
+                  decoration: BoxDecoration(
+                    color: AppColors.surface,
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(color: AppColors.border),
+                    boxShadow: [
+                      BoxShadow(color: Colors.black.withAlpha(8), blurRadius: 18, offset: const Offset(0, 6)),
+                    ],
+                  ),
+                  child: Column(
+                    children: [
+                      Container(
+                        width: 40,
+                        height: 40,
+                        decoration: BoxDecoration(
+                          color: AppColors.primary.withAlpha(22),
+                          shape: BoxShape.circle,
+                        ),
+                        child: Icon(Icons.notifications_active_rounded, size: 21, color: AppColors.primary),
+                      ),
+                      const SizedBox(height: 12),
+                      Text(
+                        l10n.translate('subPendingReviewNote') == 'subPendingReviewNote'
+                            ? 'سيقوم فريقنا بمراجعة طلبك في أقرب وقت. عند الموافقة سيوصلك إشعار في التطبيق يحتوي على جميع تفاصيل اشتراكك.'
+                            : l10n.translate('subPendingReviewNote'),
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontFamily: 'Cairo',
+                          fontSize: 15,
+                          fontWeight: FontWeight.w600,
+                          color: AppColors.textPrimary.withAlpha(205),
+                          height: 1.75,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
                 const SizedBox(height: 22),
                 const DotsLoader(size: 12),
@@ -225,11 +260,7 @@ class _SubscriptionPendingPageState extends ConsumerState<SubscriptionPendingPag
                 // No home/back button while PENDING: the user stays here until
                 // the admin approves (→ invoice) or rejects (→ reason view).
                 // The router also blocks leaving to plans during review.
-                Text(
-                  l10n.translate('subPendingStayHint'),
-                  textAlign: TextAlign.center,
-                  style: TextStyle(fontFamily: 'Cairo', fontSize: 12, color: AppColors.textDisabled, height: 1.7),
-                ),
+                // (Owner 11-12: the «stay here» line under it was removed.)
               ],
             ),
           ),

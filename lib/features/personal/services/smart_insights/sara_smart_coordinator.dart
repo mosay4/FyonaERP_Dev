@@ -76,7 +76,8 @@ class SaraSmartCoordinator {
   /// everything already there is history, never "just added").
   Set<String>? _knownTxIds;
   Set<String> _knownOverKeys = {};
-  Set<String>? _knownLowIds;
+  /// Accounts that had money (balance above zero) at the last look.
+  Set<String>? _knownPositiveIds;
   DateTime? _lastNewSpendAt;
   InsightTx? _lastNewSpend;
 
@@ -97,7 +98,7 @@ class SaraSmartCoordinator {
   void onUserChanged() {
     _knownTxIds = null;
     _knownOverKeys = {};
-    _knownLowIds = null;
+    _knownPositiveIds = null;
     _lastNewSpend = null;
     _lastNewSpendAt = null;
     poke(delay: const Duration(milliseconds: 500));
@@ -276,17 +277,16 @@ class SaraSmartCoordinator {
     final knownOver = _knownOverKeys;
     _knownTxIds = ids;
     _knownOverKeys = overKeys;
-    final low = SaraInsightEngine.lowAccounts(input);
-    final knownLow = _knownLowIds;
-    _knownLowIds = low.map((a) => a.id).toSet();
+    final hadMoney = _knownPositiveIds;
+    _knownPositiveIds = SaraInsightEngine.withMoney(input);
     if (known == null) return cooldown; // first look: all of it is history
 
     // An account that just reached zero or less (any cause: an expense
     // here or on another device): one calm heads-up per account per day.
-    final newlyLow = [
-      for (final a in low)
-        if (knownLow != null && !knownLow.contains(a.id)) a,
-    ];
+    // Owner 11-12: only an account that HAD money at the last look — a
+    // bank just created at zero is not «reached zero» (no alert until its
+    // first operation gives it a balance and it later falls back to zero).
+    final newlyLow = SaraInsightEngine.newlyEmptied(input, hadMoney);
     if (newlyLow.isNotEmpty) {
       final shown = await _instantNotice(
         InstantAlert(kind: 'lowBalance', account: newlyLow.first),

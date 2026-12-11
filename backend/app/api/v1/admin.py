@@ -65,6 +65,20 @@ def _settings_svc(db: AsyncSession) -> AdminSettingsService:
     return AdminSettingsService(db)
 
 
+async def _controls_with_payments(db: AsyncSession, controls: dict) -> dict:
+    """Controls as the apps see them: `payment_methods` merged with the
+    defaults, its Stripe switch read from the live Stripe setting."""
+    from ...domain.services import payment_methods_config as pmc
+    from ...domain.services.payment_service import PaymentService
+    try:
+        stripe_on = await PaymentService(db)._enabled()
+    except Exception:  # noqa: BLE001 - never break the controls snapshot
+        stripe_on = False
+    out = dict(controls)
+    out["payment_methods"] = pmc.merged(controls.get("payment_methods"), stripe_on)
+    return out
+
+
 # ── Helpers ──
 
 # ════════════════════════════════════════════════════════════
@@ -2181,6 +2195,9 @@ class ControlsUpdate(BaseModel):
     discounts: Optional[dict] = None
     urgency_countdown: Optional[dict] = None
     subscriber_counter: Optional[dict] = None
+    # Owner 11-12: bank transfer / Stripe / Apple switches + the transfer
+    # accounts (title, holder, number, on/off). See payment_methods_config.
+    payment_methods: Optional[dict] = None
 
 
 @router.get("/admin/controls")
@@ -2188,7 +2205,7 @@ async def get_admin_controls(
     db: AsyncSession = Depends(get_db),
     _=Depends(require_admin_perm("admin_controls", "read")),
 ):
-    return ok(await _settings_svc(db).get_controls())
+    return ok(await _controls_with_payments(db, await _settings_svc(db).get_controls()))
 
 
 @router.put("/admin/controls")
@@ -2208,6 +2225,18 @@ async def update_admin_controls(
             current[field] = val
     if body.force_paid_subscription is not None:
         current["force_paid_subscription"] = body.force_paid_subscription
+    if body.payment_methods is not None:
+        from ...domain.services import payment_methods_config as pmc
+        from ...domain.services.payment_service import PaymentService
+        try:
+            update, stripe_switch = pmc.clean_update(body.payment_methods)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        current["payment_methods"] = pmc.apply(current.get("payment_methods"), update)
+        if stripe_switch is not None:
+            # the one Stripe switch: the existing stripe_enabled setting
+            await PaymentService(db)._cfg_set("stripe_enabled", "true" if stripe_switch else "false")
+        logger.info("payment_methods_updated keys=%s stripe=%s", sorted(update), stripe_switch)
     await svc.save_controls(current)
     # ── Maintenance notifications (rebuilt rule set) ──
     #  FEATURE (زر واحد):  OFF → In-App only (naming the feature)
@@ -2364,14 +2393,14 @@ async def update_admin_controls(
                 )
     except Exception:  # noqa: BLE001
         pass
-    return ok(current)
+    return ok(await _controls_with_payments(db, current))
 
 
 @router.get("/controls")
 async def get_public_controls(db: AsyncSession = Depends(get_db)):
     """Public endpoint — the mobile app reads current platform controls to
     enforce maintenance, disabled sections/buttons and trial enablement."""
-    return ok(await _settings_svc(db).get_controls())
+    return ok(await _controls_with_payments(db, await _settings_svc(db).get_controls()))
 
 
 def _as_bool(v: object) -> bool:

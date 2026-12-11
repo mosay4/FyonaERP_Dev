@@ -1313,6 +1313,26 @@ class SaraInsightEngine {
       input.accounts.where((a) => a.balance <= 0).toList()
         ..sort((a, b) => a.id.compareTo(b.id));
 
+  /// Owner 11-12: accounts that HAD money at the previous look
+  /// ([hadMoney]) and are now at zero or below. A bank created at zero is
+  /// never in [hadMoney], so it gets no «reached zero» alert until an
+  /// operation gives it a balance and it later falls back to zero.
+  static List<InsightAccount> newlyEmptied(
+    SaraInsightInput input,
+    Set<String>? hadMoney,
+  ) =>
+      hadMoney == null
+          ? const []
+          : [
+              for (final a in lowAccounts(input))
+                if (hadMoney.contains(a.id)) a,
+            ];
+
+  static Set<String> withMoney(SaraInsightInput input) => {
+        for (final a in input.accounts)
+          if (a.balance > 0) a.id,
+      };
+
   /// Decides whether [tx] (a just-added expense) deserves an instant
   /// heads-up. Budget overruns are reported by the caller through
   /// [newlyOverBudgets]; this adds the "unusually big expense" check.

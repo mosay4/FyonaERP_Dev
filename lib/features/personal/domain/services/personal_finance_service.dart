@@ -1459,10 +1459,37 @@ class PersonalFinanceService {
   }
 
   /// Local-First UPDATE: local mirror + outbox op first, background replay.
-  Future<void> updateSavingsGoal(SavingsGoal goal) async {
-    final payload = goal.toServerJson();
+  ///
+  /// Owner 11-12: the edit form never carries the saved amount — it is the
+  /// goal's own (sum of its contributions) and is kept. When the currency
+  /// changes, the saved amount is converted to the new currency at the
+  /// current rate (it used to come back as zero). No rate → refused,
+  /// nothing changes.
+  Future<void> updateSavingsGoal(SavingsGoal goal, {CurrencyEngine? currencyEngine}) async {
+    final payload = goal.toServerJson()..remove('current_amount');
+    final old = await _localRow('personal_savings_goal', goal.id);
+    final saved = _moneyOf(old?['current_amount']);
+    final convertedSaved = _convertKept(
+        saved, old?['currency'] as String?, goal.currency, currencyEngine);
+    if (convertedSaved != saved) payload['current_amount'] = convertedSaved;
+    if (goal.targetAmount > 0) {
+      payload['is_completed'] = convertedSaved >= goal.targetAmount;
+    }
     await _offlineUpdate('personal_savings_goal', goal.id, payload);
     _scheduleSync();
+  }
+
+  static double _moneyOf(Object? v) =>
+      v is num ? v.toDouble() : (v is String ? double.tryParse(v) ?? 0 : 0);
+
+  /// [amount] in [from] expressed in [to] (unchanged when the currency
+  /// stays or nothing was paid). Throws [MissingExchangeRate] when no rate.
+  static double _convertKept(
+      double amount, String? from, String to, CurrencyEngine? engine) {
+    if (amount == 0 || from == null || from.isEmpty || from == to) return amount;
+    final converted = engine?.convertSafe(amount, from, to);
+    if (converted == null) throw MissingExchangeRate(from, to);
+    return (converted * 100).roundToDouble() / 100;
   }
 
   /// Contributes to a goal in ONE call. The backend deducts the money from
@@ -1601,8 +1628,25 @@ class PersonalFinanceService {
   }
 
   /// Local-First UPDATE: local mirror + outbox first, background replay.
-  Future<void> updateDebt(PersonalDebt debt) async {
+  ///
+  /// Owner 11-12: changing the currency converts what was already paid to
+  /// the new currency at the current rate (it used to keep the old number
+  /// as if it were the new currency). No rate → refused, nothing changes.
+  Future<void> updateDebt(PersonalDebt debt, {CurrencyEngine? currencyEngine}) async {
     final payload = debt.toServerJson();
+    final old = await _localRow('personal_debt', debt.id);
+    final paid = _moneyOf(old?['paid']);
+    final convertedPaid =
+        _convertKept(paid, old?['currency'] as String?, debt.currency, currencyEngine);
+    if (convertedPaid != paid) {
+      payload['paid'] = convertedPaid;
+      final rest = debt.amount - convertedPaid;
+      payload['remaining'] = rest <= 0 ? 0.0 : (rest * 100).roundToDouble() / 100;
+      if (debt.amount > 0 && rest <= 0) {
+        payload['is_paid'] = true;
+        payload['status'] = 'paid';
+      }
+    }
     await _offlineUpdate('personal_debt', debt.id, payload);
     _scheduleSync();
   }
