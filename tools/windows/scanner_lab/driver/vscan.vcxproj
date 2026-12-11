@@ -28,7 +28,6 @@
     <IntDir>$(ProjectDir)obj\</IntDir>
     <TargetName>vscan</TargetName>
     <SignMode>TestSign</SignMode>
-    <EnableInfverif>false</EnableInfverif>
   </PropertyGroup>
   <ItemDefinitionGroup>
     <ClCompile>
@@ -45,8 +44,6 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="vscan.c" />
-    <Inf Include="vscan.inx" />
-    <FilesToPackage Include="$(TargetPath)" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>

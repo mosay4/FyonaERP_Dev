@@ -39,7 +39,19 @@ jobs:
           $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
           & "$vs\MSBuild\Current\Bin\amd64\MSBuild.exe" tools\windows\scanner_lab\driver\vscan.vcxproj /p:Configuration=Release /p:Platform=x64 /v:m
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Get-ChildItem tools\windows\scanner_lab\driver\out -Recurse | Select-Object FullName, Length
+          # The package: INF, driver, and a catalogue signed with a certificate
+          # made here (these machines accept test-signed drivers).
+          New-Item -ItemType Directory package | Out-Null
+          Copy-Item tools\windows\scanner_lab\driver\out\vscan.dll package
+          (Get-Content tools\windows\scanner_lab\driver\vscan.inx -Raw).Replace('$ARCH$', 'amd64').Replace('$UMDFVERSION$', '2.15.0') | Set-Content package\vscan.inf -Encoding ascii
+          $kit = "${env:ProgramFiles(x86)}\Windows Kits\10\bin\10.0.26100.0"
+          & "$kit\x86\Inf2Cat.exe" "/driver:$PWD\package" /os:10_X64,Server10_X64 /uselocaltime
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=FYONA scanner lab' -CertStoreLocation Cert:\CurrentUser\My
+          & "$kit\x64\signtool.exe" sign /fd SHA256 /sha1 $cert.Thumbprint package\vscan.cat
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Export-Certificate $cert -FilePath package\lab.cer | Out-Null
+          Get-ChildItem package | Select-Object Name, Length
           cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" && cl /nologo /EHsc /O2 /MT /std:c++17 tools\windows\scanner_lab\labscan.cpp /Fe:labscan.exe hid.lib setupapi.lib user32.lib"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: subosito/flutter-action@v2
@@ -64,7 +76,7 @@ jobs:
           Copy-Item build/windows/x64/runner/Release lab/app -Recurse
           foreach ($d in 'msvcp140.dll','vcruntime140.dll','vcruntime140_1.dll') { Copy-Item "$env:WINDIR\System32\$d" lab/app -Force }
           Get-ChildItem lab/app -Include *.lib,*.exp,*.pdb -Recurse | Remove-Item
-          Copy-Item tools\windows\scanner_lab\driver\out lab/driver -Recurse
+          Copy-Item package lab/driver -Recurse
           Copy-Item labscan.exe lab
       - uses: actions/upload-artifact@v4
         with:
@@ -89,11 +101,8 @@ jobs:
       - name: Plug the virtual scanners in
         shell: pwsh
         run: |
-          $inf = Get-ChildItem lab/driver -Recurse -Filter vscan.inf | Where-Object { Test-Path (Join-Path $_.DirectoryName 'vscan.dll') } | Select-Object -First 1
-          $cat = Get-ChildItem $inf.DirectoryName -Filter *.cat | Select-Object -First 1
-          $cert = (Get-AuthenticodeSignature $cat.FullName).SignerCertificate
-          Export-Certificate -Cert $cert -FilePath lab.cer | Out-Null
-          foreach ($s in 'Root','TrustedPublisher') { Import-Certificate lab.cer -CertStoreLocation "Cert:\LocalMachine\$s" | Out-Null }
+          $inf = Get-Item lab/driver/vscan.inf
+          foreach ($s in 'Root','TrustedPublisher') { Import-Certificate lab/driver/lab.cer -CertStoreLocation "Cert:\LocalMachine\$s" | Out-Null }
           pnputil /add-driver $inf.FullName
           Add-Type -TypeDefinition @'
           using System; using System.Runtime.InteropServices; using System.Text;
