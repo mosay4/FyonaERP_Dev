@@ -51,7 +51,20 @@ jobs:
           & "$kit\x64\signtool.exe" sign /fd SHA256 /sha1 $cert.Thumbprint package\vscan.cat
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Export-Certificate -Cert $cert -FilePath package\lab.cer | Out-Null
-          Get-ChildItem package | Select-Object Name, Length
+          # com0com (virtual COM ports) comes without catalogues: give it some.
+          choco install com0com -y --no-progress | Select-Object -Last 2
+          New-Item -ItemType Directory com | Out-Null
+          Copy-Item "${env:ProgramFiles(x86)}\com0com\*" com -Include *.inf, *.sys, setup.dll, setupc.exe
+          foreach ($inf in Get-ChildItem com -Filter *.inf) {
+            $text = (Get-Content $inf.FullName) -notmatch '^\s*;?\s*CatalogFile'
+            $text -replace '^\s*\[Version\]\s*$', "[Version]`r`nCatalogFile=$($inf.BaseName).cat" | Set-Content $inf.FullName -Encoding ascii
+            Get-Content $inf.FullName -TotalCount 45 | Select-String 'Signature|Class|CatalogFile|DriverVer'
+          }
+          & "$kit\x86\Inf2Cat.exe" "/driver:$PWD\com" /os:10_X64,Server10_X64 /uselocaltime
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$kit\x64\signtool.exe" sign /fd SHA256 /sha1 $cert.Thumbprint com\*.cat
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-ChildItem package, com | Select-Object Name, Length
           cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" && cl /nologo /EHsc /O2 /MT /std:c++17 tools\windows\scanner_lab\labscan.cpp /Fe:labscan.exe hid.lib setupapi.lib user32.lib"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
@@ -59,6 +72,7 @@ jobs:
           name: lab-devices
           path: |
             package
+            com
             labscan.exe
           retention-days: 3
 
@@ -115,6 +129,7 @@ jobs:
           name: lab-devices
           path: lab
       - name: Plug the virtual scanners in
+        timeout-minutes: 6
         shell: pwsh
         run: |
           $inf = Get-Item lab/package/vscan.inf
@@ -143,10 +158,9 @@ jobs:
           }
           '@
           foreach ($id in 'root\FyonaLabPos','root\FyonaLabKeys','root\FyonaLabHand') { [Dev]::Add($id, $inf.FullName); "added $id" }
-          choco install com0com -y --no-progress | Select-Object -Last 3
-          Push-Location "${env:ProgramFiles(x86)}\com0com"
-          .\setupc.exe install PortName=COM20 -
-          .\setupc.exe list
+          Push-Location lab\com
+          .\setupc.exe --silent install PortName=COM20 -
+          .\setupc.exe --silent list
           Pop-Location
           Start-Sleep 8
           Get-PnpDevice -PresentOnly | Where-Object { $_.FriendlyName -match 'FYONA|com0com|HID|Barcode|Scanner' -or $_.Class -match 'Keyboard|Ports|Barcode|CNC|POS' } | Format-Table Status, Class, FriendlyName, InstanceId -AutoSize | Out-String -Width 220
@@ -155,6 +169,7 @@ jobs:
           "FYONA_LAB_KEYS=$(Id 'FYONA Lab keyboard scanner')" | Tee-Object -Append $env:GITHUB_ENV
           "FYONA_LAB_COM=$(Id '\(COM20\)')" | Tee-Object -Append $env:GITHUB_ENV
       - name: Scan
+        timeout-minutes: 30
         shell: pwsh
         run: |
           $env:FYONA_LAB_LOG = "$PWD\lab.log"

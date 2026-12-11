@@ -730,6 +730,8 @@ class PurchaseItemsSection extends ConsumerWidget {
           quantity: qty <= 0 ? 1 : qty,
           unitPrice: cost,
           isService: product['is_service'] == true,
+          lotNumber: gs1?.lot,
+          expiryDate: gs1 == null ? null : expiry,
         ));
         return;
       }
