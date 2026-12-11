@@ -457,13 +457,23 @@ class _CategoryDetailPageState extends ConsumerState<CategoryDetailPage> {
       // Computer + scanner (owner 11-12): the product with this exact code
       // opens directly.
       final c = code.trim().toLowerCase();
+      final keys = {for (final k in deskLookupKeys(code.trim())) k.toLowerCase()};
       final exact = _products.where((p) =>
-          '${p['barcode'] ?? ''}'.trim().toLowerCase() == c ||
+          keys.contains('${p['barcode'] ?? ''}'.trim().toLowerCase()) ||
           '${p['sku'] ?? ''}'.trim().toLowerCase() == c);
-      if (exact.isNotEmpty) {
+      var id = exact.length == 1 ? '${exact.single['id']}' : null;
+      if (id == null && exact.isEmpty) {
+        // The barcode of one of its units (a carton…).
+        try {
+          final res = await ref.read(inventoryApiProvider).resolveBarcode(code);
+          id = (res['product'] as Map?)?['id']?.toString();
+        } catch (_) {}
+        if (!_active) return;
+      }
+      if (id != null) {
         unawaited(ScanSfx.success());
         await openCommerceRecord(context, RouteNames.inventoryProduct,
-            '${exact.first['id']}', fromLocal: widget.localTarget?.scope);
+            id, fromLocal: widget.localTarget?.scope);
         if (_active) await _load();
         return;
       }

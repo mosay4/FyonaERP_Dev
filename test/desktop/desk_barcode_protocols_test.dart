@@ -7,6 +7,7 @@
 // key events — only the timing differs), and COM-port scanners (USB Virtual
 // COM / CDC, RS-232 through an adapter, Bluetooth SPP all appear in Windows
 // as a COM port) through a fake port backend.
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -16,6 +17,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fyona_flutter/core/desktop/desk_barcode.dart';
+import 'package:fyona_flutter/core/desktop/desk_input_device.dart';
 import 'package:fyona_flutter/core/desktop/desk_serial_scanner.dart';
 import 'package:fyona_flutter/core/desktop/desktop_edition.dart';
 import 'package:fyona_flutter/core/localization/app_localizations.dart';
@@ -23,6 +25,7 @@ import 'package:fyona_flutter/core/network/api_client.dart';
 import 'package:fyona_flutter/features/sales/data/sales_api.dart';
 import 'package:fyona_flutter/features/sales/presentation/providers/sale_providers.dart';
 import 'package:fyona_flutter/features/sales/presentation/widgets/sale_items_section.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 /// Every symbology the owner listed, as the scanner sends it.
 const symbologies = {
@@ -35,6 +38,13 @@ const symbologies = {
   'QR': 'https://fyona.app/p?id=7&q=عصير',
   'Data Matrix': '010628100012345617261231',
 };
+
+/// Keys come exactly this far apart, however slow the test machine is.
+void _keysEvery(int ms) {
+  var t = 0;
+  DeskBarcode.keyMs = () => t += ms;
+  addTearDown(() => DeskBarcode.keyMs = DeskBarcode.realMs);
+}
 
 Future<void> _typeText(
   WidgetTester tester,
@@ -54,16 +64,15 @@ Future<void> _typeText(
   await tester.sendKeyEvent(end);
 }
 
-class _FakePort implements DeskSerialPort {
-  final pending = <Uint8List>[];
-  bool gone = false;
+class _FakePort implements DeskPortLink {
+  _FakePort(this.baud, this.onData, this.onGone);
+  final int baud;
+  final void Function(Uint8List) onData;
+  final void Function() onGone;
   bool closed = false;
-  void send(String s) => pending.add(Uint8List.fromList(utf8.encode(s)));
-  @override
-  Uint8List? read() {
-    if (gone) return null;
-    if (pending.isEmpty) return Uint8List(0);
-    return pending.removeAt(0);
+  void send(String s) => bytes(utf8.encode(s));
+  void bytes(List<int> b) {
+    if (!closed) onData(Uint8List.fromList(b));
   }
 
   @override
@@ -71,22 +80,40 @@ class _FakePort implements DeskSerialPort {
 }
 
 class _FakeBackend implements DeskSerialBackend {
-  final present = <String>{};
+  final present = <DeskPort>[];
   final busy = <String>{};
   final printers = <String>{};
   final opened = <String, _FakePort>{};
   final openCalls = <String>[];
+  void unplug(String name) => present.removeWhere((p) => p.name == name);
   @override
-  List<String> ports() => [...present];
+  Future<List<DeskPort>> ports() async => [...present];
   @override
   Set<String> printerPorts() => printers;
   @override
-  DeskSerialPort? open(String name) {
+  DeskPortLink open(
+    String name, {
+    required int baud,
+    required void Function(bool ok) onOpen,
+    required void Function(Uint8List data) onData,
+    required void Function() onGone,
+  }) {
     openCalls.add(name);
-    if (busy.contains(name)) return null;
-    return opened[name] = _FakePort();
+    final port = _FakePort(baud, onData, onGone);
+    if (!busy.contains(name)) opened[name] = port;
+    scheduleMicrotask(() => onOpen(!busy.contains(name)));
+    return port;
   }
 }
+
+const _cdc = DeskPort('COM3',
+    instance: r'USB\VID_0C2E&PID_0B6A&MI_00\7&1', label: 'Honeywell 1470g');
+const _adapter = DeskPort('COM7',
+    instance: r'FTDIBUS\VID_0403+PID_6001+A5\0000',
+    label: 'USB Serial Port (COM7) FTDI');
+const _spp = DeskPort('COM9',
+    instance: r'BTHENUM\{00001101}_VID&0001\7&2&0&00112233AABB_C00000000',
+    label: 'Standard Serial over Bluetooth link (COM9)');
 
 class _Sales extends SalesApi {
   _Sales() : super(ApiClient(dio: Dio()));
@@ -113,6 +140,7 @@ class _Sales extends SalesApi {
 void main() {
   var fakeNow = 0;
   setUp(() {
+    SharedPreferences.setMockInitialValues({});
     DesktopEdition.debugOverride = true;
     DeskBarcode.resetAll();
     DeskBarcode.maxGap = const Duration(milliseconds: 300);
@@ -122,7 +150,7 @@ void main() {
   tearDown(() {
     DesktopEdition.debugOverride = null;
     DeskBarcode.maxGap = DeskBarcode.defaultMaxGap;
-    DeskBarcode.clockMs = () => DateTime.now().millisecondsSinceEpoch;
+    DeskBarcode.clockMs = DeskBarcode.realMs;
   });
 
   Future<List<String>> hostTarget(WidgetTester tester) async {
@@ -215,141 +243,316 @@ void main() {
   });
 
   group('COM-port scanners (Virtual COM / RS-232 / Bluetooth SPP)', () {
-    test('decoder: CR, LF, CRLF, Tab, ETX and a pause all end a code', () {
+    var now = 0;
+    setUp(() => now = 0);
+
+    (DeskSerialScanners, List<(String, String)>) scanners(_FakeBackend b) {
+      final codes = <(String, String)>[];
+      final s = DeskSerialScanners(b, (c, p) {
+        codes.add((c, p));
+        return true;
+      }, clock: () => now);
+      addTearDown(s.stop);
+      return (s, codes);
+    }
+
+    Future<void> settle() => Future<void>.delayed(Duration.zero);
+
+    test('decoder: CR, LF, CRLF, Tab and ETX end a label; GS is kept', () {
       final d = DeskScanDecoder();
-      expect(d.feed(utf8.encode('96385074\r'), 0), ['96385074']);
-      expect(d.feed(utf8.encode('036000291452\n'), 10), ['036000291452']);
-      expect(d.feed(utf8.encode('01234565\r\n'), 20), ['01234565']);
-      expect(d.feed(utf8.encode('FY-01\t'), 30), ['FY-01']);
-      expect(d.feed([0x02, ...utf8.encode('ABC123'), 0x03], 40), ['ABC123']);
-      expect(d.feed(utf8.encode('NOEND123'), 50), isEmpty);
-      expect(d.tick(80), isEmpty, reason: 'still within the pause');
-      expect(d.tick(120), ['NOEND123']);
+      expect(d.feed(utf8.encode('96385074\r')), ['96385074']);
+      expect(d.feed(utf8.encode('01234565\r\n')), ['01234565']);
+      expect(d.feed(utf8.encode('FY-01\t')), ['FY-01']);
+      expect(d.feed([0x02, ...utf8.encode('ABC123'), 0x03]), ['ABC123']);
+      expect(d.feed([0x41, 0x1D, 0x42, 0x0D]), ['A\x1DB']);
+      expect(d.feed(utf8.encode('NOEND')), isEmpty);
+      expect(d.flush(), ['NOEND']);
     });
 
-    test('decoder: a code split over many reads, UTF-8 QR, GS1 separators', () {
+    test('a label split over many reads (UTF-8 QR)', () {
       final d = DeskScanDecoder();
       final qr = utf8.encode('https://fyona.app/p?q=عصير\r');
       final out = <String>[];
       for (var i = 0; i < qr.length; i += 3) {
-        out.addAll(d.feed(qr.sublist(i, (i + 3).clamp(0, qr.length)), i));
+        out.addAll(d.feed(qr.sublist(i, (i + 3).clamp(0, qr.length))));
       }
       expect(out, ['https://fyona.app/p?q=عصير']);
+    });
+
+    test('found without any setting; unplug and plug back', () async {
+      final b = _FakeBackend()..present.addAll([_cdc, _adapter, _spp]);
+      final (s, codes) = scanners(b);
+      await s.rescan();
+      await settle();
+      expect(s.listening.toSet(), {'COM3', 'COM7', 'COM9'});
+      b.opened['COM3']!.send('6281000000014\r');
+      b.opened['COM7']!.send('96385074\r');
+      b.opened['COM9']!.send('036000291452\r');
+      expect(codes, [
+        ('6281000000014', 'COM3'),
+        ('96385074', 'COM7'),
+        ('036000291452', 'COM9'),
+      ]);
+      b.unplug('COM3');
+      b.opened['COM3']!.onGone();
+      expect(s.listening.toSet(), {'COM7', 'COM9'});
+      b.present.add(_cdc);
+      await s.rescan();
+      await settle();
+      b.opened['COM3']!.send('01234565\r');
+      expect(codes.last, ('01234565', 'COM3'));
+    });
+
+    test('a label without a terminator ends with a pause', () async {
+      final b = _FakeBackend()..present.add(_cdc);
+      final (s, codes) = scanners(b);
+      await s.rescan();
+      await settle();
+      b.opened['COM3']!.send('9638');
+      b.opened['COM3']!.send('5074');
+      expect(codes, isEmpty);
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+      expect(codes, [('96385074', 'COM3')]);
+    });
+
+    test('printers, scales, displays, modems and GPS are never opened',
+        () async {
+      final b = _FakeBackend()
+        ..printers.add('COM1')
+        ..present.addAll(const [
+          DeskPort('COM1', label: 'Communications Port'),
+          DeskPort('COM4', label: 'CAS Scale USB Serial'),
+          DeskPort('COM5', label: 'Customer Display VFD'),
+          DeskPort('COM6', label: 'Some device', kind: 'Modem'),
+          DeskPort('COM8', label: 'u-blox GNSS receiver'),
+          DeskPort('COM10',
+              instance: r'BTHENUM\{00001101}_LOCALMFG&0000\7&2&0&_000000000000'),
+        ]);
+      final (s, _) = scanners(b);
+      await s.rescan();
+      await settle();
+      expect(b.openCalls, isEmpty);
+    });
+
+    test('an unnamed scale is given back at its first message', () async {
+      for (final message in [
+        'ST,GS,+  0.500kg\r\n',
+        '  1.250 kg\r\n',
+        '+0012.5\r\n',
+        '0.500\r\n',
+      ]) {
+        final b = _FakeBackend()..present.add(_adapter);
+        final (s, codes) = scanners(b);
+        await s.rescan();
+        await settle();
+        b.opened['COM7']!.send(message);
+        expect(codes, isEmpty, reason: message);
+        expect(b.opened['COM7']!.closed, isTrue);
+        now += 600000;
+        await s.rescan();
+        expect(b.openCalls, hasLength(1), reason: 'left alone afterwards');
+        b.unplug('COM7');
+        await s.rescan();
+        b.present.add(_adapter);
+        await s.rescan();
+        expect(b.openCalls, hasLength(2), reason: 'a new plug, a new look');
+      }
+    });
+
+    test('another program in front: unknown ports are given back', () async {
+      final b = _FakeBackend()..present.addAll([_cdc, _adapter]);
+      final (s, _) = scanners(b);
+      await s.rescan();
+      await settle();
+      s.active = false;
+      expect(b.opened['COM7']!.closed, isTrue);
+      expect(b.opened['COM3']!.closed, isFalse, reason: 'a named scanner');
+      await s.rescan();
+      expect(b.openCalls, hasLength(2));
+      s.active = true;
+      await settle();
+      await settle();
+      expect(s.listening.toSet(), {'COM3', 'COM7'});
+    });
+
+    test('a port that gave a real item number is remembered', () async {
+      final b = _FakeBackend()..present.add(_adapter);
+      final (s, _) = scanners(b);
+      await s.rescan();
+      await settle();
+      b.opened['COM7']!.send('6281000000014\r');
+      expect(_adapter.role, DeskPortRole.scanner);
+      s.active = false;
+      expect(b.opened['COM7']!.closed, isFalse);
+    });
+
+    test('a busy or distant port is asked less and less often', () async {
+      final b = _FakeBackend()
+        ..present.add(_spp)
+        ..busy.add('COM9');
+      final (s, _) = scanners(b);
+      for (now = 0; now < 120000; now += 2000) {
+        await s.rescan();
+        await settle();
+      }
+      expect(b.openCalls.length, inInclusiveRange(3, 6));
+      b.busy.clear();
+      now += 60000;
+      await s.rescan();
+      await settle();
+      expect(s.listening, ['COM9']);
+    });
+
+    test('an RS-232 scanner at another speed is found', () async {
+      final b = _FakeBackend()..present.add(_adapter);
+      final (s, codes) = scanners(b);
+      await s.rescan();
+      await settle();
+      b.opened['COM7']!.bytes([0x80, 0x98, 0x00, 0xE6, 0x86, 0x0D]);
+      await settle();
+      expect(b.opened['COM7']!.baud, 115200);
+      b.opened['COM7']!.send('96385074\r');
+      expect(codes, [('96385074', 'COM7')]);
+    });
+  });
+
+  group('the device behind the keys', () {
+    const scanner = 11, hand = 22;
+    final usage = {
+      for (var c = 0; c < 10; c++) c: [0x0B, 2, 3, 4, 5, 6, 7, 8, 9, 10][c],
+    };
+    final digits = {
+      for (var c = 0; c < 10; c++)
+        c: LogicalKeyboardKey(0x30 + c),
+    };
+
+    Future<void> digit(WidgetTester t, int device, int d) async {
+      DeskKeyboards.onRawKey(device, usage[d]!);
+      await t.sendKeyDownEvent(digits[d]!, character: '$d');
+      await t.sendKeyUpEvent(digits[d]!);
+    }
+
+    Future<void> type(WidgetTester t, int device, String code,
+        {bool enter = true}) async {
+      for (final ch in code.split('')) {
+        await digit(t, device, int.parse(ch));
+      }
+      if (!enter) return;
+      DeskKeyboards.onRawKey(device, 0x1C);
+      await t.sendKeyEvent(LogicalKeyboardKey.enter);
+    }
+
+    void plug() => DeskKeyboards.setDevices([
+          DeskKeyboard(scanner,
+              path: r'\\?\HID#VID_0C2E&PID_0901#7&1', product: 'Honeywell 1400g'),
+          DeskKeyboard(hand, path: r'\\?\HID#VID_046D&PID_C31C#6&2',
+              product: 'Logitech USB Keyboard'),
+        ]);
+
+    testWidgets('a slow scanner is read: speed does not decide',
+        (tester) async {
+      DeskBarcode.maxGap = DeskBarcode.defaultMaxGap;
+      _keysEvery(90);
+      plug();
+      final scans = await hostTarget(tester);
+      await type(tester, scanner, '96385074');
+      await tester.pump(const Duration(seconds: 1));
+      expect(scans, ['96385074']);
+    });
+
+    testWidgets('a person\'s keyboard is never a scan when a scanner is there',
+        (tester) async {
+      plug();
+      final scans = await hostTarget(tester);
+      for (var i = 0; i < 6; i++) {
+        DeskKeyboards.onRawKey(hand, 0x0E);
+        await tester.sendKeyEvent(LogicalKeyboardKey.backspace);
+      }
+      await type(tester, hand, '96385074');
+      await tester.pump(const Duration(seconds: 1));
+      expect(scans, isEmpty);
+      await type(tester, scanner, '96385074');
+      await tester.pump(const Duration(seconds: 1));
+      expect(scans, ['96385074']);
+    });
+
+    testWidgets('someone types while the scanner reads: both stay whole',
+        (tester) async {
+      plug();
+      final scans = await hostTarget(tester);
+      for (final (a, b) in const [(9, 1), (6, 2), (3, 3), (8, 4), (5, 5)]) {
+        await digit(tester, scanner, a);
+        await digit(tester, hand, b);
+      }
+      await type(tester, scanner, '074');
+      await tester.pump(const Duration(seconds: 1));
+      expect(scans, ['96385074']);
+    });
+
+    testWidgets('a scanner without Enter, and its short codes',
+        (tester) async {
+      plug();
+      final scans = await hostTarget(tester);
+      await type(tester, scanner, '96385074', enter: false);
+      await tester.pump(const Duration(milliseconds: 300));
+      await type(tester, scanner, '12', enter: false);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(scans, ['96385074', '12']);
+    });
+
+    testWidgets('an unnamed scanner is recognised after two labels',
+        (tester) async {
+      const id = 33;
+      DeskKeyboards.setDevices([DeskKeyboard(id, path: 'generic', product: 'HID')]);
+      final scans = await hostTarget(tester);
+      await type(tester, id, '96385074');
+      expect(DeskKeyboards.hasScanner, isFalse);
+      fakeNow += 1000;
+      await type(tester, id, '01234565');
+      expect(DeskKeyboards.hasScanner, isTrue);
+      await tester.pump(const Duration(seconds: 1));
+      expect(scans, ['96385074', '01234565']);
+    });
+
+    testWidgets('outside a products screen the scanner simply types',
+        (tester) async {
+      plug();
+      await tester.pumpWidget(
+          const MaterialApp(home: Scaffold(body: TextField(autofocus: true))));
+      DeskKeyboards.onRawKey(scanner, usage[5]!);
       expect(
-        d.feed([
-          ...utf8.encode(']d2010628100012345617'),
-          0x1D,
-          ...utf8.encode('10AB\r'),
-        ], 0),
-        ['01062810001234561710AB'],
+        await tester.sendKeyDownEvent(digits[5]!, character: '5'),
+        isFalse,
+        reason: 'not taken from the field',
       );
+      await tester.sendKeyUpEvent(digits[5]!);
     });
 
-    test('every symbology through a COM port', () {
-      for (final entry in symbologies.entries) {
-        final d = DeskScanDecoder();
-        expect(d.feed(utf8.encode('${entry.value}\r\n'), 0), [
-          entry.value,
-        ], reason: entry.key);
-      }
-    });
-
-    test(
-      'found without any setting, unplug, plug back, printers left alone',
-      () {
-        final backend = _FakeBackend()
-          ..present.addAll({'COM1', 'COM3', 'COM7'})
-          ..printers.add('COM1');
-        var now = 0;
-        final codes = <(String, String)>[];
-        final s = DeskSerialScanners(
-          backend,
-          (c, p) => codes.add((c, p)),
-          clock: () => now,
-        );
-        s.rescan();
-        expect(s.listening.toSet(), {
-          'COM3',
-          'COM7',
-        }, reason: 'COM1 is a printer port');
-        expect(backend.openCalls, isNot(contains('COM1')));
-
-        backend.opened['COM3']!.send('6281000123456\r');
-        backend.opened['COM7']!.send('96385074\r');
-        s.poll();
-        expect(codes, [('6281000123456', 'COM3'), ('96385074', 'COM7')]);
-
-        // Unplugged: the read fails → dropped and closed.
-        final old = backend.opened['COM3']!..gone = true;
-        backend.present.remove('COM3');
-        now += 10;
-        s.poll();
-        expect(old.closed, isTrue);
-        expect(s.listening, ['COM7']);
-
-        // Plugged back (new port object) → picked up at the next rescan.
-        backend.present.add('COM3');
-        now += 2000;
-        s.rescan();
-        expect(s.listening.toSet(), {'COM3', 'COM7'});
-        backend.opened['COM3']!.send('01234565\r');
-        s.poll();
-        expect(codes.last, ('01234565', 'COM3'));
-      },
-    );
-
-    test('a busy port is retried later, not hammered', () {
-      final backend = _FakeBackend()
-        ..present.add('COM4')
-        ..busy.add('COM4');
-      var now = 0;
-      final s = DeskSerialScanners(backend, (_, _) {}, clock: () => now);
-      s.rescan();
-      now += 2000;
-      s.rescan();
-      expect(backend.openCalls, ['COM4'], reason: 'waits before retrying');
-      backend.busy.clear();
-      now += 6000;
-      s.rescan();
-      expect(s.listening, ['COM4']);
-    });
-
-    test('a Bluetooth SPP scanner that drops and reconnects keeps working', () {
-      final backend = _FakeBackend()..present.add('COM9');
-      var now = 0;
-      final codes = <String>[];
-      final s = DeskSerialScanners(
-        backend,
-        (c, _) => codes.add(c),
-        clock: () => now,
-      );
-      for (var round = 0; round < 5; round++) {
-        now += 2000;
-        s.rescan();
-        backend.opened['COM9']!.send('ROUND$round\r');
-        s.poll();
-        backend.opened['COM9']!.gone = true; // link lost
-        now += 10;
-        s.poll();
-        expect(s.listening, isEmpty);
-      }
-      expect(codes, [for (var r = 0; r < 5; r++) 'ROUND$r']);
-    });
-
-    test('no CPU / memory build-up: 10 000 polls of idle ports', () {
-      final backend = _FakeBackend()..present.addAll({'COM3', 'COM5'});
-      var now = 0;
-      final s = DeskSerialScanners(backend, (_, _) {}, clock: () => now);
-      s.rescan();
-      final sw = Stopwatch()..start();
-      for (var i = 0; i < 10000; i++) {
-        now++;
-        s.poll();
-      }
-      sw.stop();
-      // ignore: avoid_print
-      print('IDLE-POLL 10000 polls x 2 ports: ${sw.elapsedMilliseconds} ms');
-      expect(sw.elapsedMilliseconds, lessThan(1000));
+    testWidgets('GS sent as Ctrl+] is kept; Arabic layout reads Latin codes',
+        (tester) async {
+      plug();
+      final labels = <DeskScan>[];
+      await tester.pumpWidget(MaterialApp(
+        home: DeskScanTarget(
+            onLabel: labels.add, child: const Scaffold(body: SizedBox())),
+      ));
+      await type(tester, scanner, '0106281000000014', enter: false);
+      await type(tester, scanner, '10', enter: false);
+      // «A» with the Arabic layout on.
+      DeskKeyboards.onRawKey(scanner, 0x1E);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.keyA, character: 'ش');
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.keyA);
+      await type(tester, scanner, '7', enter: false);
+      DeskKeyboards.onRawKey(scanner, 0x1D);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      DeskKeyboards.onRawKey(scanner, 0x1B);
+      await tester.sendKeyEvent(LogicalKeyboardKey.bracketRight);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await type(tester, scanner, '17271231');
+      await tester.pump(const Duration(seconds: 1));
+      expect(labels.single.code, '6281000000014');
+      expect(labels.single.gs1!.lot, 'a7');
+      expect(labels.single.gs1!.expiry, DateTime(2027, 12, 31));
     });
   });
 

@@ -33,6 +33,9 @@ import '../../data/returns_api.dart';
 import 'return_success_dialog.dart';
 import 'package:fyona_flutter/shared/widgets/fyona_text_field.dart';
 import '../../../../core/desktop/desk_barcode.dart';
+import '../../../../core/desktop/desktop_edition.dart';
+import '../../../../core/desktop/desktop_sessions.dart';
+import '../providers/return_draft.dart';
 import '../../../invoices/presentation/widgets/invoice_qr_scan.dart';
 import '../../../inventory/presentation/providers/inventory_providers.dart';
 import '../../../../shared/services/scan_sfx.dart';
@@ -69,8 +72,101 @@ class _ReturnCreatePageState extends ConsumerState<ReturnCreatePage> {
   bool _saving = false;
   String? _commandId;
   late final ReturnsApi _source;
+  late String _kind = widget.kind;
 
-  bool get _isSale => widget.kind == 'sale_return';
+  /// The session of the computer's top bar this page belongs to: what is
+  /// entered is kept while another session is on screen. Null on phones.
+  String? _sessionId;
+  bool get _session => _sessionId != null;
+  bool _saved = false;
+  late final _draft = ref.read(returnDraftProvider.notifier);
+
+  @override
+  void setState(VoidCallback fn) {
+    super.setState(fn);
+    _keepDraft();
+  }
+
+  void _keepDraft() {
+    if (!_session || !mounted || _saved) return;
+    // Another session is on screen already: its draft is not this page's.
+    if (ref.read(desktopSessionsProvider).activeId != _sessionId) return;
+    final invoice = _invoice;
+    final draft = invoice == null
+        ? null
+        : ReturnDraft(
+            source: _source,
+            kind: _kind,
+            invoice: invoice,
+            items: _items,
+            returned: {..._returned},
+            qty: {..._qty},
+            restock: {..._restock},
+            reason: _reasonCtrl.text,
+            account: _account,
+            rate: _rate,
+            rateSource: _rateSource,
+            rateTimestamp: _rateTimestamp,
+            commandId: _commandId,
+          );
+    _draft.state = draft;
+  }
+
+  /// Gives back what was entered, then reads what has been returned from this
+  /// invoice meanwhile (another session may have returned part of it).
+  Future<void> _restoreDraft(ReturnDraft d) async {
+    _reasonCtrl.text = d.reason;
+    setState(() {
+      _invoice = d.invoice;
+      _items = d.items;
+      _returned.addAll(d.returned);
+      _qty.addAll(d.qty);
+      _restock.addAll(d.restock);
+      _account = d.account;
+      _rate = d.rate;
+      _rateSource = d.rateSource;
+      _rateTimestamp = d.rateTimestamp;
+      _commandId = d.commandId;
+    });
+    final id = '${d.invoice['id']}';
+    try {
+      final inv = await _source.getInvoice(id);
+      if (!_current) return;
+      final prior = await _source.list(invoiceId: id);
+      if (!_current || _saving || '${_invoice?['id']}' != id) return;
+      setState(() {
+        _invoice = inv;
+        _items = [
+          for (final m in (inv['items'] as List? ?? const []))
+            if (m is Map) Map<String, dynamic>.from(m)
+        ];
+        _returned
+          ..clear()
+          ..addAll(_returnedOf(prior));
+        for (final it in _items) {
+          final line = '${it['id']}';
+          _qty[line] = (_qty[line] ?? 0).clamp(0, _remaining(it)).toDouble();
+        }
+      });
+    } catch (_) {
+      // The books refuse a wrong quantity when the return is saved.
+    }
+  }
+
+  static Map<String, double> _returnedOf(List<dynamic> prior) {
+    final returned = <String, double>{};
+    for (final r in prior.whereType<Map>()) {
+      for (final it in (r['items'] as List? ?? const [])) {
+        if (it is! Map) continue;
+        final iid = (it['invoice_item_id'] ?? '').toString();
+        if (iid.isEmpty) continue;
+        returned[iid] = (returned[iid] ?? 0) + parseMoney(it['quantity']);
+      }
+    }
+    return returned;
+  }
+
+  bool get _isSale => _kind == 'sale_return';
   String get _invoiceType => _isSale ? 'sale' : 'purchase';
   bool get _current => mounted &&
       identical(_source, ref.read(returnsApiProvider)) &&
@@ -80,6 +176,21 @@ class _ReturnCreatePageState extends ConsumerState<ReturnCreatePage> {
   void initState() {
     super.initState();
     _source = ref.read(returnsApiProvider);
+    if (DesktopEdition.enabled && widget.localTarget == null) {
+      final active = ref.read(desktopSessionsProvider).active;
+      if (active.kind.isReturn) {
+        _sessionId = active.id;
+        _kind = active.kind.returnKind;
+        _reasonCtrl.addListener(_keepDraft);
+      }
+    }
+    final kept = _session ? ref.read(returnDraftProvider) : null;
+    if (kept != null && kept.kind == _kind && identical(kept.source, _source)) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (_current) unawaited(_restoreDraft(kept));
+      });
+      return;
+    }
     if (widget.initialInvoiceId.isNotEmpty && _current) {
       WidgetsBinding.instance.addPostFrameCallback(
           (_) => _loadInvoiceById(widget.initialInvoiceId));
@@ -475,7 +586,7 @@ class _ReturnCreatePageState extends ConsumerState<ReturnCreatePage> {
   Future<void> _pickInvoice() async {
     if (!_current || _saving) return;
     final chosen = await context.push<Map<String, dynamic>>(
-        '${RouteNames.returnsPickInvoice}?kind=${widget.kind}');
+        '${RouteNames.returnsPickInvoice}?kind=$_kind');
     if (chosen == null || !_current || _saving) return;
     final chosenType = (chosen['invoice_type'] ?? '').toString();
     if (chosenType.isNotEmpty && chosenType != _invoiceType) {
@@ -517,6 +628,13 @@ class _ReturnCreatePageState extends ConsumerState<ReturnCreatePage> {
       ),
     );
     if (go != true || !_current) return;
+    if (_session) {
+      // Same session, other side.
+      ref.read(desktopSessionsProvider.notifier).changeReturnKind(targetKind);
+      setState(() => _kind = targetKind);
+      await _loadInvoiceById('${chosen['id']}');
+      return;
+    }
     openCommerceRecord(context, RouteNames.returnsAdd, '${chosen['id']}', kind: targetKind, replace: true);
   }
 
@@ -529,15 +647,7 @@ class _ReturnCreatePageState extends ConsumerState<ReturnCreatePage> {
       final inv = await api.getInvoice(invoiceId);
       if (!_current) return;
       final prior = await api.list(invoiceId: invoiceId);
-      final returned = <String, double>{};
-      for (final r in prior.whereType<Map>()) {
-        for (final it in (r['items'] as List? ?? const [])) {
-          if (it is! Map) continue;
-          final iid = (it['invoice_item_id'] ?? '').toString();
-          if (iid.isEmpty) continue;
-          returned[iid] = (returned[iid] ?? 0) + parseMoney(it['quantity']);
-        }
-      }
+      final returned = _returnedOf(prior);
       if (!_current) return;
       setState(() {
         _invoice = inv;
@@ -651,6 +761,11 @@ class _ReturnCreatePageState extends ConsumerState<ReturnCreatePage> {
         if (choice == 'always' && _current) ref.invalidate(bizPaymentPrefProvider);
       }
       if (!_current) return;
+      // Saved: nothing left to keep.
+      if (_session) {
+        _saved = true;
+        _draft.state = null;
+      }
 
       invalidateInventoryData(ref);
       ref.invalidate(returnsListProvider);
@@ -694,6 +809,21 @@ class _ReturnCreatePageState extends ConsumerState<ReturnCreatePage> {
     }
   }
 
+  void _back() {
+    if (context.canPop()) {
+      context.pop();
+      return;
+    }
+    // A session: the page of returns, with this one still in the top bar
+    // when something was entered.
+    if (_session && _invoice != null) {
+      ref
+          .read(desktopSessionsProvider.notifier)
+          .showWorkspace(RouteNames.returns);
+    }
+    context.go(RouteNames.returns);
+  }
+
   void _msg(String text) {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
@@ -731,7 +861,7 @@ class _ReturnCreatePageState extends ConsumerState<ReturnCreatePage> {
         leading: IconButton(
           icon: const Icon(Icons.arrow_back_ios_new, size: 20),
           color: AppColors.textPrimary,
-          onPressed: () => context.pop(),
+          onPressed: _back,
         ),
       ),
       body: SafeArea(

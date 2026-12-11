@@ -208,11 +208,21 @@ class PurchaseItemsSection extends ConsumerWidget {
   /// duplicates); unknown codes offer a one-tap «create product with this
   /// barcode» that opens quick-add with the code pre-filled.
   Future<void> _handleBarcode(
-      BuildContext context, WidgetRef ref, String code) async {
+      BuildContext context, WidgetRef ref, String code,
+      {Gs1Data? gs1}) async {
     final l10n = AppLocalizations.of(context);
     final existing = await _resolveByBarcode(ref, code);
+    if (gs1?.uncertain == true && context.mounted) {
+      ScaffoldMessenger.maybeOf(context)
+        ?..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(
+          content: Text(l10n.translate('deskLotCheck'),
+              style: const TextStyle(fontFamily: 'Cairo')),
+          behavior: SnackBarBehavior.floating,
+        ));
+    }
     if (existing != null) {
-      _addResolved(ref, existing);
+      _addResolved(ref, existing, gs1: gs1);
       return;
     }
     if (!context.mounted) return;
@@ -239,19 +249,24 @@ class PurchaseItemsSection extends ConsumerWidget {
       ),
     );
     if (create == true && context.mounted) {
-      await _quickAdd(context, ref, initialBarcode: code);
+      await _quickAdd(context, ref, initialBarcode: code, gs1: gs1);
     }
   }
 
   void _addResolved(
-      WidgetRef ref, (Map<String, dynamic>, Map<String, dynamic>?) existing) {
+      WidgetRef ref, (Map<String, dynamic>, Map<String, dynamic>?) existing,
+      {Gs1Data? gs1}) {
+    // The batch and expiry printed in a GS1 label go to the received lot.
+    final lot = gs1?.lot;
+    final expiry = gs1?.expiry;
     final product = existing.$1;
     final unit = existing.$2;
     // Product found by barcode → success beep in sync with the added line.
     unawaited(ScanSfx.success());
     if (DesktopEdition.enabled) {
       // Computer (owner 11-12): the same product scanned again adds to its
-      // line's quantity instead of a second line (plain lines only).
+      // line's quantity instead of a second line (another batch or expiry
+      // date is another line: it becomes its own lot).
       final notifier = ref.read(purchaseDraftProvider.notifier);
       final items = ref.read(purchaseDraftProvider).items;
       final pid = product['id']?.toString();
@@ -262,8 +277,8 @@ class PurchaseItemsSection extends ConsumerWidget {
             it.productId == pid &&
             it.unitId == uid &&
             it.newProduct == null &&
-            it.lotNumber == null &&
-            it.expiryDate == null) {
+            it.lotNumber == lot &&
+            it.expiryDate == expiry) {
           notifier.updateItem(i, it.copyWith(quantity: it.quantity + 1));
           return;
         }
@@ -277,6 +292,8 @@ class PurchaseItemsSection extends ConsumerWidget {
           factor: (unit?['factor'] as num?)?.toDouble() ?? 1,
           unitPrice: _priceOf(product),
           isService: product['is_service'] == true,
+          lotNumber: lot,
+          expiryDate: expiry,
         ));
   }
 
@@ -388,7 +405,7 @@ class PurchaseItemsSection extends ConsumerWidget {
   }
 
   Future<void> _quickAdd(BuildContext context, WidgetRef ref,
-      {String? initialBarcode}) async {
+      {String? initialBarcode, Gs1Data? gs1}) async {
     final l10n = AppLocalizations.of(context);
     final nameCtrl = TextEditingController();
     String unitName = 'قطعة';
@@ -396,7 +413,7 @@ class PurchaseItemsSection extends ConsumerWidget {
     final costCtrl = TextEditingController();
     final barcodeCtrl = TextEditingController(text: initialBarcode ?? '');
     final minStockCtrl = TextEditingController();
-    DateTime? expiry;
+    DateTime? expiry = gs1?.expiry;
     bool save = false;
     String buyCurrency = '';
     bool buyCcyError = false;
@@ -725,6 +742,7 @@ class PurchaseItemsSection extends ConsumerWidget {
           unitPrice: cost,
           isService: !save,
           expiryDate: expiry,
+          lotNumber: gs1?.lot,
           newProduct: {
             'name': name,
             'unit': unitName,
@@ -761,7 +779,8 @@ class PurchaseItemsSection extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) => DeskScanTarget(
         // Computer + barcode scanner (owner 11-12): a scan adds the product
         // to the purchase straight away (unknown codes still offer «create»).
-        onScan: (code) => _handleBarcode(context, ref, code),
+        onLabel: (scan) =>
+            _handleBarcode(context, ref, scan.code, gs1: scan.gs1),
         child: _buildBody(context, ref),
       );
 
@@ -898,6 +917,25 @@ class _ItemRow extends ConsumerWidget {
               ),
             ],
           ),
+          // Read from a GS1 label (computer scanner): shown so the merchant
+          // sees what will be saved with the lot.
+          if (DesktopEdition.enabled &&
+              (item.lotNumber != null || item.expiryDate != null))
+            Text(
+              [
+                if (item.lotNumber != null)
+                  AppLocalizations.of(context).translate('deskLot',
+                      params: {'lot': item.lotNumber!}),
+                if (item.expiryDate != null)
+                  AppLocalizations.of(context).translate('deskExpiry', params: {
+                    'date': item.expiryDate!.toIso8601String().split('T').first
+                  }),
+              ].join('  •  '),
+              style: TextStyle(
+                  fontFamily: 'Cairo',
+                  fontSize: R.fontSize(context, 11.5),
+                  color: AppColors.textSecondary),
+            ),
           const SizedBox(height: 4),
           if (item.productId != null) ...[
             // Product lines: ONE compact row — qty | buy price | unit.

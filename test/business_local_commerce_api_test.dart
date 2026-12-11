@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fyona_flutter/core/desktop/desk_scan.dart';
+import 'package:fyona_flutter/core/desktop/desktop_edition.dart';
 import 'package:fyona_flutter/core/media/media_store.dart';
 import 'package:fyona_flutter/core/config/directory_pilot_build.dart';
 import 'package:fyona_flutter/core/network/api_client.dart';
@@ -688,6 +690,28 @@ void main() {
     // Fully returned: the picker drops the document.
     expect(await api.searchInvoices('sale', ''), isEmpty);
     expect((await api.list()), hasLength(2));
+  });
+
+  test('computer scanner: written forms of one number, no random match',
+      () async {
+    DesktopEdition.debugOverride = true;
+    addTearDown(() => DesktopEdition.debugOverride = null);
+    final access = scope();
+    await prepare(access);
+    final inventory = LocalInventoryApi(client, bridge(access));
+    final product = await inventory.createProduct({
+      'name': 'UPC item', 'unit': 'قطعة', 'price': 5.0,
+      'barcode': '036000291452',
+    });
+    for (final code in ['036000291452', '0036000291452', '00036000291452']) {
+      final hit = await inventory.resolveBarcode(code);
+      expect(hit['product']['id'], product['id'], reason: code);
+    }
+    // A carton's number is not the piece's.
+    final carton = [for (var d = 0; d < 10; d++) '1003600029145$d']
+        .firstWhere(gtinValid);
+    await expectLater(() => inventory.resolveBarcode(carton),
+        throwsA(isA<DirectoryAccessDenied>()));
   });
 
   test('barcode scanner and lots resolve from the device', () async {

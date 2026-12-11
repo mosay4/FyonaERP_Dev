@@ -1,0 +1,153 @@
+name: Windows scanners
+
+# FYONA's real screens and encrypted store on real Windows, with scanners
+# that Windows itself sees as devices (tools/windows/scanner_lab). Nothing is
+# deployed and nothing here is part of the setup file.
+on:
+  push:
+    branches: ['claude/windows-edition', 'lab/windows-**']
+    paths:
+      - 'windows/**'
+      - 'lib/core/desktop/**'
+      - 'lib/features/returns/**'
+      - 'lib/features/purchases/**'
+      - 'lib/features/sales/**'
+      - 'tools/windows/scanner_lab/**'
+      - '.github/workflows/windows-scanners.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-scanners-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FLUTTER_VERSION: '3.47.9'
+
+jobs:
+  build:
+    name: Build the app, the driver and the player
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Virtual scanner driver (test-signed) and player
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          & "$vs\MSBuild\Current\Bin\amd64\MSBuild.exe" tools\windows\scanner_lab\driver\vscan.vcxproj /p:Configuration=Release /p:Platform=x64 /v:m
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-ChildItem tools\windows\scanner_lab\driver\out -Recurse | Select-Object FullName, Length
+          cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" && cl /nologo /EHsc /O2 /MT /std:c++17 tools\windows\scanner_lab\labscan.cpp /Fe:labscan.exe hid.lib setupapi.lib user32.lib"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - name: The app with the lab as its start
+        shell: bash
+        env:
+          CMAKE_POLICY_VERSION_MINIMUM: '3.5'
+        run: >-
+          flutter build windows --release -t tools/windows/scanner_lab/lab_main.dart
+          --dart-define=FYONA_DIRECTORY_PILOT=true
+          --dart-define=FYONA_DIRECTORY_SIGNUP=true
+          --dart-define=FYONA_BUSINESS_LEDGER_QA=true
+      - name: Gather
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory lab | Out-Null
+          Copy-Item build/windows/x64/runner/Release lab/app -Recurse
+          foreach ($d in 'msvcp140.dll','vcruntime140.dll','vcruntime140_1.dll') { Copy-Item "$env:WINDIR\System32\$d" lab/app -Force }
+          Get-ChildItem lab/app -Include *.lib,*.exp,*.pdb -Recurse | Remove-Item
+          Copy-Item tools\windows\scanner_lab\driver\out lab/driver -Recurse
+          Copy-Item labscan.exe lab
+      - uses: actions/upload-artifact@v4
+        with:
+          name: scanner-lab
+          path: lab
+          retention-days: 3
+
+  scan:
+    name: Scan on ${{ matrix.os }}
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: scanner-lab
+          path: lab
+      - name: Plug the virtual scanners in
+        shell: pwsh
+        run: |
+          $inf = Get-ChildItem lab/driver -Recurse -Filter vscan.inf | Where-Object { Test-Path (Join-Path $_.DirectoryName 'vscan.dll') } | Select-Object -First 1
+          $cat = Get-ChildItem $inf.DirectoryName -Filter *.cat | Select-Object -First 1
+          $cert = (Get-AuthenticodeSignature $cat.FullName).SignerCertificate
+          Export-Certificate -Cert $cert -FilePath lab.cer | Out-Null
+          foreach ($s in 'Root','TrustedPublisher') { Import-Certificate lab.cer -CertStoreLocation "Cert:\LocalMachine\$s" | Out-Null }
+          pnputil /add-driver $inf.FullName
+          Add-Type -TypeDefinition @'
+          using System; using System.Runtime.InteropServices; using System.Text;
+          public static class Dev {
+            [StructLayout(LayoutKind.Sequential)] struct Info { public int Size; public Guid Class; public int Inst; public IntPtr R; }
+            [DllImport("setupapi.dll", SetLastError=true)] static extern IntPtr SetupDiCreateDeviceInfoList(ref Guid c, IntPtr w);
+            [DllImport("setupapi.dll", CharSet=CharSet.Unicode, SetLastError=true)] static extern bool SetupDiCreateDeviceInfoW(IntPtr s, string n, ref Guid c, string d, IntPtr w, int f, ref Info i);
+            [DllImport("setupapi.dll", CharSet=CharSet.Unicode, SetLastError=true)] static extern bool SetupDiSetDeviceRegistryPropertyW(IntPtr s, ref Info i, int p, byte[] b, int n);
+            [DllImport("setupapi.dll", SetLastError=true)] static extern bool SetupDiCallClassInstaller(int f, IntPtr s, ref Info i);
+            [DllImport("newdev.dll", CharSet=CharSet.Unicode, SetLastError=true)] static extern bool UpdateDriverForPlugAndPlayDevicesW(IntPtr w, string id, string inf, int f, out bool reboot);
+            static void Ok(bool b) { if (!b) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error()); }
+            public static void Add(string id, string inf) {
+              var c = new Guid("745a17a0-74d3-11d0-b6fe-00a0c90f57da");
+              var s = SetupDiCreateDeviceInfoList(ref c, IntPtr.Zero);
+              var i = new Info(); i.Size = Marshal.SizeOf(i);
+              Ok(SetupDiCreateDeviceInfoW(s, "HIDClass", ref c, null, IntPtr.Zero, 1, ref i));
+              var b = Encoding.Unicode.GetBytes(id + "\0\0");
+              Ok(SetupDiSetDeviceRegistryPropertyW(s, ref i, 1, b, b.Length));
+              Ok(SetupDiCallClassInstaller(0x19, s, ref i));
+              bool r; Ok(UpdateDriverForPlugAndPlayDevicesW(IntPtr.Zero, id, inf, 1, out r));
+            }
+          }
+          '@
+          foreach ($id in 'root\FyonaLabPos','root\FyonaLabKeys','root\FyonaLabHand') { [Dev]::Add($id, $inf.FullName); "added $id" }
+          choco install com0com -y --no-progress | Select-Object -Last 3
+          Push-Location "${env:ProgramFiles(x86)}\com0com"
+          .\setupc.exe install PortName=COM20 -
+          .\setupc.exe list
+          Pop-Location
+          Start-Sleep 8
+          Get-PnpDevice -PresentOnly | Where-Object { $_.FriendlyName -match 'FYONA|com0com|HID|Barcode|Scanner' -or $_.Class -match 'Keyboard|Ports|Barcode|CNC|POS' } | Format-Table Status, Class, FriendlyName, InstanceId -AutoSize | Out-String -Width 220
+          function Id($name) { (Get-PnpDevice -PresentOnly | Where-Object FriendlyName -match $name | Select-Object -First 1).InstanceId }
+          "FYONA_LAB_POS=$(Id 'FYONA Lab HID POS')" | Tee-Object -Append $env:GITHUB_ENV
+          "FYONA_LAB_KEYS=$(Id 'FYONA Lab keyboard scanner')" | Tee-Object -Append $env:GITHUB_ENV
+          "FYONA_LAB_COM=$(Id '\(COM20\)')" | Tee-Object -Append $env:GITHUB_ENV
+      - name: Scan
+        shell: pwsh
+        run: |
+          $env:FYONA_LAB_LOG = "$PWD\lab.log"
+          $env:FYONA_LAB_PLAYER = "$PWD\lab\labscan.exe"
+          $p = Start-Process "$PWD\lab\app\fyona_flutter.exe" -PassThru -RedirectStandardOutput out.txt -RedirectStandardError err.txt
+          if (-not $p.WaitForExit(1800000)) { $p.Kill(); 'TIMED OUT' }
+          Get-Content lab.log -Encoding utf8 -ErrorAction SilentlyContinue
+          Get-Content out.txt, err.txt -ErrorAction SilentlyContinue | Select-Object -First 40
+          if (-not (Select-String -Path lab.log -Pattern '^DONE  failed=0' -Quiet)) { exit 1 }
+      - name: What Windows says about the devices
+        if: failure()
+        shell: pwsh
+        run: |
+          Get-PnpDevice | Where-Object { $_.InstanceId -match 'FYONA|CNC|COM0COM|HIDCLASS|^HID' } | Format-Table Status, Problem, Class, FriendlyName, InstanceId -AutoSize | Out-String -Width 220
+          Get-Content C:\Windows\INF\setupapi.dev.log -Tail 150
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: scanner-lab-${{ matrix.os }}
+          path: lab.log
+          retention-days: 30

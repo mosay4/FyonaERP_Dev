@@ -3,6 +3,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fyona_flutter/core/utils/document_number.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../../core/desktop/desktop_edition.dart';
+import '../../../../core/desktop/desktop_sessions.dart';
 import '../../../../core/localization/app_localizations.dart';
 import '../../../../core/responsive/r_api.dart';
 import '../../../../core/router/route_names.dart';
@@ -35,6 +37,28 @@ class _ReturnsPageState extends ConsumerState<ReturnsPage> {
   void dispose() {
     _searchCtrl.dispose();
     super.dispose();
+  }
+
+  /// Computer (owner 11-12): every return opens in its own session, so more
+  /// than one can be open at a time.
+  void _new(String kind) {
+    final route = '${RouteNames.returnsAdd}?kind=$kind';
+    if (!DesktopEdition.enabled) {
+      context.push(route);
+      return;
+    }
+    final to = ref
+        .read(desktopSessionsProvider.notifier)
+        .open(DesktopSessionKind.ofReturn(kind));
+    if (to != null) {
+      context.go(to);
+      return;
+    }
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(AppLocalizations.of(context).translate('deskSessionsFull'),
+          style: const TextStyle(fontFamily: 'Cairo')),
+      behavior: SnackBarBehavior.floating,
+    ));
   }
 
   @override
@@ -105,9 +129,7 @@ class _ReturnsPageState extends ConsumerState<ReturnsPage> {
                           subtitle: l10n.translate('retCustomerReturnHint'),
                           icon: Icons.assignment_return_outlined,
                           color: AppColors.success,
-                          onTap: () => context.push(
-                            '${RouteNames.returnsAdd}?kind=sale_return',
-                          ),
+                          onTap: () => _new('sale_return'),
                         ),
                       ),
                     if (ref.watch(employeeCanProvider('sales.returns')) &&
@@ -120,9 +142,7 @@ class _ReturnsPageState extends ConsumerState<ReturnsPage> {
                           subtitle: l10n.translate('retSupplierReturnHint'),
                           icon: Icons.assignment_returned_outlined,
                           color: AppColors.danger,
-                          onTap: () => context.push(
-                            '${RouteNames.returnsAdd}?kind=purchase_return',
-                          ),
+                          onTap: () => _new('purchase_return'),
                         ),
                       ),
                   ],

@@ -1,3 +1,4 @@
+import '../../../../core/desktop/desk_scan.dart';
 import '../../../../core/media/media_store.dart';
 import '../../../../core/update/pre_migration_copy.dart';
 import 'dart:async';

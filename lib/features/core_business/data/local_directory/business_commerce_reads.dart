@@ -280,9 +280,11 @@ extension BusinessCommerceReads on BusinessLedger {
   }) {
     final branch = _branch(access, BusinessLedgerAction.readInventory);
     return _directory._transaction((txn) async {
-      // Computer scanner (owner 11-12): a code that more than one product
-      // carries is not a match — never add a product at random.
-      if (unambiguous) {
+      if (!unambiguous) return _commerceCodeMatch(txn, branch, code);
+      // Computer scanner (owner 11-12): the code as scanned, then the same
+      // item number in its other written forms. A code that more than one
+      // product carries is not a match — never add a product at random.
+      for (final key in deskLookupKeys(code)) {
         final owners = await txn.rawQuery(
           '''
           SELECT COUNT(DISTINCT product_id) AS n FROM (
@@ -296,11 +298,13 @@ extension BusinessCommerceReads on BusinessLedger {
               WHERE branch_id = ? AND barcode = ?
           )
           ''',
-          [branch, code, branch, code, branch, code],
+          [branch, key, branch, key, branch, key],
         );
-        if (((owners.first['n'] as int?) ?? 0) > 1) return null;
+        final n = (owners.first['n'] as int?) ?? 0;
+        if (n > 1) return null;
+        if (n == 1) return _commerceCodeMatch(txn, branch, key);
       }
-      return _commerceCodeMatch(txn, branch, code);
+      return null;
     });
   }
 

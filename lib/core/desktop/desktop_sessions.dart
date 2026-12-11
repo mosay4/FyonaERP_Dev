@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../features/purchases/presentation/providers/purchase_providers.dart';
+import '../../features/returns/presentation/providers/return_draft.dart';
 import '../../features/sales/presentation/providers/sale_providers.dart';
 import '../router/route_names.dart';
 
@@ -14,7 +15,24 @@ import '../router/route_names.dart';
 /// The first session is the workspace (Home + every side-menu screen); it
 /// cannot be closed. Invoice sessions close when their invoice is issued and
 /// left, or by the × on their tab.
-enum DesktopSessionKind { workspace, sale, purchase }
+///
+/// Returns are sessions too (owner 11-12): a merchant often has more than one
+/// return open at the same time.
+enum DesktopSessionKind {
+  workspace,
+  sale,
+  purchase,
+  saleReturn,
+  purchaseReturn;
+
+  bool get isReturn => this == saleReturn || this == purchaseReturn;
+
+  /// The `kind` the returns pages and records use.
+  String get returnKind => this == purchaseReturn ? 'purchase_return' : 'sale_return';
+
+  static DesktopSessionKind ofReturn(String kind) =>
+      kind == 'purchase_return' ? purchaseReturn : saleReturn;
+}
 
 class DesktopSession {
   DesktopSession({
@@ -55,6 +73,9 @@ const kDesktopMaxSessions = 12;
 String desktopSessionHome(DesktopSessionKind kind) => switch (kind) {
   DesktopSessionKind.sale => RouteNames.salesAdd,
   DesktopSessionKind.purchase => RouteNames.purchasesAdd,
+  DesktopSessionKind.saleReturn ||
+  DesktopSessionKind.purchaseReturn =>
+    '${RouteNames.returnsAdd}?kind=${kind.returnKind}',
   DesktopSessionKind.workspace => RouteNames.banks,
 };
 
@@ -86,7 +107,8 @@ class DesktopSessionsNotifier extends StateNotifier<DesktopSessionsState> {
       return;
     }
     if (_belongsTo(active.kind, location)) {
-      active.location = location;
+      // A return's place carries its kind; the router reports only the path.
+      if (!active.kind.isReturn) active.location = location;
       return;
     }
     // The invoice was left: the session ends, the workspace shows `location`.
@@ -101,6 +123,10 @@ class DesktopSessionsNotifier extends StateNotifier<DesktopSessionsState> {
       location.startsWith(RouteNames.purchasesAdd);
 
   static bool _belongsTo(DesktopSessionKind kind, String location) {
+    if (kind.isReturn) {
+      return location.startsWith(RouteNames.returnsAdd) ||
+          location.startsWith(RouteNames.returnsPickInvoice);
+    }
     if (kind == DesktopSessionKind.sale) {
       return location.startsWith(RouteNames.salesAdd) ||
           location.startsWith('/inventory/barcode') ||
@@ -140,6 +166,29 @@ class DesktopSessionsNotifier extends StateNotifier<DesktopSessionsState> {
     );
     if (existing.kind == kind) return activate(existing.id);
     return open(kind);
+  }
+
+  /// The return on screen turned out to be for the other side's invoice
+  /// (customer ↔ supplier): its session follows.
+  void changeReturnKind(String kind) {
+    final active = state.active;
+    final to = DesktopSessionKind.ofReturn(kind);
+    if (!active.kind.isReturn || active.kind == to) return;
+    state = DesktopSessionsState(
+      _renumber([
+        for (final s in state.sessions)
+          if (identical(s, active))
+            DesktopSession(
+              id: s.id,
+              kind: to,
+              number: 0,
+              location: desktopSessionHome(to),
+            )
+          else
+            s,
+      ]),
+      state.activeId,
+    );
   }
 
   /// Puts session [id] on screen; returns the location to show.
@@ -197,6 +246,9 @@ class DesktopSessionsNotifier extends StateNotifier<DesktopSessionsState> {
     final s = state.sessions.where((e) => e.id == id).firstOrNull;
     if (s == null || !s.isInvoice) return false;
     final live = s.id == state.activeId;
+    if (s.kind.isReturn) {
+      return (live ? _ref.read(returnDraftProvider) : s.draft) is ReturnDraft;
+    }
     if (s.kind == DesktopSessionKind.sale) {
       final d = live ? _ref.read(saleDraftProvider) : s.draft;
       return d is SaleDraft && d.hasEnteredData;
@@ -211,6 +263,9 @@ class DesktopSessionsNotifier extends StateNotifier<DesktopSessionsState> {
         s.draft = _ref.read(saleDraftProvider);
       case DesktopSessionKind.purchase:
         s.draft = _ref.read(purchaseDraftProvider);
+      case DesktopSessionKind.saleReturn:
+      case DesktopSessionKind.purchaseReturn:
+        s.draft = _ref.read(returnDraftProvider);
       case DesktopSessionKind.workspace:
         break;
     }
@@ -226,32 +281,30 @@ class DesktopSessionsNotifier extends StateNotifier<DesktopSessionsState> {
         final d = s.draft;
         final n = _ref.read(purchaseDraftProvider.notifier);
         d is PurchaseDraft ? n.restore(d) : n.reset();
+      case DesktopSessionKind.saleReturn:
+      case DesktopSessionKind.purchaseReturn:
+        final d = s.draft;
+        _ref.read(returnDraftProvider.notifier).state =
+            d is ReturnDraft && d.kind == s.kind.returnKind ? d : null;
       case DesktopSessionKind.workspace:
         break;
     }
   }
 
   static List<DesktopSession> _renumber(List<DesktopSession> sessions) {
-    var sale = 0, purchase = 0;
+    final counts = <DesktopSessionKind, int>{};
     return [
       for (final s in sessions)
-        switch (s.kind) {
-          DesktopSessionKind.sale => DesktopSession(
+        if (!s.isInvoice)
+          s
+        else
+          DesktopSession(
             id: s.id,
             kind: s.kind,
-            number: ++sale,
+            number: counts.update(s.kind, (n) => n + 1, ifAbsent: () => 1),
             location: s.location,
             draft: s.draft,
           ),
-          DesktopSessionKind.purchase => DesktopSession(
-            id: s.id,
-            kind: s.kind,
-            number: ++purchase,
-            location: s.location,
-            draft: s.draft,
-          ),
-          DesktopSessionKind.workspace => s,
-        },
     ];
   }
 }

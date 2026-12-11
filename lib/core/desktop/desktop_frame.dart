@@ -207,16 +207,27 @@ class _DesktopFrameState extends ConsumerState<DesktopFrame> {
     });
   }
 
+  static bool _mayReturn(WidgetRef ref, DesktopSessionKind kind) => ref.read(
+    employeeCanProvider(
+      kind == DesktopSessionKind.saleReturn
+          ? 'sales.returns'
+          : 'purchases.returns',
+    ),
+  );
+
   void _openSession(DesktopSessionKind kind) {
     if (_readOnlyInvoice()) {
       unawaited(showBusinessReadOnlyDialog(context));
       return;
     }
     final allowed = BusinessServicesGrid.allowedKeys(ref);
-    final key = kind == DesktopSessionKind.sale
-        ? 'bizSaleInvoice'
-        : 'bizPurchaseInvoice';
+    final key = switch (kind) {
+      DesktopSessionKind.sale => 'bizSaleInvoice',
+      DesktopSessionKind.purchase => 'bizPurchaseInvoice',
+      _ => 'bizReturns',
+    };
     if (!allowed.contains(key)) return;
+    if (kind.isReturn && !_mayReturn(ref, kind)) return;
     final to = ref.read(desktopSessionsProvider.notifier).open(kind);
     if (to == null) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -474,6 +485,7 @@ class _SideMenu extends ConsumerWidget {
       return activeSession.kind == DesktopSessionKind.sale;
     if (key == 'bizPurchaseInvoice')
       return activeSession.kind == DesktopSessionKind.purchase;
+    if (key == 'bizReturns' && activeSession.kind.isReturn) return true;
     if (activeSession.isInvoice) return false;
     final r = _routes[key];
     return r != null && location.startsWith(r);
@@ -1013,6 +1025,14 @@ class _SessionBar extends ConsumerWidget {
                         'deskSessionPurchase',
                         params: {'n': s.number},
                       ),
+                      DesktopSessionKind.saleReturn => l10n.translate(
+                        'deskSessionSaleReturn',
+                        params: {'n': s.number},
+                      ),
+                      DesktopSessionKind.purchaseReturn => l10n.translate(
+                        'deskSessionPurchaseReturn',
+                        params: {'n': s.number},
+                      ),
                     },
                     onTap: () => onSelect(s.id),
                     onClose: s.isInvoice ? () => onClose(s.id) : null,
@@ -1055,6 +1075,27 @@ class _SessionBar extends ConsumerWidget {
                       hint(DesktopAction.newPurchase),
                 ),
               ),
+              if (BusinessServicesGrid.allowedKeys(ref).contains('bizReturns'))
+                for (final kind in const [
+                  DesktopSessionKind.saleReturn,
+                  DesktopSessionKind.purchaseReturn,
+                ])
+                  if (_DesktopFrameState._mayReturn(ref, kind))
+                    PopupMenuItem(
+                      value: kind,
+                      child: _NewItem(
+                        icon: BusinessServicesGrid.glyph(
+                          context,
+                          'bizReturns',
+                          size: 20,
+                        ),
+                        label: l10n.translate(
+                          kind == DesktopSessionKind.saleReturn
+                              ? 'retCustomerReturn'
+                              : 'retSupplierReturn',
+                        ),
+                      ),
+                    ),
             ],
             child: Container(
               width: 34,
@@ -1152,6 +1193,13 @@ class _SessionTabState extends State<_SessionTab> {
       DesktopSessionKind.purchase => BusinessServicesGrid.glyph(
         context,
         'bizPurchaseInvoice',
+        size: 16,
+        color: fg,
+      ),
+      DesktopSessionKind.saleReturn ||
+      DesktopSessionKind.purchaseReturn => BusinessServicesGrid.glyph(
+        context,
+        'bizReturns',
         size: 16,
         color: fg,
       ),

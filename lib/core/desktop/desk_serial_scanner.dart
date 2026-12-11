@@ -1,252 +1,376 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
 import 'package:flutter/foundation.dart';
 import 'package:win32/win32.dart';
 
+import 'desk_input_device.dart';
+import 'desk_scan.dart';
+
 /// Scanners that are not a keyboard (owner 11-12): USB Virtual COM
-/// (CDC / serial mode), RS-232 through a USB adapter and Bluetooth SPP all
-/// appear in Windows as a COM port. Nothing to set up: every COM port that
-/// is not a printer's is watched, new ports are picked up within
-/// [rescanEvery], an unplugged one is dropped and re-opened when it returns.
+/// (CDC / serial mode), RS-232 through an adapter and Bluetooth SPP all
+/// appear in Windows as a COM port.
 ///
-/// Each code the scanner sends (ending in CR / LF / Tab, or a short pause)
-/// goes to [DeskSerialScanners.onCode].
+/// A COM port can be anything — a scale, a customer display, a cash drawer —
+/// and only one program may hold it. So every port is looked at first
+/// ([DeskPort.role]) and:
+/// * a port that says it is something else is never opened;
+/// * a port that could be anything is only listened to while FYONA is the
+///   program in front, nothing is ever written to it, and it is given back
+///   at once if what it sends is not a barcode;
+/// * a port in use by another program stays with that program.
+class DeskPort {
+  const DeskPort(
+    this.name, {
+    this.instance = '',
+    this.label = '',
+    this.hardware = '',
+    this.kind = '',
+  });
+
+  factory DeskPort.fromWindows(Map<dynamic, dynamic> m) => DeskPort(
+    '${m['port']}'.toUpperCase(),
+    instance: '${m['instance']}',
+    label: '${m['reported']} ${m['friendly']} ${m['maker']}',
+    hardware: '${m['hardware']}',
+    kind: '${m['class']}',
+  );
+
+  /// COM3
+  final String name;
+
+  /// Windows' id of the device (stays the same when plugged back).
+  final String instance;
+  final String label;
+  final String hardware;
+  final String kind;
+
+  static final _other = RegExp(
+    r'modem|\bgps\b|gnss|arduino|scale|weigh|balance|display|\bvfd\b|printer|'
+    r'receipt|drawer|fingerprint|active management|\bsol\b|debug|jtag|'
+    r'card reader|pin ?pad|terminal|\bups\b|plc|ميزان|طابعة',
+    caseSensitive: false,
+  );
+
+  bool get bluetooth => instance.toUpperCase().startsWith('BTHENUM');
+
+  DeskPortRole get role {
+    final named = deskNamesScanner('$instance $hardware', label);
+    if (kind.toLowerCase() == 'modem') return DeskPortRole.other;
+    if (!named && _other.hasMatch(label)) return DeskPortRole.other;
+    // Windows' own «incoming» Bluetooth port: no device behind it.
+    if (bluetooth && instance.contains('_000000000000')) {
+      return DeskPortRole.other;
+    }
+    if (named || DeskLearnedDevices.ids.contains(instance)) {
+      return DeskPortRole.scanner;
+    }
+    return DeskPortRole.unknown;
+  }
+}
+
+enum DeskPortRole { scanner, unknown, other }
+
+/// An open (or opening) port.
+abstract class DeskPortLink {
+  void close();
+}
+
 abstract class DeskSerialBackend {
-  /// The COM ports Windows lists now (e.g. COM3).
-  List<String> ports();
+  Future<List<DeskPort>> ports();
 
   /// Ports printers use — never opened (they belong to the spooler).
   Set<String> printerPorts();
 
-  /// Opens [name] for reading, or null if it is busy / not a device.
-  DeskSerialPort? open(String name);
+  /// Opens [name] without holding the app ([onOpen] false: busy or away).
+  DeskPortLink open(
+    String name, {
+    required int baud,
+    required void Function(bool ok) onOpen,
+    required void Function(Uint8List data) onData,
+    required void Function() onGone,
+  });
 }
 
-abstract class DeskSerialPort {
-  /// The bytes waiting (empty when none); null when the device is gone.
-  Uint8List? read();
-  void close();
-}
-
-/// Turns the raw bytes of one port into codes.
+/// Turns the raw bytes of one port into labels (separators kept).
 class DeskScanDecoder {
-  DeskScanDecoder({this.idle = const Duration(milliseconds: 60)});
-
-  /// A pause this long ends a code even without CR / LF.
-  final Duration idle;
   final _bytes = BytesBuilder(copy: false);
-  int? _lastMs;
 
-  /// Bytes arrived at [nowMs]; returns the codes they completed.
-  List<String> feed(List<int> data, int nowMs) {
+  bool get pending => _bytes.isNotEmpty;
+
+  /// Returns the labels [data] completed (CR, LF, Tab, ETX end a label).
+  List<String> feed(List<int> data) {
     final out = <String>[];
     for (final b in data) {
-      if (b == 0x0D || b == 0x0A || b == 0x09 || b == 0x03 || b == 0x04) {
+      if (b == 0x0D || b == 0x0A || b == 0x09 || b == 0x03) {
         _emit(out);
-      } else {
+      } else if (b != 0x02) {
         _bytes.addByte(b);
       }
     }
-    if (data.isNotEmpty) _lastMs = nowMs;
     return out;
   }
 
-  /// Called often: a code without a terminator ends after [idle].
-  List<String> tick(int nowMs) {
-    if (_bytes.isEmpty || _lastMs == null) return const [];
-    if (nowMs - _lastMs! < idle.inMilliseconds) return const [];
+  /// The label ended with a pause instead of a terminator.
+  List<String> flush() {
     final out = <String>[];
     _emit(out);
     return out;
   }
 
+  void clear() => _bytes.clear();
+
   void _emit(List<String> out) {
     if (_bytes.isEmpty) return;
-    final code = deskCleanScan(
-      utf8.decode(_bytes.takeBytes(), allowMalformed: true),
-    );
-    if (code.isNotEmpty) out.add(code);
+    final text = deskDecodeBytes(_bytes.takeBytes());
+    if (text.trim().isNotEmpty) out.add(text);
   }
 }
 
-/// The code itself: no control characters (GS of GS1 codes, STX…), no
-/// AIM symbology prefix (]E0, ]C1, ]Q1…) some scanners add, no spaces
-/// around it. Works for EAN-8/13, UPC-A/E, Code 39/128, QR, Data Matrix.
-String deskCleanScan(String raw) {
-  var s = raw.replaceAll(RegExp(r'[\x00-\x1F\x7F�]'), '').trim();
-  final aim = RegExp(r'^\][A-Za-z][0-9A-Za-z]');
-  if (aim.hasMatch(s) && s.length > 3) s = s.substring(3).trim();
-  return s;
+class _OpenPort {
+  _OpenPort(this.port, this.baud);
+  final DeskPort port;
+  final int baud;
+  late final DeskPortLink link;
+  final decoder = DeskScanDecoder();
+  final times = <int>[];
+  Timer? idle;
+  bool open = false;
 }
 
 class DeskSerialScanners {
   DeskSerialScanners(
     this.backend,
     this.onCode, {
-    this.pollEvery = const Duration(milliseconds: 10),
     this.rescanEvery = const Duration(seconds: 2),
+    this.idle = const Duration(milliseconds: 60),
     int Function()? clock,
   }) : _clock = clock ?? _defaultClock;
 
   final DeskSerialBackend backend;
-  final void Function(String code, String port) onCode;
-  final Duration pollEvery;
+
+  /// A label from a port; returns whether a screen took it.
+  final bool Function(String label, String port) onCode;
   final Duration rescanEvery;
+
+  /// A pause this long ends a label that has no terminator.
+  final Duration idle;
   final int Function() _clock;
 
   static final _watch = Stopwatch()..start();
   static int _defaultClock() => _watch.elapsedMilliseconds;
 
-  final _open = <String, (DeskSerialPort, DeskScanDecoder)>{};
-  final _failedAt = <String, int>{};
-  Timer? _poll;
-  Timer? _rescan;
+  /// Speeds tried in turn when a real RS-232 scanner sends unreadable bytes
+  /// (USB and Bluetooth ports ignore the speed).
+  static const speeds = [9600, 115200, 38400, 19200, 57600, 4800];
+
+  final _ports = <String, _OpenPort>{};
+  final _retryAt = <String, int>{};
+  final _failures = <String, int>{};
+  final _speed = <String, int>{};
+
+  /// Ports that turned out not to be scanners (until plugged again).
+  final _refused = <String>{};
+  Set<String> _present = const {};
+  Timer? _timer;
+  bool _active = true;
+  bool _scanning = false;
 
   /// Ports being listened to now.
-  Iterable<String> get listening => _open.keys;
+  Iterable<String> get listening =>
+      _ports.values.where((p) => p.open).map((p) => p.port.name);
 
   void start() {
-    if (_poll != null) return;
-    rescan();
-    _poll = Timer.periodic(pollEvery, (_) => poll());
-    _rescan = Timer.periodic(rescanEvery, (_) => rescan());
+    if (_timer != null) return;
+    unawaited(rescan());
+    _timer = Timer.periodic(rescanEvery, (_) => unawaited(rescan()));
   }
 
   void stop() {
-    _poll?.cancel();
-    _rescan?.cancel();
-    _poll = _rescan = null;
-    for (final (port, _) in _open.values) {
-      port.close();
+    _timer?.cancel();
+    _timer = null;
+    for (final name in [..._ports.keys]) {
+      _drop(name);
     }
-    _open.clear();
+  }
+
+  /// Another program came to the front: ports that are not known scanners
+  /// are given back, so it can open them.
+  set active(bool value) {
+    if (_active == value) return;
+    _active = value;
+    if (value) {
+      unawaited(rescan());
+      return;
+    }
+    for (final p in [..._ports.values]) {
+      if (p.port.role != DeskPortRole.scanner) _drop(p.port.name);
+    }
   }
 
   /// Picks up new ports, drops the ones that disappeared.
-  @visibleForTesting
-  void rescan() {
-    final List<String> now;
-    final Set<String> printers;
+  Future<void> rescan() async {
+    if (_scanning) return;
+    _scanning = true;
     try {
-      now = backend.ports();
-      printers = backend.printerPorts();
+      final list = await backend.ports();
+      final printers = backend.printerPorts();
+      final now = {for (final p in list) p.name};
+      for (final name in _present.difference(now)) {
+        _refused.remove(name);
+        _failures.remove(name);
+        _retryAt.remove(name);
+      }
+      _present = now;
+      for (final name in [..._ports.keys]) {
+        if (!now.contains(name) || printers.contains(name)) _drop(name);
+      }
+      for (final port in list) {
+        if (_ports.containsKey(port.name) ||
+            printers.contains(port.name) ||
+            _refused.contains(port.name)) {
+          continue;
+        }
+        final role = port.role;
+        if (role == DeskPortRole.other) continue;
+        if (role == DeskPortRole.unknown && !_active) continue;
+        if (_clock() < (_retryAt[port.name] ?? 0)) continue;
+        _listen(port);
+      }
     } catch (_) {
-      return;
-    }
-    for (final name in [..._open.keys]) {
-      if (!now.contains(name) || printers.contains(name)) _drop(name);
-    }
-    final t = _clock();
-    for (final name in now) {
-      if (_open.containsKey(name) || printers.contains(name)) continue;
-      // A busy port is retried, but not on every rescan.
-      final failed = _failedAt[name];
-      if (failed != null && t - failed < rescanEvery.inMilliseconds * 3) {
-        continue;
-      }
-      DeskSerialPort? port;
-      try {
-        port = backend.open(name);
-      } catch (_) {
-        port = null;
-      }
-      if (port == null) {
-        _failedAt[name] = t;
-        continue;
-      }
-      _failedAt.remove(name);
-      _open[name] = (port, DeskScanDecoder());
+    } finally {
+      _scanning = false;
     }
   }
 
-  /// Reads every open port once.
-  @visibleForTesting
-  void poll() {
-    final t = _clock();
-    for (final entry in [..._open.entries]) {
-      final (port, decoder) = entry.value;
-      Uint8List? data;
-      try {
-        data = port.read();
-      } catch (_) {
-        data = null;
+  void _listen(DeskPort port) {
+    final entry = _OpenPort(port, _speed[port.name] ?? speeds.first);
+    _ports[port.name] = entry;
+    bool mine() => identical(_ports[port.name], entry);
+    entry.link = backend.open(
+      port.name,
+      baud: entry.baud,
+      onOpen: (ok) {
+        if (!mine()) return;
+        if (ok) {
+          entry.open = true;
+          _failures.remove(port.name);
+          return;
+        }
+        // Busy, or a Bluetooth scanner that is off or far: wait longer each
+        // time (6 s … 1 min) instead of calling it all day.
+        _ports.remove(port.name);
+        final n = _failures.update(port.name, (v) => v + 1, ifAbsent: () => 1);
+        final seconds = (6 << (n - 1).clamp(0, 4)).clamp(6, 60);
+        _retryAt[port.name] = _clock() + seconds * 1000;
+      },
+      onData: (data) {
+        if (mine()) _received(entry, data);
+      },
+      onGone: () {
+        if (!mine()) return;
+        _drop(port.name);
+      },
+    );
+  }
+
+  void _received(_OpenPort p, Uint8List data) {
+    p.idle?.cancel();
+    for (final label in p.decoder.feed(data)) {
+      if (!_label(p, label)) return;
+    }
+    if (p.decoder.pending) {
+      p.idle = Timer(idle, () {
+        for (final label in p.decoder.flush()) {
+          if (!_label(p, label)) return;
+        }
+      });
+    }
+  }
+
+  /// Returns false when the port was given back.
+  bool _label(_OpenPort p, String label) {
+    final known = p.port.role == DeskPortRole.scanner;
+    if (_unreadable(label)) {
+      // Wrong speed, or not text at all.
+      final at = speeds.indexOf(p.baud) + 1;
+      _drop(p.port.name);
+      if (at < speeds.length) {
+        _speed[p.port.name] = speeds[at];
+        _listen(p.port);
+      } else if (known) {
+        _speed.remove(p.port.name);
+        _listen(p.port);
+      } else {
+        _refused.add(p.port.name);
       }
-      if (data == null) {
-        // Unplugged: forget it; the rescan re-opens it when it is back.
-        _drop(entry.key);
-        continue;
-      }
-      for (final code in [...decoder.feed(data, t), ...decoder.tick(t)]) {
-        onCode(code, entry.key);
+      return false;
+    }
+    if (!known) {
+      final now = _clock();
+      p.times
+        ..removeWhere((t) => now - t > 1500)
+        ..add(now);
+      if (deskNotALabel(label) || p.times.length > 8) {
+        _drop(p.port.name);
+        _refused.add(p.port.name);
+        return false;
       }
     }
+    final taken = onCode(label, p.port.name);
+    // A whole item number a screen accepted: remember the device.
+    final scan = DeskScan.parse(label);
+    if (taken && !known && (scan.gs1 != null || gtinValid(scan.code))) {
+      DeskLearnedDevices.add(p.port.instance);
+    }
+    return true;
+  }
+
+  static bool _unreadable(String s) {
+    var bad = 0;
+    for (final c in s.codeUnits) {
+      if ((c < 0x20 && c != 0x1D && c != 0x1E && c != 0x04) ||
+          (c >= 0x7F && c <= 0x9F) ||
+          c == 0xFFFD) {
+        bad++;
+      }
+    }
+    return bad * 5 > s.length;
   }
 
   void _drop(String name) {
-    final open = _open.remove(name);
-    try {
-      open?.$1.close();
-    } catch (_) {}
+    final p = _ports.remove(name);
+    p?.idle?.cancel();
+    p?.link.close();
   }
+}
+
+/// What scales, displays and modems send — never a product label.
+bool deskNotALabel(String s) {
+  final t = s.trim();
+  return RegExp(
+        r'^(ST|US|OL|NT|GS|WT|NET|GROSS)\s*[,:]',
+        caseSensitive: false,
+      ).hasMatch(t) ||
+      RegExp(
+        r'^[+-]?\s*\d+([.,]\d+)?\s*(kg|g|lb|oz|كجم|كغ)\s*$',
+        caseSensitive: false,
+      ).hasMatch(t) ||
+      RegExp(r'^\d+[.,]\d+$').hasMatch(t) ||
+      RegExp(r'^[+-]\s*\d').hasMatch(t) ||
+      RegExp(r'^(AT\b|OK$|RING|NO CARRIER|\$G[PNL])').hasMatch(t);
 }
 
 /// The real ports, through the Windows API (computer edition only).
 class WindowsSerialBackend implements DeskSerialBackend {
   @override
-  List<String> ports() {
-    final out = <String>[];
-    final key = calloc<IntPtr>();
-    final path = 'HARDWARE\\DEVICEMAP\\SERIALCOMM'.toNativeUtf16();
-    try {
-      if (RegOpenKeyEx(HKEY_LOCAL_MACHINE, path, 0, KEY_READ, key) !=
-          ERROR_SUCCESS) {
-        return out;
-      }
-      final name = calloc<Uint16>(256).cast<Utf16>();
-      final nameLen = calloc<Uint32>();
-      final data = calloc<Uint8>(512);
-      final dataLen = calloc<Uint32>();
-      final type = calloc<Uint32>();
-      try {
-        for (var i = 0; i < 256; i++) {
-          nameLen.value = 256;
-          dataLen.value = 512;
-          final r = RegEnumValue(
-            key.value,
-            i,
-            name,
-            nameLen,
-            nullptr,
-            type,
-            data,
-            dataLen,
-          );
-          if (r != ERROR_SUCCESS) break;
-          if (type.value != REG_SZ) continue;
-          final port = data.cast<Utf16>().toDartString().trim();
-          if (port.isNotEmpty) out.add(port.toUpperCase());
-        }
-      } finally {
-        calloc
-          ..free(name)
-          ..free(nameLen)
-          ..free(data)
-          ..free(dataLen)
-          ..free(type);
-        RegCloseKey(key.value);
-      }
-    } finally {
-      calloc
-        ..free(key)
-        ..free(path);
-    }
-    return out;
-  }
+  Future<List<DeskPort>> ports() async => [
+    for (final m in await DeskScannerChannel.comPorts()) DeskPort.fromWindows(m),
+  ];
 
   @override
   Set<String> printerPorts() {
@@ -291,70 +415,122 @@ class WindowsSerialBackend implements DeskSerialBackend {
   }
 
   @override
-  DeskSerialPort? open(String name) {
-    final path = '\\\\.\\$name'.toNativeUtf16();
-    final handle = CreateFile(
-      path,
-      GENERIC_READ | GENERIC_WRITE,
-      0,
-      nullptr,
-      OPEN_EXISTING,
-      0,
-      0,
-    );
-    calloc.free(path);
-    if (handle == INVALID_HANDLE_VALUE) return null;
-    // Scanners in serial mode: 9600 8N1 (virtual COM ignores the speed).
-    final dcb = calloc<DCB>()..ref.DCBlength = sizeOf<DCB>();
-    if (GetCommState(handle, dcb) != 0) {
-      dcb.ref
-        ..BaudRate = 9600
-        ..ByteSize = 8
-        ..Parity = 0
-        ..StopBits = 0;
-      SetCommState(handle, dcb);
-    }
-    calloc.free(dcb);
-    // Reads return at once with whatever is waiting.
-    final t = calloc<COMMTIMEOUTS>()
-      ..ref.ReadIntervalTimeout = 0xFFFFFFFF
-      ..ref.ReadTotalTimeoutMultiplier = 0
-      ..ref.ReadTotalTimeoutConstant = 0;
-    final ok = SetCommTimeouts(handle, t) != 0;
-    calloc.free(t);
-    if (!ok) {
-      CloseHandle(handle);
-      return null;
-    }
-    PurgeComm(handle, PURGE_RXCLEAR);
-    return _WindowsPort(handle);
-  }
+  DeskPortLink open(
+    String name, {
+    required int baud,
+    required void Function(bool ok) onOpen,
+    required void Function(Uint8List data) onData,
+    required void Function() onGone,
+  }) => _WindowsPort(name, baud, onOpen, onData, onGone);
 }
 
-class _WindowsPort implements DeskSerialPort {
-  _WindowsPort(this._handle);
-  final int _handle;
-  final _buf = calloc<Uint8>(1024);
-  final _got = calloc<Uint32>();
-  bool _closed = false;
-
-  @override
-  Uint8List? read() {
-    if (_closed) return null;
-    if (ReadFile(_handle, _buf, 1024, _got, nullptr) == 0) return null;
-    final n = _got.value;
-    return n == 0 ? Uint8List(0) : Uint8List.fromList(_buf.asTypedList(n));
+/// One port on its own isolate: opening a Bluetooth port can take many
+/// seconds, and reading waits inside Windows (no polling).
+class _WindowsPort implements DeskPortLink {
+  _WindowsPort(
+    String name,
+    int baud,
+    void Function(bool ok) onOpen,
+    void Function(Uint8List data) onData,
+    void Function() onGone,
+  ) {
+    _inbox.listen((message) {
+      if (message == null) {
+        // The worker is done with the handle and the flag.
+        _inbox.close();
+        calloc.free(_stop);
+        return;
+      }
+      if (_closed) return;
+      switch (message) {
+        case final bool ok:
+          onOpen(ok);
+        case final Uint8List data:
+          onData(data);
+        case 'gone':
+          onGone();
+      }
+    });
+    unawaited(() async {
+      try {
+        await Isolate.spawn(_portWorker, (
+          _inbox.sendPort,
+          name,
+          baud,
+          _stop.address,
+        ));
+      } catch (_) {
+        if (!_closed) onOpen(false);
+        _inbox.close();
+        calloc.free(_stop);
+      }
+    }());
   }
+
+  final _inbox = ReceivePort();
+  final _stop = calloc<Int32>();
+  bool _closed = false;
 
   @override
   void close() {
     if (_closed) return;
     _closed = true;
-    CloseHandle(_handle);
-    calloc
-      ..free(_buf)
-      ..free(_got);
+    _stop.value = 1;
   }
+}
+
+void _portWorker((SendPort, String, int, int) args) {
+  final (out, name, baud, stopAddress) = args;
+  final stop = Pointer<Int32>.fromAddress(stopAddress);
+  final path = '\\\\.\\$name'.toNativeUtf16();
+  // Read only: FYONA never writes to a port.
+  final handle = CreateFile(path, GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, 0);
+  calloc.free(path);
+  if (handle == INVALID_HANDLE_VALUE) {
+    out
+      ..send(false)
+      ..send(null);
+    return;
+  }
+  final dcb = calloc<DCB>()..ref.DCBlength = sizeOf<DCB>();
+  if (GetCommState(handle, dcb) != 0) {
+    dcb.ref
+      ..BaudRate = baud
+      ..ByteSize = 8
+      ..Parity = 0
+      ..StopBits = 0;
+    SetCommState(handle, dcb);
+  }
+  calloc.free(dcb);
+  // A read returns at the first bytes, or empty after 100 ms.
+  final t = calloc<COMMTIMEOUTS>()
+    ..ref.ReadIntervalTimeout = 0xFFFFFFFF
+    ..ref.ReadTotalTimeoutMultiplier = 0xFFFFFFFF
+    ..ref.ReadTotalTimeoutConstant = 100;
+  final ready = SetCommTimeouts(handle, t) != 0;
+  calloc.free(t);
+  if (ready) {
+    PurgeComm(handle, PURGE_RXCLEAR);
+    out.send(true);
+    final buffer = calloc<Uint8>(1024);
+    final got = calloc<Uint32>();
+    while (stop.value == 0) {
+      if (ReadFile(handle, buffer, 1024, got, nullptr) == 0) {
+        out.send('gone');
+        break;
+      }
+      if (got.value > 0) {
+        out.send(Uint8List.fromList(buffer.asTypedList(got.value)));
+      }
+    }
+    calloc
+      ..free(buffer)
+      ..free(got);
+  } else {
+    out.send(false);
+  }
+  CloseHandle(handle);
+  out.send(null);
 }
 
 /// True where the Windows API exists.

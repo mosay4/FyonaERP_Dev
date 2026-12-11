@@ -9,6 +9,7 @@ import '../../../inventory/presentation/widgets/business_unit_image.dart';
 import '../../../inventory/presentation/providers/warehouse_settings.dart';
 import '../../../purchases/presentation/pages/barcode_scan_page.dart';
 import 'package:fyona_flutter/shared/widgets/fyona_text_field.dart';
+import '../../../../core/desktop/desktop_edition.dart';
 import '../../../../core/desktop/desk_barcode.dart';
 
 enum _InventoryView { individual, categories }
@@ -168,6 +169,14 @@ class _BranchInventoryPickerPageState
   /// The code from the camera or from a plugged-in scanner (computer).
   Future<void> _onCode(String code) async {
     if (code.trim().isEmpty) return;
+    if (DesktopEdition.enabled) {
+      // The form this product's barcode was saved in (UPC-A / EAN-13…).
+      final keys = deskLookupKeys(code.trim());
+      code = keys.firstWhere(
+        (k) => widget.products.any((p) => '${p['barcode'] ?? ''}' == k),
+        orElse: () => code,
+      );
+    }
     _search.text = code.trim();
     _search.selection = TextSelection.fromPosition(
       TextPosition(offset: _search.text.length),

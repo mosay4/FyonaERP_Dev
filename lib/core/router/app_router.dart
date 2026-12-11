@@ -1,5 +1,6 @@
 import 'package:fyona_flutter/core/desktop/desktop_edition.dart';
 import 'package:fyona_flutter/core/desktop/desktop_frame.dart';
+import 'package:fyona_flutter/core/desktop/desktop_sessions.dart';
 import 'package:fyona_flutter/features/subscription/presentation/pages/desktop_plan_page.dart';
 import 'package:fyona_flutter/features/profile/presentation/pages/desktop_shortcuts_page.dart';
 import '../bank_logos/bank_logo_widgets.dart';
@@ -1119,10 +1120,17 @@ final goRouterProvider = Provider<GoRouter>((ref) {
             builder: (_, state) {
               final extra = state.extra;
               final target = extra is LocalCommerceTarget ? extra : null;
-              return ReturnCreatePage(
+              ReturnCreatePage page([Key? key]) => ReturnCreatePage(
+                key: key,
                 kind: target?.kind ?? state.uri.queryParameters['kind'] ?? 'sale_return',
                 initialInvoiceId: target?.id ?? state.uri.queryParameters['invoice'] ?? '',
                 localTarget: target,
+              );
+              if (!DesktopEdition.enabled) return page();
+              // Computer: each return session is its own page.
+              return Consumer(
+                builder: (_, ref, _) => page(ValueKey(
+                    'return-${ref.watch(desktopSessionsProvider.select((s) => s.activeId))}')),
               );
             },
           ),
