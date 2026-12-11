@@ -28,6 +28,7 @@
     <IntDir>$(ProjectDir)obj\</IntDir>
     <TargetName>vscan</TargetName>
     <SignMode>TestSign</SignMode>
+    <EnableInfverif>false</EnableInfverif>
   </PropertyGroup>
   <ItemDefinitionGroup>
     <ClCompile>

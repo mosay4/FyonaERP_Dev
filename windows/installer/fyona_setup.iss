@@ -41,6 +41,12 @@ LZMAUseSeparateProcess=yes
 LZMANumBlockThreads=4
 CloseApplications=yes
 RestartApplications=no
+; With a certificate (docs/WINDOWS_SIGNING_AR.md): the setup and the
+; uninstaller are signed too. ISCC /DSigned "/Sfyona=<sign command> $f"
+#ifdef Signed
+SignTool=fyona
+SignedUninstaller=yes
+#endif
 
 [Languages]
 Name: "en"; MessagesFile: "compiler:Default.isl"

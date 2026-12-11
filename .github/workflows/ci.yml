@@ -403,13 +403,52 @@ jobs:
             Copy-Item "$env:WINDIR\System32\$d" $r -Force
           }
           "{0:N1} MB unpacked" -f ((Get-ChildItem $r -Recurse | Measure-Object Length -Sum).Sum / 1MB)
-      - name: One-file Windows setup
+      # The whole signing path, on a copy, with a certificate made here and
+      # thrown away: proves that a real one only has to be put in place.
+      - name: Signing is ready (throwaway certificate)
         shell: pwsh
         run: |
           if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
-          $v = (Select-String -Path pubspec.yaml -Pattern '^version:\s*([0-9.]+)').Matches[0].Groups[1].Value
-          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Qp "/DAppVersion=$v" windows\installer\fyona_setup.iss
+          $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=FYONA signing check (not for release)' -CertStoreLocation Cert:\CurrentUser\My -NotAfter (Get-Date).AddDays(1)
+          Export-Certificate $cert -FilePath check.cer | Out-Null
+          Import-Certificate check.cer -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
+          $env:WINDOWS_SIGN_THUMBPRINT = $cert.Thumbprint
+          $copy = "$env:RUNNER_TEMP\signcheck"; $out = "$env:RUNNER_TEMP\signout"
+          Copy-Item build/windows/x64/runner/Release $copy -Recurse
+          & tools/windows/sign.ps1 $copy
+          & tools/windows/sign.ps1 -Check $copy
+          $sign = "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `$q$PWD\tools\windows\sign.ps1`$q `$f"
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Qp /DSigned "/Sfyona=$sign" "/DSourceDir=$copy" "/DOutDir=$out" windows\installer\fyona_setup.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & tools/windows/sign.ps1 -Check "$out\FYONA-ERP-Setup.exe"
+          $p = Start-Process "$out\FYONA-ERP-Setup.exe" -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/TASKS=',"/DIR=$env:RUNNER_TEMP\signed-app" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "setup exit $($p.ExitCode)" }
+          & tools/windows/sign.ps1 -Check "$env:RUNNER_TEMP\signed-app\fyona_flutter.exe" "$env:RUNNER_TEMP\signed-app\unins000.exe"
+          Start-Process "$env:RUNNER_TEMP\signed-app\unins000.exe" -ArgumentList '/VERYSILENT' -Wait
+          # Gone: nothing after this can be signed with it.
+          Remove-Item "Cert:\CurrentUser\My\$($cert.Thumbprint)"
+          Remove-Item "Cert:\LocalMachine\Root\$($cert.Thumbprint)"
+          Remove-Item $copy, $out -Recurse -Force
+      - name: One-file Windows setup
+        shell: pwsh
+        env:
+          PFX: ${{ secrets.WINDOWS_SIGN_PFX_BASE64 }}
+          PFX_PASSWORD: ${{ secrets.WINDOWS_SIGN_PFX_PASSWORD }}
+        run: |
+          $v = (Select-String -Path pubspec.yaml -Pattern '^version:\s*([0-9.]+)').Matches[0].Groups[1].Value
+          $extra = @()
+          if ($env:PFX) {
+            [IO.File]::WriteAllBytes("$env:RUNNER_TEMP\c.pfx", [Convert]::FromBase64String($env:PFX))
+            $cert = Import-PfxCertificate "$env:RUNNER_TEMP\c.pfx" -CertStoreLocation Cert:\CurrentUser\My -Password (ConvertTo-SecureString $env:PFX_PASSWORD -AsPlainText -Force)
+            Remove-Item "$env:RUNNER_TEMP\c.pfx"
+            $env:WINDOWS_SIGN_THUMBPRINT = $cert.Thumbprint
+            & tools/windows/sign.ps1 build/windows/x64/runner/Release
+            $extra = '/DSigned', "/Sfyona=powershell.exe -NoProfile -ExecutionPolicy Bypass -File `$q$PWD\tools\windows\sign.ps1`$q `$f"
+          }
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Qp "/DAppVersion=$v" @extra windows\installer\fyona_setup.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($extra) { & tools/windows/sign.ps1 -Check build/windows/installer/FYONA-ERP-Setup.exe }
+          else { '::notice title=Not signed::Internal test build only. Do not give it to customers (docs/WINDOWS_SIGNING_AR.md).' }
           Get-Item build/windows/installer/FYONA-ERP-Setup.exe | Select-Object Name, @{n='MB';e={[math]::Round($_.Length/1MB,1)}}
       - name: The setup installs and the app starts
         shell: pwsh

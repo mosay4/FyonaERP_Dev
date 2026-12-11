@@ -18,9 +18,9 @@ DefaultDestDir=13
 vscan.dll=1
 
 [Manufacturer]
-%Lab%=Lab,NT$ARCH$.10.0...16299
+%Lab%=Lab,NT$ARCH$.10.0...17763
 
-[Lab.NT$ARCH$.10.0...16299]
+[Lab.NT$ARCH$.10.0...17763]
 %Pos%=Pos,root\FyonaLabPos
 %Keys%=Keys,root\FyonaLabKeys
 %Hand%=Hand,root\FyonaLabHand
