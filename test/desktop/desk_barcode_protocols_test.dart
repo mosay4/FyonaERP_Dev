@@ -201,12 +201,9 @@ void main() {
       tester,
     ) async {
       DeskBarcode.maxGap = DeskBarcode.defaultMaxGap;
+      _keysEvery(40);
       final scans = await hostTarget(tester);
-      await _typeText(
-        tester,
-        '96385074',
-        gap: const Duration(milliseconds: 25),
-      );
+      await _typeText(tester, '96385074');
       await tester.pump(const Duration(milliseconds: 100));
       expect(scans, ['96385074']);
     });
