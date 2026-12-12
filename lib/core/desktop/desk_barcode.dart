@@ -113,7 +113,9 @@ class DeskBarcode {
   /// Second copies left out so far (for checks).
   static int copies = 0;
 
-  /// How late the other channel of a device may be (typing a long label).
+  /// How late the other channel of a device may be, from the end of the
+  /// first copy to the first character of the second (typing a long label
+  /// takes seconds).
   static const _channelLag = 2000;
 
   /// One label read by any scanner → the screen on top. Every scan counts,
@@ -123,7 +125,8 @@ class DeskBarcode {
   /// physical device behind [source] as Windows knows it, and each label of
   /// one channel stands for exactly one label of the other, so fast repeats
   /// all count. Without a known device nothing is ever left out.
-  /// [at] is when the label was read: a busy app may handle many together.
+  /// [at] is when the label was read: a busy app may handle many together;
+  /// [from] is when its first character came, for a channel that types.
   /// Returns whether a screen took it.
   static bool submit(
     String raw, {
@@ -131,13 +134,17 @@ class DeskBarcode {
     String device = '',
     String symbology = '',
     int? at,
+    int? from,
   }) {
     final scan = DeskScan.parse(raw, symbology: symbology);
     if (scan.code.isEmpty) return false;
     final now = at ?? clockMs();
+    final start = from != null && from < now ? from : now;
     final label = _sameLabel(scan);
     if (device.isNotEmpty) {
-      _counted.removeWhere((c) => (now - c.at).abs() > _channelLag);
+      _counted.removeWhere(
+        (c) => start - c.at > _channelLag || c.from - now > _channelLag,
+      );
       for (final c in _counted) {
         if (c.device == device && c.label == label && c.channels.add(source)) {
           copies++;
@@ -148,7 +155,7 @@ class DeskBarcode {
     final target = _current();
     if (target == null) return false;
     if (device.isNotEmpty) {
-      _counted.add(_Counted(device, label, now, {source}));
+      _counted.add(_Counted(device, label, start, now, {source}));
     }
     target._deliver(scan);
     return true;
@@ -258,13 +265,13 @@ class DeskBarcode {
       if (!gapOk || !_isLabel(label, device)) {
         // The pause had ended the label, before the app had time to see it.
         if (scanner && label.isNotEmpty) {
-          _read(label, device, lastMs);
+          _read(label, device, lastMs, b.startMs);
         }
         return scanner;
       }
       if (!scanner) _takeBackFromField(typed);
       device?.sawScan();
-      _read(label, device, now);
+      _read(label, device, now, b.startMs);
       return true; // the Enter is the scanner's, not the form's
     }
 
@@ -282,9 +289,10 @@ class DeskBarcode {
       final lastMs = b.lastMs;
       b.clear();
       if (swallow && _isLabel(label, device)) {
-        _read(label, device, lastMs);
+        _read(label, device, lastMs, b.startMs);
       }
     }
+    if (b.text.isEmpty) b.startMs = now;
     b
       ..text.write(ch)
       ..latin.write(
@@ -298,7 +306,7 @@ class DeskBarcode {
         final label = b.label;
         b.clear();
         if (_isLabel(label, device)) {
-          _read(label, device, now);
+          _read(label, device, now, b.startMs);
         }
       });
     }
@@ -323,11 +331,13 @@ class DeskBarcode {
     return false;
   }
 
-  static void _read(String label, DeskKeyboard? device, int? at) => submit(
+  static void _read(String label, DeskKeyboard? device, int? at, int? from) =>
+      submit(
     label,
     source: device == null ? 'keyboard' : 'keyboard:${device.id}',
     device: device?.device ?? '',
     at: at,
+    from: from,
   );
 
   static bool _isLabel(String label, DeskKeyboard? device) {
@@ -390,9 +400,10 @@ class DeskBarcode {
 
 /// A label counted once, and the channels of its device that have sent it.
 class _Counted {
-  _Counted(this.device, this.label, this.at, this.channels);
+  _Counted(this.device, this.label, this.from, this.at, this.channels);
   final String device;
   final String label;
+  final int from;
   final int at;
   final Set<String> channels;
 }
@@ -405,6 +416,7 @@ class _Burst {
   final typed = StringBuffer(); // what landed in a field
   String alt = '';
   int? lastMs;
+  int? startMs; // the first character; kept until the next label begins
   Timer? idle;
 
   void add(String s) {

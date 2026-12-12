@@ -644,6 +644,45 @@ void main() {
       expect(scans, hasLength(1));
     });
 
+    testWidgets('a long label typed for seconds is still the same scan',
+        (tester) async {
+      final scans = await hostTarget(tester);
+      final qr = '${'FY-QR-' * 30}1';
+      read('COM3', 'A', at: 5000, code: qr);
+      expect(
+        DeskBarcode.submit(qr, source: 'keyboard:7', device: 'A', from: 5200, at: 14000),
+        isTrue,
+      );
+      // Read again later, on both channels: another scan, once.
+      read('COM3', 'A', at: 16000, code: qr);
+      DeskBarcode.submit(qr, source: 'keyboard:7', device: 'A', from: 16200, at: 25000);
+      await tester.pump();
+      expect(scans, hasLength(2));
+    });
+
+    testWidgets('typed keys carry when the label began', (tester) async {
+      final scans = await hostTarget(tester);
+      DeskKeyboards.setDevices([
+        DeskKeyboard(11, path: 'p11', product: 'Barcode Scanner', device: 'A'),
+      ]);
+      const code = '1234567890123456789012345678901234567890';
+      read('COM3', 'A', at: 9000, code: code);
+      const usage = [0x0B, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A];
+      final keys = [
+        LogicalKeyboardKey.digit0, LogicalKeyboardKey.digit1, LogicalKeyboardKey.digit2, //
+        LogicalKeyboardKey.digit3, LogicalKeyboardKey.digit4, LogicalKeyboardKey.digit5,
+        LogicalKeyboardKey.digit6, LogicalKeyboardKey.digit7, LogicalKeyboardKey.digit8,
+        LogicalKeyboardKey.digit9,
+      ];
+      var at = 9100;
+      for (final c in code.split('').map(int.parse)) {
+        DeskKeyboards.onRawKey(11, usage[c], at: at += 90); // 3.6 s in all
+        await tester.sendKeyEvent(keys[c], character: '$c');
+      }
+      await tester.pump(const Duration(seconds: 1));
+      expect(scans, [code]);
+    });
+
     testWidgets('fast repeats on both channels: one per scan, in any order',
         (tester) async {
       final scans = await hostTarget(tester);

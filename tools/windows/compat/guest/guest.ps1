@@ -22,7 +22,7 @@ function Check($name, [scriptblock]$body) {
   if ($Only.Count -and -not $script:wanted) { return }
   $t = Get-Date
   try { $note = & $body | Select-Object -Last 1; Say "PASS  $name$(if ($note) { "  [$note]" })  ($([int]((Get-Date) - $t).TotalSeconds)s)" }
-  catch { Say "FAIL  $name: $($_.Exception.Message -replace '\s+', ' ')" }
+  catch { Say "FAIL  ${name}: $($_.Exception.Message -replace '\s+', ' ')" }
 }
 function Part($name) { $script:wanted = $Only -contains $name; if (-not $Only.Count -or $wanted) { Say "-- $name" } }
 function Shot($name) {
