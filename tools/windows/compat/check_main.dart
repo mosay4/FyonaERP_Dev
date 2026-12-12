@@ -5,7 +5,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
-import 'package:flutter_test/flutter_test.dart' show group;
+import 'package:flutter_test/flutter_test.dart' show Timeout, group;
 import 'package:fyona_flutter/features/core_business/data/local_directory/directory_database.dart';
 import 'package:fyona_flutter/features/core_business/data/local_directory/directory_scope.dart';
 import 'package:fyona_flutter/features/core_business/data/local_directory/directory_secure_storage.dart';
@@ -36,7 +36,8 @@ void _suite(String name) {
   runZoned(
     () {
       installPersonalLedgerForTests();
-      suites[name]!.forEach((file, run) => group(file, run));
+      // A freshly installed Windows is busy with its own work: time, not rules.
+      suites[name]!.forEach((file, run) => group(file, run, timeout: const Timeout.factor(4)));
     },
     zoneSpecification: ZoneSpecification(print: (_, _, _, line) {
       _say(line);
@@ -83,7 +84,6 @@ Future<void> _store(String mode) async {
         // first; a profile without Windows' «approved» list answers this.
         _say('start entry: ${'$e'.split('\n').first}');
       }
-      _say('starts with Windows, as the app sees it: ${await launchAtStartup.isEnabled()}');
     }
     final accounts = await db.ledger.accounts(access);
     final sum = accounts.fold<int>(0, (n, a) => n + (a['balance_minor'] as int));

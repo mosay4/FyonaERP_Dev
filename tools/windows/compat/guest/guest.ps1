@@ -21,7 +21,13 @@ function Say($s) { Write-Host $s; Add-Content "$result\result.txt" $s -Encoding 
 function Check($name, [scriptblock]$body) {
   if ($Only.Count -and -not $script:wanted) { return }
   $t = Get-Date
-  try { $note = & $body | Select-Object -Last 1; Say "PASS  $name$(if ($note) { "  [$note]" })  ($([int]((Get-Date) - $t).TotalSeconds)s)" }
+  try {
+    $note = & $body | Select-Object -Last 1
+    # A question Windows put on the screen during this step is part of its result.
+    $asked = @(Get-Process | Where-Object { $_.MainWindowTitle -match '^Windows Security' })
+    if ($asked) { Shot "asked-$(($name -replace '\W+', '-').Substring(0, [Math]::Min(40, ($name -replace '\W+', '-').Length)))"; $asked | Stop-Process -Force -ErrorAction SilentlyContinue }
+    Say "PASS  $name$(if ($note) { "  [$note]" })$(if ($asked) { "  {Windows asked: $(($asked | ForEach-Object MainWindowTitle | Select-Object -Unique) -join ', ')}" })  ($([int]((Get-Date) - $t).TotalSeconds)s)"
+  }
   catch { Say "FAIL  ${name}: $($_.Exception.Message -replace '\s+', ' ')" }
 }
 function Part($name) { $script:wanted = $Only -contains $name; if (-not $Only.Count -or $wanted) { Say "-- $name" } }
@@ -89,6 +95,7 @@ try {
   Part setup
   Check 'EXE: installs for a user without administrator rights' { Setup 'product-1.0.0.exe' }
   Check 'EXE: FYONA opens and stays open' {
+    (New-Object -ComObject Shell.Application).MinimizeAll()
     AsUser explorer.exe "`"$app`"" 60 | Out-Null
     Start-Sleep 30
     $p = Get-Process fyona_flutter; if (-not $p.Responding) { throw 'not responding' }
@@ -161,6 +168,7 @@ try {
   Check "MSIX: the app's own tests: printing" { (Run 'suite printing' FYONA.Check 900)[-2] -replace '^\S+ ', '' }
   Check 'MSIX: FYONA opens and stays open' {
     Add-AppxPackage "$programs\product.msix"
+    (New-Object -ComObject Shell.Application).MinimizeAll()
     AsUser explorer.exe "shell:AppsFolder\$((Get-AppxPackage FYONA.Product).PackageFamilyName)!App" 60 | Out-Null
     Start-Sleep 30
     $p = Get-Process fyona_flutter; if (-not $p.Responding) { throw 'not responding' }
