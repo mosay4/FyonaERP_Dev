@@ -143,6 +143,10 @@ Future<void> _check(
   bool devices = false,
 }) async {
   if (devices && _dry) return _say('SKIP  $name');
+  // Pulling a device out takes an administrator; a packaged app is not one.
+  if (name.contains('unplugged') && Platform.environment['FYONA_LAB_PLUG'] == 'none') {
+    return _say('SKIP  $name');
+  }
   _say('      … $name');
   final sw = Stopwatch()..start();
   try {
