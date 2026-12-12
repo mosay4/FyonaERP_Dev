@@ -166,8 +166,11 @@ class DeskBarcode {
 
   static bool _onKey(KeyEvent e) {
     if (e is KeyUpEvent) return _onAltUp(e);
-    if (e is! KeyDownEvent) return false;
     final device = DeskKeyboards.take(e.physicalKey);
+    // A key held down on a keyboard is no label. But when a person holds the
+    // very key the scanner sends, Windows reports the scanner's as a repeat:
+    // that one is a character of the label.
+    if (e is KeyRepeatEvent && !(device?.isScanner ?? false)) return false;
     final key = e.logicalKey;
     final b = _bursts.putIfAbsent(device?.id ?? -1, _Burst.new);
     b.device = device;

@@ -324,6 +324,7 @@ void main() {
           DeskPort('COM4', label: 'CAS Scale USB Serial'),
           DeskPort('COM5', label: 'Customer Display VFD'),
           DeskPort('COM6', label: 'Some device', kind: 'Modem'),
+          DeskPort('CNCB0', label: 'com0com - serial port emulator'),
           DeskPort('COM8', label: 'u-blox GNSS receiver'),
           DeskPort('COM10',
               instance: r'BTHENUM\{00001101}_LOCALMFG&0000\7&2&0&_000000000000'),
@@ -485,6 +486,25 @@ void main() {
         await digit(tester, hand, b);
       }
       await type(tester, scanner, '074');
+      await tester.pump(const Duration(seconds: 1));
+      expect(scans, ['96385074']);
+    });
+
+    testWidgets('the same key held by a person at that moment is not lost',
+        (tester) async {
+      plug();
+      final scans = await hostTarget(tester);
+      await digit(tester, scanner, 9);
+      DeskKeyboards.onRawKey(hand, usage[6]!);
+      await tester.sendKeyDownEvent(digits[6]!, character: '6');
+      // Windows calls the scanner's own «6» a repeat of the held one.
+      DeskKeyboards.onRawKey(scanner, usage[6]!);
+      await tester.sendKeyRepeatEvent(digits[6]!, character: '6');
+      // The person's key repeating itself is theirs.
+      DeskKeyboards.onRawKey(hand, usage[6]!);
+      await tester.sendKeyRepeatEvent(digits[6]!, character: '6');
+      await tester.sendKeyUpEvent(digits[6]!);
+      await type(tester, scanner, '385074');
       await tester.pump(const Duration(seconds: 1));
       expect(scans, ['96385074']);
     });

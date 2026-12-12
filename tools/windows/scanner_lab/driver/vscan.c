@@ -12,6 +12,7 @@ typedef struct { UCHAR len; UCHAR data[CONTROL_SIZE]; } REPORT;
 
 typedef struct {
     ULONG kind;             // 1 HID POS scanner, 2 keyboard scanner, 3 keyboard
+    WDFDEVICE device;
     WDFQUEUE reads;
     WDFWAITLOCK lock;
     ULONG head, tail;
@@ -89,6 +90,12 @@ static NTSTATUS Feature(PLAB c, WDFREQUEST request) {
     NTSTATUS status = WdfRequestRetrieveInputMemory(request, &in);
     if (!NT_SUCCESS(status)) return status;
     b = (const UCHAR *)WdfMemoryGetBuffer(in, &size);   // id, length, report
+    if (size >= 2 && b[0] == CONTROL_ID && b[1] == 0xFF) {
+        // Pulled out: Windows removes it at once, without asking programs.
+        WdfRequestSetInformation(request, size);
+        WdfDeviceSetFailed(c->device, WdfDeviceFailedNoRestart);
+        return STATUS_SUCCESS;
+    }
     if (size < 2 || b[0] != CONTROL_ID || b[1] == 0 || (size_t)b[1] + 2 > size)
         return STATUS_INVALID_PARAMETER;
     WdfWaitLockAcquire(c->lock, NULL);
@@ -183,6 +190,7 @@ NTSTATUS EvtDeviceAdd(WDFDRIVER driver, PWDFDEVICE_INIT init) {
     status = WdfDeviceCreate(&init, &attributes, &device);
     if (!NT_SUCCESS(status)) return status;
     c = Ctx(device);
+    c->device = device;
     c->kind = 1;
     if (NT_SUCCESS(WdfDeviceOpenRegistryKey(device, PLUGPLAY_REGKEY_DEVICE, KEY_READ,
                                             WDF_NO_OBJECT_ATTRIBUTES, &key))) {

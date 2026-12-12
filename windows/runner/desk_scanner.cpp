@@ -19,6 +19,7 @@
 #include <flutter/standard_method_codec.h>
 
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <deque>
 #include <functional>
@@ -196,7 +197,10 @@ class PosScanners {
     Post([this] { Watch(); });
   }
 
-  ~PosScanners() {
+  // Gives every scanner back. False when Windows does not answer in time: the
+  // caller then leaves this object alone, so closing FYONA never hangs on a
+  // scanner.
+  bool Finish() {
     Post([this] {
       try {
         if (watcher_) watcher_.Stop();
@@ -211,7 +215,15 @@ class PosScanners {
       stop_ = true;
     }
     wake_.notify_all();
+    std::unique_lock<std::mutex> lock(mutex_);
+    if (!wake_.wait_for(lock, std::chrono::seconds(2),
+                        [this] { return finished_; })) {
+      worker_.detach();
+      return false;
+    }
+    lock.unlock();
     worker_.join();
+    return true;
   }
 
   // FYONA came to the front / another program did.
@@ -244,7 +256,7 @@ class PosScanners {
       if (stop_) return;
       tasks_.push_back(std::move(task));
     }
-    wake_.notify_one();
+    wake_.notify_all();
   }
 
   void Run() {
@@ -266,6 +278,11 @@ class PosScanners {
       }
     }
     winrt::uninit_apartment();
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      finished_ = true;
+    }
+    wake_.notify_all();
   }
 
   void Watch() {
@@ -402,6 +419,7 @@ class PosScanners {
   std::condition_variable wake_;
   std::deque<std::function<void()>> tasks_;
   bool stop_ = false;
+  bool finished_ = false;
   std::atomic<bool> active_ = false;
   devices::DeviceWatcher watcher_{nullptr};
   std::map<std::wstring, Scanner> scanners_;
@@ -435,6 +453,7 @@ DeskScanner::~DeskScanner() {
     RAWINPUTDEVICE keyboard = {0x01, 0x06, RIDEV_REMOVE, nullptr};
     ::RegisterRawInputDevices(&keyboard, 1, sizeof(keyboard));
   }
+  if (pos_ && !pos_->Finish()) pos_.release();
   pos_ = nullptr;
   MSG msg;
   while (::PeekMessageW(&msg, window_, kPosMessage, kPosMessage, PM_REMOVE)) {

@@ -160,7 +160,7 @@ jobs:
           '@
           foreach ($id in 'root\FyonaLabPos','root\FyonaLabKeys','root\FyonaLabHand') { [Dev]::Add($id, $inf.FullName); "added $id" }
           Push-Location lab\com
-          .\setupc.exe --silent install PortName=COM20 -
+          .\setupc.exe --silent install PortName=COM20,PlugInMode=yes -
           .\setupc.exe --silent list
           Pop-Location
           Start-Sleep 8
@@ -180,16 +180,16 @@ jobs:
             'TIMED OUT; on screen:'
             Get-Process | Where-Object MainWindowTitle | Format-Table Name, MainWindowTitle, Responding | Out-String
             $p.Kill()
+            $hung = $true
           }
           Get-Content lab.log -Encoding utf8 -ErrorAction SilentlyContinue
           Get-Content out.txt, err.txt -ErrorAction SilentlyContinue | Select-Object -First 40
-          if (-not (Test-Path lab.log) -or -not (Select-String -Path lab.log -Pattern '^DONE  failed=0' -Quiet)) { exit 1 }
+          if ($hung -or (Select-String -Path lab.log -Pattern '^FAIL' -Quiet) -or -not (Test-Path lab.log) -or -not (Select-String -Path lab.log -Pattern '^DONE  failed=0' -Quiet)) { exit 1 }
       - name: What Windows says about the devices
         if: failure()
         shell: pwsh
         run: |
           Get-PnpDevice | Where-Object { $_.InstanceId -match 'FYONA|CNC|COM0COM|HIDCLASS|^HID' } | Format-Table Status, Problem, Class, FriendlyName, InstanceId -AutoSize | Out-String -Width 220
-          Get-Content C:\Windows\INF\setupapi.dev.log -Tail 150
       - uses: actions/upload-artifact@v4
         if: always()
         with:

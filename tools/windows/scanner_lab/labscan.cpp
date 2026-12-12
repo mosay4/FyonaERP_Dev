@@ -3,6 +3,9 @@
 //   pos <AIM id> <gap ms> <count> <text>   scans of the HID POS scanner
 //   keys <2|3> <gap ms> <text>             keys of the scanner / the keyboard
 //   com <port> <gap ms> <count> <text>     bytes written to a port
+//   pull <1|2>                            the device is pulled out
+//   comon <port> | comoff <port>          the COM scanner is there / gone
+//   close                                 closes FYONA's window
 //   hold <port> | drop                     another program takes a port
 //   front | away                           FYONA / another program in front
 #include <windows.h>
@@ -120,7 +123,7 @@ static bool Pos(const std::string& aim, const std::string& text) {
 
 // A US keyboard, as scanners type.
 static bool Key(char c, BYTE* mod, BYTE* usage) {
-  static const std::string plain = "1234567890-=[]\;'`,./", shifted = "!@#$%^&*()_+{}|:\"~<>?";
+  static const std::string plain = "1234567890-=[]\\;'`,./", shifted = "!@#$%^&*()_+{}|:\"~<>?";
   static const BYTE codes[] = {0x1E, 0x1F, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x2D,
                                0x2E, 0x2F, 0x30, 0x31, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38};
   *mod = 0;
@@ -212,6 +215,32 @@ static std::string Do(const std::string& line) {
       if (gap > 0) Pause(gap);
     }
     return "ok";
+  }
+  if (cmd == "pull") {   // out of the socket, without asking anybody
+    int kind; in >> kind;
+    BYTE b[65] = {9, 0xFF};
+    HANDLE h = Device(kind);
+    if (h == INVALID_HANDLE_VALUE || !HidD_SetFeature(h, b, sizeof(b))) return "bad pull " + std::to_string(GetLastError());
+    std::lock_guard<std::mutex> l(g_open);
+    CloseHandle(h);
+    g_devices.erase(kind);
+    return "ok";
+  }
+  if (cmd == "comoff") {   // the other end closed: the port goes away
+    std::string port; in >> port;
+    if (g_ports.count(port)) { CloseHandle(g_ports[port]); g_ports.erase(port); }
+    return "ok";
+  }
+  if (cmd == "comon") {
+    std::string port; in >> port;
+    if (!g_ports.count(port)) g_ports[port] = OpenPort(port);
+    if (g_ports[port] != INVALID_HANDLE_VALUE) return "ok";
+    g_ports.erase(port);
+    return "bad comon " + std::to_string(GetLastError());
+  }
+  if (cmd == "close") {
+    HWND w = FindWindowW(L"FLUTTER_RUNNER_WIN32_WINDOW", nullptr);
+    return w && PostMessageW(w, WM_CLOSE, 0, 0) ? "ok" : "bad close";
   }
   if (cmd == "keys") {
     int kind; double gap;

@@ -223,14 +223,23 @@ Future<void> _run() async {
     _say('FAIL  the lab itself: $e\n$s');
   }
   _say('DONE  failed=$_failed');
-  player.stop();
+  if (!_dry) {
+    // Closed as the merchant closes it; hanging here is a failure too.
+    Timer(const Duration(seconds: 15), () {
+      _say('FAIL  the window did not close');
+      exit(1);
+    });
+    await player.call('close');
+    return;
+  }
   exit(_failed == 0 ? 0 : 1);
 }
 
-Future<void> _pnp(String verb, String device) async {
+/// Back in its socket.
+Future<void> _replug(String device) async {
   final id = Platform.environment[device]!;
-  final r = await Process.run('pnputil', ['/$verb-device', id]);
-  if (r.exitCode != 0) throw StateError('pnputil $verb $id: ${r.stdout}');
+  final r = await Process.run('pnputil', ['/restart-device', id]);
+  if (r.exitCode != 0) throw StateError('restart $id: ${r.stdout}');
 }
 
 Future<void> _lab(
@@ -341,6 +350,7 @@ Future<void> _lab(
   );
   await _pause(3000);
   _say('      screens up');
+  await play('comon CNCB0');
   await play('front');
 
   String states() => 'pos=${DeskScannerChannel.posScanners.value} '
@@ -480,20 +490,20 @@ Future<void> _lab(
 
   // ── plugging ──
   await _check('HID POS scanner unplugged and plugged back', () async {
-    await _pnp('disable', 'FYONA_LAB_POS');
+    await play('pull 1');
     await _until(() => DeskScannerChannel.posScanners.value.isEmpty, states, seconds: 30);
     await play('keys 2 4 $codeB\\r');
     await expectSold(340, 211, 160);
-    await _pnp('enable', 'FYONA_LAB_POS');
+    await _replug('FYONA_LAB_POS');
     await _until(posReady, states, seconds: 40);
     await play('pos ]E0 100 3 $codeA');
     await expectSold(343, 211, 160);
     return null;
   }, devices: true);
   await _check('keyboard scanner unplugged and plugged back', () async {
-    await _pnp('disable', 'FYONA_LAB_KEYS');
+    await play('pull 2');
     await _until(() => !keysReady(), states, seconds: 30);
-    await _pnp('enable', 'FYONA_LAB_KEYS');
+    await _replug('FYONA_LAB_KEYS');
     await _until(keysReady, states, seconds: 30);
     await _pause(500);
     await play('keys 2 4 ${'$codeB\\r' * 3}');
@@ -501,9 +511,9 @@ Future<void> _lab(
     return null;
   }, devices: true);
   await _check('COM scanner unplugged and plugged back', () async {
-    await _pnp('disable', 'FYONA_LAB_COM');
+    await play('comoff CNCB0');
     await _until(() => !comReady(), states, seconds: 30);
-    await _pnp('enable', 'FYONA_LAB_COM');
+    await play('comon CNCB0');
     await _until(comReady, states, seconds: 30);
     await play('com CNCB0 100 3 $codeC\\r');
     await expectSold(343, 214, 163);
@@ -517,14 +527,15 @@ Future<void> _lab(
     await play('pos ]E0 0 1 $codeA');
     await _pause(1500);
     _same([sold()[a], sold()[b]], [343.0, 214.0], 'nothing added');
-    // The port is free for it; FYONA waits while it is in use.
-    await play('hold COM20');
+    // A port that has not shown itself a scanner is free for it; FYONA
+    // waits while it is in use.
+    await play('hold COM2');
     await play('front');
     await _until(() => posReady() && DeskScannerChannel.active.value, states);
     await _pause(3000);
-    _same(comReady(), false, 'a port in use is left alone');
+    _same(DeskBarcode.ports.contains('COM2'), false, 'a port in use is left alone');
     await play('drop');
-    await _until(comReady, states, seconds: 40);
+    await _until(() => comReady() && DeskBarcode.ports.contains('COM2'), states, seconds: 70);
     await play('pos ]E0 100 2 $codeA');
     await play('keys 2 4 $codeB\\r');
     await play('com CNCB0 0 1 $codeC\\r');

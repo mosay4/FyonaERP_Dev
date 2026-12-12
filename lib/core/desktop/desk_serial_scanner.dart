@@ -58,7 +58,11 @@ class DeskPort {
 
   bool get bluetooth => instance.toUpperCase().startsWith('BTHENUM');
 
+  static final _com = RegExp(r'^COM\d+$');
+
   DeskPortRole get role {
+    // Ports with names of their own belong to the program that made them.
+    if (!_com.hasMatch(name)) return DeskPortRole.other;
     final named = deskNamesScanner('$instance $hardware', label);
     if (kind.toLowerCase() == 'modem') return DeskPortRole.other;
     if (!named && _other.hasMatch(label)) return DeskPortRole.other;
