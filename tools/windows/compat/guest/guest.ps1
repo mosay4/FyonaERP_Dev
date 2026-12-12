@@ -131,6 +131,13 @@ try {
       $env:FYONA_SPOOLER_PRINTER = 'FYONA POS Test'
     }
   }
+  # A freshly installed Windows is busy with its own work (the tests give
+  # each case 30 seconds): they start when it is quiet, or after ten minutes.
+  for ($i = 0; $i -lt 40; $i++) {
+    $busy = (Get-CimInstance Win32_Processor | Measure-Object LoadPercentage -Average).Average
+    if ($busy -lt 25) { break }; Start-Sleep 15
+  }
+  Say "the computer's own load before the tests: $busy %"
   foreach ($s in 'desk', 'ledger', 'sync', 'printing', 'backup') {
     Check "the app's own tests: $s" { (Run "suite $s" $null 2400)[-2] -replace '^\S+ ', '' }
   }

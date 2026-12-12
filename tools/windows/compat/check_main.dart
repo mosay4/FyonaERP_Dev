@@ -5,7 +5,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
-import 'package:flutter_test/flutter_test.dart' show Timeout, group;
+import 'package:flutter_test/flutter_test.dart' show group;
 import 'package:fyona_flutter/features/core_business/data/local_directory/directory_database.dart';
 import 'package:fyona_flutter/features/core_business/data/local_directory/directory_scope.dart';
 import 'package:fyona_flutter/features/core_business/data/local_directory/directory_secure_storage.dart';
@@ -36,8 +36,7 @@ void _suite(String name) {
   runZoned(
     () {
       installPersonalLedgerForTests();
-      // A freshly installed Windows is busy with its own work: time, not rules.
-      suites[name]!.forEach((file, run) => group(file, run, timeout: const Timeout.factor(4)));
+      suites[name]!.forEach((file, run) => group(file, run));
     },
     zoneSpecification: ZoneSpecification(print: (_, _, _, line) {
       _say(line);
