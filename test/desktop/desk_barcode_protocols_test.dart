@@ -67,12 +67,17 @@ Future<void> _typeText(
 class _FakePort implements DeskPortLink {
   _FakePort(this.baud, this.onData, this.onGone);
   final int baud;
-  final void Function(Uint8List) onData;
+  final void Function(Uint8List, int) onData;
   final void Function() onGone;
   bool closed = false;
-  void send(String s) => bytes(utf8.encode(s));
-  void bytes(List<int> b) {
-    if (!closed) onData(Uint8List.fromList(b));
+  void send(String s, [int? at]) => bytes(utf8.encode(s), at);
+  void bytes(List<int> b, [int? at]) {
+    if (!closed) {
+      onData(
+        Uint8List.fromList(b),
+        at ?? DateTime.now().millisecondsSinceEpoch,
+      );
+    }
   }
 
   @override
@@ -95,7 +100,7 @@ class _FakeBackend implements DeskSerialBackend {
     String name, {
     required int baud,
     required void Function(bool ok) onOpen,
-    required void Function(Uint8List data) onData,
+    required void Function(Uint8List data, int at) onData,
     required void Function() onGone,
   }) {
     openCalls.add(name);
@@ -248,7 +253,7 @@ void main() {
 
     (DeskSerialScanners, List<(String, String)>) scanners(_FakeBackend b) {
       final codes = <(String, String)>[];
-      final s = DeskSerialScanners(b, (c, p) {
+      final s = DeskSerialScanners(b, (c, p, _) {
         codes.add((c, p));
         return true;
       }, clock: () => now);
@@ -313,6 +318,20 @@ void main() {
       expect(codes, isEmpty);
       await Future<void>.delayed(const Duration(milliseconds: 150));
       expect(codes, [('96385074', 'COM3')]);
+    });
+
+    test('a busy app: labels that waited together stay apart', () async {
+      final b = _FakeBackend()..present.add(_cdc);
+      final (s, codes) = scanners(b);
+      await s.rescan();
+      await settle();
+      // No terminator; 300 ms apart at the scanner, together in the app.
+      for (var i = 0; i < 3; i++) {
+        b.opened['COM3']!.send('9638', 1000 + i * 300);
+        b.opened['COM3']!.send('5074', 1010 + i * 300);
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+      expect(codes, List.filled(3, ('96385074', 'COM3')));
     });
 
     test('printers, scales, displays, modems and GPS are never opened',
@@ -534,6 +553,25 @@ void main() {
       expect(scans, ['96385074', '01234565']);
     });
 
+    testWidgets('keys the app was too busy to see in time: labels stay whole',
+        (tester) async {
+      plug();
+      final scans = await hostTarget(tester);
+      // Two labels without Enter, 400 ms apart, handled at one moment.
+      var at = 1000;
+      for (final code in ['96385074', '96385074']) {
+        for (final ch in code.split('')) {
+          final d = int.parse(ch);
+          DeskKeyboards.onRawKey(scanner, usage[d]!, at: at += 3);
+          await tester.sendKeyDownEvent(digits[d]!, character: ch);
+          await tester.sendKeyUpEvent(digits[d]!);
+        }
+        at += 400;
+      }
+      await tester.pump(const Duration(seconds: 1));
+      expect(scans, ['96385074', '96385074']);
+    });
+
     testWidgets('outside a products screen the scanner simply types',
         (tester) async {
       plug();
@@ -589,14 +627,24 @@ void main() {
       expect(scans, ['6281000123456']);
     });
 
-    testWidgets('an echo a few ms later → once', (tester) async {
+    testWidgets('stored scans sent together by one scanner all count',
+        (tester) async {
       final scans = await hostTarget(tester);
       fakeNow = 1000;
-      DeskBarcode.submit('96385074', source: 'COM3');
-      fakeNow = 1010;
-      DeskBarcode.submit('96385074', source: 'COM3');
+      for (var i = 0; i < 5; i++) {
+        DeskBarcode.submit('96385074', source: 'COM3');
+      }
       await tester.pump();
-      expect(scans, ['96385074']);
+      expect(scans, List.filled(5, '96385074'));
+    });
+
+    testWidgets('two scanners, handled together but read apart, both count',
+        (tester) async {
+      final scans = await hostTarget(tester);
+      DeskBarcode.submit('96385074', source: 'COM3', at: 5000);
+      DeskBarcode.submit('96385074', source: 'pos:1', at: 5400);
+      await tester.pump();
+      expect(scans, hasLength(2));
     });
 
     testWidgets('scanning the same product again (real rescan) → twice', (

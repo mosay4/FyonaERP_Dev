@@ -119,7 +119,11 @@ class DeskKeyboards {
   DeskKeyboards._();
 
   static final _devices = <int, DeskKeyboard>{};
-  static final _pending = <(int, int, int)>[]; // device, HID usage, when
+  static final _pending = <(int, int, int, int?)>[]; // device, usage, when, at
+
+  /// When Windows got the key [take] last named (null when not known): a
+  /// busy app handles keys late, and a label must not look torn or repeated.
+  static int? takenAt;
   static final _watch = Stopwatch()..start();
 
   static Iterable<DeskKeyboard> get all => _devices.values;
@@ -136,21 +140,28 @@ class DeskKeyboards {
   }
 
   /// A key went down on device [id].
-  static void onRawKey(int id, int scanCode, {bool extended = false}) {
+  static void onRawKey(
+    int id,
+    int scanCode, {
+    bool extended = false,
+    int? at,
+  }) {
     final usage = deskUsageOfScanCode(scanCode, extended: extended);
     if (usage == null) return;
     final now = _watch.elapsedMilliseconds;
     _pending
       ..removeWhere((e) => now - e.$3 > 2000)
-      ..add((id, usage, now));
+      ..add((id, usage, now, at));
   }
 
   /// The device behind the key that just arrived; null when unknown.
   static DeskKeyboard? take(PhysicalKeyboardKey key) {
+    takenAt = null;
     final usage = key.usbHidUsage & 0xFFFF;
     final at = _pending.indexWhere((e) => e.$2 == usage);
     if (at < 0) return null;
     final id = _pending[at].$1;
+    takenAt = _pending[at].$4;
     _pending.removeRange(0, at + 1);
     return _devices.putIfAbsent(id, () => DeskKeyboard(id));
   }
@@ -159,6 +170,7 @@ class DeskKeyboards {
   static void reset() {
     _devices.clear();
     _pending.clear();
+    takenAt = null;
   }
 }
 
@@ -220,7 +232,8 @@ class DeskScannerChannel {
   static final posScanners = ValueNotifier<Map<String, String>>(const {});
 
   static Future<void> start({
-    required void Function(String raw, String symbology, String device) onPos,
+    required void Function(String raw, String symbology, String device, int? at)
+    onPos,
     required void Function() onDevices,
   }) async {
     _channel.setMethodCallHandler((call) async {
@@ -231,12 +244,14 @@ class DeskScannerChannel {
             a['id'] as int,
             a['code'] as int,
             extended: a['ext'] == true,
+            at: a['at'] as int?,
           );
         case 'pos':
           onPos(
             deskDecodeBytes(a['data'] as Uint8List),
             '${a['symbology']}',
             '${a['device']}',
+            a['at'] as int?,
           );
         case 'posState':
           final id = '${a['device']}', state = '${a['state']}';

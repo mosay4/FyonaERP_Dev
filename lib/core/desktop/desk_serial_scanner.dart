@@ -90,12 +90,13 @@ abstract class DeskSerialBackend {
   /// Ports printers use — never opened (they belong to the spooler).
   Set<String> printerPorts();
 
-  /// Opens [name] without holding the app ([onOpen] false: busy or away).
+  /// Opens [name]; `at` is when the bytes arrived, not when the app had time
+  /// for them. Without holding the app ([onOpen] false: busy or away).
   DeskPortLink open(
     String name, {
     required int baud,
     required void Function(bool ok) onOpen,
-    required void Function(Uint8List data) onData,
+    required void Function(Uint8List data, int at) onData,
     required void Function() onGone,
   });
 }
@@ -135,6 +136,17 @@ class DeskScanDecoder {
   }
 }
 
+/// Runs [done] after [pause]. When the app was busy, what arrived meanwhile
+/// is handled first: it may be the rest of the same label.
+Timer deskPause(
+  Duration pause,
+  void Function(Timer) replace,
+  void Function() done,
+) => Timer(
+  pause,
+  () => replace(Timer(const Duration(milliseconds: 15), done)),
+);
+
 class _OpenPort {
   _OpenPort(this.port, this.baud);
   final DeskPort port;
@@ -144,6 +156,7 @@ class _OpenPort {
   final times = <int>[];
   Timer? idle;
   bool open = false;
+  int lastAt = 0;
 }
 
 class DeskSerialScanners {
@@ -158,7 +171,7 @@ class DeskSerialScanners {
   final DeskSerialBackend backend;
 
   /// A label from a port; returns whether a screen took it.
-  final bool Function(String label, String port) onCode;
+  final bool Function(String label, String port, int at) onCode;
   final Duration rescanEvery;
 
   /// A pause this long ends a label that has no terminator.
@@ -272,8 +285,8 @@ class DeskSerialScanners {
         final seconds = (6 << (n - 1).clamp(0, 4)).clamp(6, 60);
         _retryAt[port.name] = _clock() + seconds * 1000;
       },
-      onData: (data) {
-        if (mine()) _received(entry, data);
+      onData: (data, at) {
+        if (mine()) _received(entry, data, at);
       },
       onGone: () {
         if (!mine()) return;
@@ -282,29 +295,37 @@ class DeskSerialScanners {
     );
   }
 
-  void _received(_OpenPort p, Uint8List data) {
+  void _received(_OpenPort p, Uint8List data, int at) {
     p.idle?.cancel();
+    // The label before ended with a pause that the app was too busy to see.
+    if (p.decoder.pending && at - p.lastAt > idle.inMilliseconds) {
+      final before = p.lastAt;
+      for (final label in p.decoder.flush()) {
+        if (!_label(p, label, before)) return;
+      }
+    }
+    p.lastAt = at;
     for (final label in p.decoder.feed(data)) {
-      if (!_label(p, label)) return;
+      if (!_label(p, label, at)) return;
     }
     if (p.decoder.pending) {
-      p.idle = Timer(idle, () {
+      p.idle = deskPause(idle, (t) => p.idle = t, () {
         for (final label in p.decoder.flush()) {
-          if (!_label(p, label)) return;
+          if (!_label(p, label, at)) return;
         }
       });
     }
   }
 
   /// Returns false when the port was given back.
-  bool _label(_OpenPort p, String label) {
+  bool _label(_OpenPort p, String label, int at) {
     final known = p.port.role == DeskPortRole.scanner;
     if (_unreadable(label)) {
       // Wrong speed, or not text at all.
-      final at = speeds.indexOf(p.baud) + 1;
+      final next = speeds.indexOf(p.baud) + 1;
       _drop(p.port.name);
-      if (at < speeds.length) {
-        _speed[p.port.name] = speeds[at];
+      if (next < speeds.length) {
+        _speed[p.port.name] = speeds[next];
         _listen(p.port);
       } else if (known) {
         _speed.remove(p.port.name);
@@ -315,17 +336,16 @@ class DeskSerialScanners {
       return false;
     }
     if (!known) {
-      final now = _clock();
       p.times
-        ..removeWhere((t) => now - t > 1500)
-        ..add(now);
+        ..removeWhere((t) => at - t > 1500)
+        ..add(at);
       if (deskNotALabel(label) || p.times.length > 8) {
         _drop(p.port.name);
         _refused.add(p.port.name);
         return false;
       }
     }
-    final taken = onCode(label, p.port.name);
+    final taken = onCode(label, p.port.name, at);
     // A whole item number a screen accepted: remember the device.
     final scan = DeskScan.parse(label);
     if (taken && !known && (scan.gs1 != null || gtinValid(scan.code))) {
@@ -423,7 +443,7 @@ class WindowsSerialBackend implements DeskSerialBackend {
     String name, {
     required int baud,
     required void Function(bool ok) onOpen,
-    required void Function(Uint8List data) onData,
+    required void Function(Uint8List data, int at) onData,
     required void Function() onGone,
   }) => _WindowsPort(name, baud, onOpen, onData, onGone);
 }
@@ -435,7 +455,7 @@ class _WindowsPort implements DeskPortLink {
     String name,
     int baud,
     void Function(bool ok) onOpen,
-    void Function(Uint8List data) onData,
+    void Function(Uint8List data, int at) onData,
     void Function() onGone,
   ) {
     _inbox.listen((message) {
@@ -449,8 +469,8 @@ class _WindowsPort implements DeskPortLink {
       switch (message) {
         case final bool ok:
           onOpen(ok);
-        case final Uint8List data:
-          onData(data);
+        case (final Uint8List data, final int at):
+          onData(data, at);
         case 'gone':
           onGone();
       }
@@ -524,7 +544,10 @@ void _portWorker((SendPort, String, int, int) args) {
         break;
       }
       if (got.value > 0) {
-        out.send(Uint8List.fromList(buffer.asTypedList(got.value)));
+        out.send((
+          Uint8List.fromList(buffer.asTypedList(got.value)),
+          DateTime.now().millisecondsSinceEpoch,
+        ));
       }
     }
     calloc

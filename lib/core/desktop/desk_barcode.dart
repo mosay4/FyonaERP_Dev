@@ -46,7 +46,6 @@ class DeskBarcode {
   static const minLengthShared = 6;
 
   static final _targets = <_DeskScanTargetState>[];
-  static final _clock = Stopwatch()..start();
   static final _bursts = <int, _Burst>{};
 
   static DeskSerialScanners? _serial;
@@ -66,12 +65,16 @@ class DeskBarcode {
     await DeskLearnedDevices.load();
     final serial = _serial = DeskSerialScanners(
       WindowsSerialBackend(),
-      (label, port) => submit(label, source: port),
+      (label, port, at) => submit(label, source: port, at: at),
     );
     Timer? soon;
     await DeskScannerChannel.start(
-      onPos: (raw, symbology, device) =>
-          submit(raw, source: 'pos:$device', symbology: symbology),
+      onPos: (raw, symbology, device, at) => submit(
+        raw,
+        source: 'pos:$device',
+        symbology: symbology,
+        at: at,
+      ),
       onDevices: () {
         // Windows announces one plug many times.
         soon?.cancel();
@@ -99,27 +102,29 @@ class DeskBarcode {
   @visibleForTesting
   static int Function() keyMs = realMs;
   @visibleForTesting
-  static int realMs() => _clock.elapsedMilliseconds;
+  static int realMs() => DateTime.now().millisecondsSinceEpoch;
 
   static String? _lastRaw;
   static String? _lastSource;
   static int _lastAt = -100000;
 
   /// One label read by any scanner → the screen on top. The same label from
-  /// two channels of one device (some send both) or an echo a few ms later
-  /// counts once; a real second scan (scanners need ≥ 150 ms between reads)
-  /// always counts. Returns whether a screen took it.
+  /// two channels at once (some devices send both) counts once; everything
+  /// one channel sends counts, however fast. [at] is when the label was
+  /// read: a busy app may handle many of them together. Returns whether a
+  /// screen took it.
   static bool submit(
     String raw, {
     String source = 'keyboard',
     String symbology = '',
+    int? at,
   }) {
     final scan = DeskScan.parse(raw, symbology: symbology);
     if (scan.code.isEmpty) return false;
-    final now = clockMs();
-    final dt = now - _lastAt;
+    final now = at ?? clockMs();
     if (scan.raw == _lastRaw &&
-        ((source != _lastSource && dt < 120) || dt < 30)) {
+        source != _lastSource &&
+        (now - _lastAt).abs() < 120) {
       return true;
     }
     final target = _current();
@@ -181,7 +186,7 @@ class DeskBarcode {
     final swallow = scanner && target != null;
     if (_modifiers.contains(key)) return swallow;
 
-    final now = keyMs();
+    final now = DeskKeyboards.takenAt ?? keyMs();
     final gap = b.lastMs == null ? null : now - b.lastMs!;
     final pause = (device?.endsLabels ?? false) ? scannerGap : scannerPause;
     final limit = scanner && pause > maxGap ? pause : maxGap;
@@ -221,15 +226,22 @@ class DeskBarcode {
         key == LogicalKeyboardKey.tab) {
       final label = b.label;
       final typed = b.typed.toString();
+      final lastMs = b.lastMs;
       b.clear();
       if (target == null) return false;
       if (scanner) device!.endsLabels = true;
       // A scanner's Enter never presses a button of the screen, even when it
       // arrives late.
-      if (!gapOk || !_isLabel(label, device)) return scanner;
+      if (!gapOk || !_isLabel(label, device)) {
+        // The pause had ended the label, before the app had time to see it.
+        if (scanner && label.isNotEmpty) {
+          submit(label, source: _source(device), at: lastMs);
+        }
+        return scanner;
+      }
       if (!scanner) _takeBackFromField(typed);
       device?.sawScan();
-      submit(label, source: _source(device));
+      submit(label, source: _source(device), at: now);
       return true; // the Enter is the scanner's, not the form's
     }
 
@@ -243,7 +255,12 @@ class DeskBarcode {
     }
     if (!gapOk) {
       if (gap != null && gap > 120 && gap < 2000) device?.sawHand();
+      final label = b.label;
+      final lastMs = b.lastMs;
       b.clear();
+      if (swallow && _isLabel(label, device)) {
+        submit(label, source: _source(device), at: lastMs);
+      }
     }
     b
       ..text.write(ch)
@@ -254,10 +271,12 @@ class DeskBarcode {
       ..lastMs = now;
     if (swallow) {
       b.idle?.cancel();
-      b.idle = Timer(pause, () {
+      b.idle = deskPause(pause, (t) => b.idle = t, () {
         final label = b.label;
         b.clear();
-        if (_isLabel(label, device)) submit(label, source: _source(device));
+        if (_isLabel(label, device)) {
+          submit(label, source: _source(device), at: now);
+        }
       });
     }
     return swallow;
@@ -275,7 +294,7 @@ class DeskBarcode {
       if (code > 0 && code < 0x10FFFF) {
         b
           ..add(String.fromCharCode(code))
-          ..lastMs = keyMs();
+          ..lastMs = DeskKeyboards.takenAt ?? keyMs();
       }
     }
     return false;

@@ -21,6 +21,7 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cstdint>
 #include <deque>
 #include <functional>
 #include <map>
@@ -34,6 +35,13 @@ using flutter::EncodableMap;
 using flutter::EncodableValue;
 
 namespace {
+
+// Milliseconds since 1970, the clock Dart uses too.
+int64_t NowMs() {
+  return std::chrono::duration_cast<std::chrono::milliseconds>(
+             std::chrono::system_clock::now().time_since_epoch())
+      .count();
+}
 
 constexpr UINT kPosMessage = WM_APP + 0x51;
 
@@ -178,6 +186,7 @@ struct PosEvent {
   std::string state;
   std::string symbology;
   std::vector<uint8_t> data;
+  int64_t at = 0;
 };
 
 }  // namespace
@@ -384,6 +393,7 @@ class PosScanners {
                 pos::BarcodeScannerReport const& report) {
     auto event = std::make_unique<PosEvent>();
     event->scan = true;
+    event->at = NowMs();
     event->device = key;
     try {
       // The decoded label; the raw data when the driver has no decoder for
@@ -493,6 +503,12 @@ void DeskScanner::OnRawInput(HRAWINPUT input) {
                    EncodableValue(static_cast<int32_t>(key.MakeCode))},
                   {EncodableValue("ext"),
                    EncodableValue((key.Flags & RI_KEY_E0) != 0)},
+                  // When Windows got the key, not when the app had time for it.
+                  {EncodableValue("at"),
+                   EncodableValue(NowMs() -
+                                  static_cast<int64_t>(
+                                      ::GetTickCount() -
+                                      static_cast<DWORD>(::GetMessageTime())))},
               });
 }
 
@@ -506,6 +522,7 @@ void DeskScanner::OnMessage(UINT message, WPARAM wparam, LPARAM lparam) {
                {EncodableValue("device"), EncodableValue(event->device)},
                {EncodableValue("symbology"), EncodableValue(event->symbology)},
                {EncodableValue("data"), EncodableValue(event->data)},
+               {EncodableValue("at"), EncodableValue(event->at)},
            });
     } else {
       Send("posState",

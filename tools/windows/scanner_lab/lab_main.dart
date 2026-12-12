@@ -406,6 +406,26 @@ Future<void> _lab(
     _same(_typed.text, '', 'field');
     return null;
   }, devices: true);
+  await _check('the app is busy for seconds while labels arrive', () async {
+    for (final (name, command) in [
+      ('HID POS', 'pos ]E0 40 30 $codeA'),
+      ('keyboard', 'keys 2 3 ${'$codeA\\r' * 30}'),
+      ('COM', 'com CNCB0 40 30 $codeA\\r'),
+    ]) {
+      _labels.clear();
+      final sent = play(command, beside: true);
+      for (var i = 0; i < 3; i++) {
+        await _pause(20);
+        sleep(const Duration(milliseconds: 900)); // nothing is handled now
+      }
+      await sent;
+      await _until(() => _labels.length >= 30, () => '$name ${_labels.length}');
+      await _pause(700);
+      _same(_labels.length, 30, name);
+      _same([for (final l in _labels) l.code].toSet(), {codeA}, name);
+    }
+    return null;
+  }, devices: true);
   const gs1 = '01062810000000141726123110AB-7\\x1D21SN9';
   await _check('GS1 separators arrive through the three channels', () async {
     _labels.clear();
