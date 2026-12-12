@@ -33,11 +33,13 @@ function Shot($name) {
   $p.Save("$lab\$name.png"); $p.Dispose(); Copy-Item "$lab\$name.png" $result -Force
 }
 # As the merchant runs it: the signed-in user, no administrator rights.
-function AsUser($exe, $arguments, $seconds) {
-  $a = if ($arguments) { New-ScheduledTaskAction $exe $arguments } else { New-ScheduledTaskAction $exe }
+function AsUser($exe, $arguments, $seconds, [switch]$Leave) {
+  # From the lab's folder: a task starts in System32, where nobody may write.
+  $a = if ($arguments) { New-ScheduledTaskAction $exe $arguments -WorkingDirectory $lab } else { New-ScheduledTaskAction $exe -WorkingDirectory $lab }
   Register-ScheduledTask FyonaStep -Force -Action $a -Settings (New-ScheduledTaskSettingsSet -ExecutionTimeLimit 0 -AllowStartIfOnBatteries) `
     -Principal (New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType Interactive -RunLevel Limited) | Out-Null
   Start-ScheduledTask FyonaStep; Start-Sleep 2
+  if ($Leave) { return }
   $end = (Get-Date).AddSeconds($seconds)
   while ((Get-ScheduledTask FyonaStep).State -eq 'Running') { if ((Get-Date) -gt $end) { throw "$exe still running after $seconds s" }; Start-Sleep 1 }
   (Get-ScheduledTaskInfo FyonaStep).LastTaskResult
@@ -63,7 +65,7 @@ function Run($mode, $package, $seconds = 120) {
     $family = (Get-AppxPackage $package).PackageFamilyName
     if (-not $family) { throw "$package is not installed" }
     AsUser explorer.exe "shell:AppsFolder\$family!App" 60 | Out-Null
-  } else { Register-ScheduledTask FyonaRun -Force -Action (New-ScheduledTaskAction $app) -Principal (New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType Interactive -RunLevel Limited) -Settings (New-ScheduledTaskSettingsSet -ExecutionTimeLimit 0 -AllowStartIfOnBatteries) | Out-Null; Start-ScheduledTask FyonaRun }
+  } else { Register-ScheduledTask FyonaRun -Force -Action (New-ScheduledTaskAction $app -WorkingDirectory $lab) -Principal (New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType Interactive -RunLevel Limited) -Settings (New-ScheduledTaskSettingsSet -ExecutionTimeLimit 0 -AllowStartIfOnBatteries) | Out-Null; Start-ScheduledTask FyonaRun }
   $end = (Get-Date).AddSeconds($seconds)
   while (-not ((Test-Path $log) -and (Select-String $log -Pattern '^DONE' -Quiet))) {
     if ((Get-Date) -gt $end) { Copy-Item $log $result -ErrorAction SilentlyContinue; Stop-Fyona; throw "no answer in $seconds s: $(if (Test-Path $log) { Get-Content $log -Encoding UTF8 -Tail 1 } else { 'it never started' })" }
@@ -133,6 +135,7 @@ try {
   }
   Check 'MSIX: sees the data of the EXE edition on the same computer' { Expect (Accounts (Run read FYONA.Check)) 1 'accounts' }
   Check 'MSIX: encrypted store and vault, closed and opened' {
+    Remove-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Run 'FYONA check' -ErrorAction SilentlyContinue
     Clean; Expect (Accounts (Run write FYONA.Check)) 1 'accounts after writing'
     Expect (Accounts (Run read FYONA.Check)) 1 'accounts after opening again'
     "really written to $(if (Test-Path "$data\fyona_flutter\check_store") { 'AppData' } else { 'the package folder' })"
@@ -144,7 +147,7 @@ try {
     "accounts after uninstall + install: $(Accounts (Run read FYONA.Check))"
   }
   Check 'MSIX: starts with Windows through the registry (finding)' {
-    "FYONA's own Run key visible to Windows: $([bool](Get-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Run).'FYONA check')"
+    "the start entry the packaged app wrote is in Windows' own list: $([bool](Get-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Run).'FYONA check')"
   }
   Check 'MSIX, data outside the package: uninstall and install again keeps the data' {
     Clean; Add-AppxPackage "$programs\open-1.msix"
@@ -177,6 +180,7 @@ try {
         $log = "$lab\scanners-$form.log"
         $set = @{ FYONA_LAB_LOG = $log; FYONA_LAB_PLAYER = "$lab\lab\labscan.exe"; FYONA_LAB_PLUG = $(if ($form -eq 'MSIX') { 'none' } else { 'yes' }) }
         foreach ($k in $set.Keys) { [Environment]::SetEnvironmentVariable($k, $set[$k], 'User'); Set-Item "env:$k" $set[$k] }
+        (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 2
         if ($form -eq 'EXE') { Start-Process "$lab\lab\app\fyona_flutter.exe" }
         else {
           Add-AppxPackage "$programs\lab.msix"
@@ -204,9 +208,12 @@ try {
       $file = "$env:USERPROFILE\Downloads\FYONA-ERP-Setup.exe"
       Copy-Item "$programs\product-1.0.0.exe" $file
       Set-Content $file -Stream Zone.Identifier "[ZoneTransfer]`r`nZoneId=3`r`nHostUrl=https://example.com/FYONA-ERP-Setup.exe"
-      AsUser explorer.exe "`"$file`"" 60 | Out-Null
-      Start-Sleep 20; Shot 'unsigned-setup-from-internet'
-      "on screen: $((Get-Process | Where-Object { $_.MainWindowTitle -or $_.Name -match 'smartscreen|Setup' } | ForEach-Object { "$($_.Name)" }) -join ', ')"
+      AsUser explorer.exe "`"$file`"" 60 -Leave
+      Start-Sleep 25; Shot 'unsigned-setup-from-internet'
+      $seen = (Get-Process | Where-Object { $_.MainWindowTitle -or $_.Name -match 'smartscreen' } | ForEach-Object { "$($_.Name)«$($_.MainWindowTitle)»" }) -join ', '
+      Stop-ScheduledTask FyonaStep -ErrorAction SilentlyContinue
+      Get-Process | Where-Object { $_.Name -match 'smartscreen|FYONA-ERP-Setup' } | Stop-Process -Force -ErrorAction SilentlyContinue
+      "on screen: $seen"
     }
   }
 } catch { Say "FAIL  the checks themselves: $($_.Exception.Message) $($_.ScriptStackTrace -replace '\s+', ' ')" }

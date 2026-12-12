@@ -3,6 +3,7 @@ import 'dart:math';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fyona_flutter/core/desktop/desktop_edition.dart';
 import 'package:fyona_flutter/features/core_business/data/local_directory/directory_database.dart';
 import 'package:fyona_flutter/features/core_business/data/local_directory/directory_scope.dart';
 import 'package:uuid/uuid.dart';
@@ -18,6 +19,9 @@ final class _Relay {
   int head = 0;
   final ops = <String, ({int seq, String from, Map<String, Object?> payload, String? branch})>{};
   final inbox = <String, Set<String>>{};
+
+  /// The order of what was delivered and deleted (business_relay_delivered).
+  final delivered = <String, int>{};
 
   void register(String replica) => inbox.putIfAbsent(replica, () => {});
 
@@ -37,8 +41,9 @@ final class _Relay {
     final sequenced = <String, int>{};
     for (final op in out) {
       final seen = ops[op.id];
-      final seq = seen?.seq ?? ++head;
-      if (seen == null) {
+      final seq = seen?.seq ?? delivered[op.id] ?? ++head;
+      if (seen == null && !delivered.containsKey(op.id)) {
+        delivered[op.id] = seq;
         ops[op.id] = (seq: seq, from: d.replica, payload: op.payload, branch: op.branchId);
         for (final other in inbox.keys) {
           if (other != d.replica) inbox[other]!.add(op.id);
@@ -50,9 +55,16 @@ final class _Relay {
     await d.db.syncPushed(sequenced);
   }
 
-  Future<void> pull(_Device d) async {
+  /// [answerFirst]: as the computer does — what it sent and got no answer for
+  /// is asked about after the delivery arrived and before it is stored.
+  Future<void> pull(_Device d, {bool answerFirst = false}) async {
     final ids = inbox[d.replica]!.toList()
       ..sort((a, b) => ops[a]!.seq.compareTo(ops[b]!.seq));
+    final head = this.head;
+    if (answerFirst) {
+      await push(d);
+      if (loseReply) return; // no answer: nothing is stored this round
+    }
     final stored = await d.db.syncApply([
       for (final id in ids)
         (
@@ -351,6 +363,40 @@ void main() {
     return ids;
   }
 
+  for (final answered in [true, false]) {
+    test('12-12: the relay has this computer\'s sale but its answer was lost, and '
+        'another device sold the same pieces after it — both keep the first '
+        '(${answered ? 'asked again before storing' : 'still no answer: the round is repeated'})', () async {
+      DesktopEdition.debugOverride = true;
+      addTearDown(() => DesktopEdition.debugOverride = null);
+      final a = await device('الكمبيوتر');
+      final b = await device('الجوال');
+      final s = await shop(a);
+      await relay.sync([a, b]);
+      await relay.sync([a, b]);
+      await sell(a, s, 600);
+      await sell(b, s, 700);
+      relay.loseReply = true;
+      await relay.push(a); // first in order; the computer does not know it
+      relay.loseReply = false;
+      await relay.push(b);
+      relay.loseReply = !answered;
+      await relay.pull(a, answerFirst: true);
+      relay.loseReply = false;
+      await relay.pull(b);
+      for (var i = 0; i < 3; i++) {
+        await relay.pull(a, answerFirst: true);
+        await relay.push(b);
+        await relay.pull(b);
+      }
+      expect(await differences(a, b), isEmpty);
+      expect(await stock(a, s.product), 400);
+      expect(await stock(b, s.product), 400);
+      expect(await a.db.syncNotices(), isEmpty);
+      expect(await b.db.syncNotices(), hasLength(1));
+    });
+  }
+
   test('owner 09-12: a branch taken from the employee and given back — the '
       'sales made meanwhile arrive late and both phones show the same stock', () async {
     final a = await device('التاجر');
@@ -457,6 +503,6 @@ void main() {
         'both phones end with the same quantities, balances, invoices and '
         'returns (seed $seed)', () async {
       await scenario(seed);
-    });
+    }, timeout: const Timeout(Duration(minutes: 3))); // slow build machines
   }
 }

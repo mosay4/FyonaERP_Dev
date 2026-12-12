@@ -514,18 +514,41 @@ Future<void> _lab(
     times.sort();
     return 'median ${times[15]} ms, worst ${times.last} ms, 2003 products';
   });
+  // What an earlier check left short (or added) is not counted against the
+  // checks after it: each one answers for its own scans.
+  final off = {a: 0.0, b: 0.0, cc: 0.0};
   Future<void> expectSold(double wa, double wb, double wc) async {
-    final want = {a: wa, b: wb, if (wc > 0) cc: wc};
-    await _until(() => want.entries.every((e) => (sold()[e.key] ?? 0) >= e.value),
-        () => '${sold()} of $want', seconds: 60);
-    await _pause(800);
-    _same([sold()[a], sold()[b], sold()[cc] ?? 0], [wa, wb, wc], 'quantities');
+    final given = {a: wa, b: wb, cc: wc};
+    final want = {for (final e in given.entries) if (e.value > 0) e.key: e.value + off[e.key]!};
+    try {
+      await _until(() => want.entries.every((e) => (sold()[e.key] ?? 0) >= e.value),
+          () => '${sold()} of $want', seconds: 60);
+      await _pause(800);
+      _same([sold()[a], sold()[b], sold()[cc] ?? 0],
+          [for (final e in given.entries) e.value == 0 ? 0.0 : e.value + off[e.key]!], 'quantities');
+    } catch (_) {
+      await _pause(1500);
+      for (final e in given.entries) {
+        if (e.value > 0) off[e.key] = (sold()[e.key] ?? 0) - e.value;
+      }
+      rethrow;
+    }
   }
   await _check('HID POS: 100 fast scans of one product', () async {
     await play('pos ]E0 60 100 $codeA');
     await _until(() => (sold()[a] ?? 0) >= 130, () => '${sold()}', seconds: 60);
     await _pause(800);
     _same(sold()[a], 130.0, 'quantity');
+    return null;
+  });
+  await _check('HID POS: 200 scans of two products, 40 ms apart', () async {
+    for (var i = 0; i < 100; i++) {
+      await play('pos ]E0 40 1 $codeA');
+      await play('pos ]E4 40 1 $codeB');
+    }
+    await expectSold(230, 100, 0);
+    off[a] = off[a]! + 100;
+    off[b] = off[b]! + 100;
     return null;
   });
   await _check('HID POS: 200 scans of two products without a pause', () async {
@@ -594,7 +617,7 @@ Future<void> _lab(
     await play('keys 2 4 $codeB\\r');
     await play('pos ]E0 0 1 $codeA');
     await _pause(1500);
-    _same([sold()[a], sold()[b]], [343.0, 214.0], 'nothing added');
+    _same([sold()[a], sold()[b]], [343.0 + off[a]!, 214.0 + off[b]!], 'nothing added');
     // A port that has not shown itself a scanner is free for it; FYONA
     // waits while it is in use.
     await play('hold COM2');
@@ -632,7 +655,9 @@ Future<void> _lab(
     }
     _same([
       for (final p in [a, b, cc]) num.parse('${(await inventory.getProduct(p))['stock']}').round(),
-    ], [5000 - wants.$1, 5000 - wants.$2, 5000 - wants.$3], 'stock');
+    ], [
+      5000 - wants.$1 - off[a]!.round(), 5000 - wants.$2 - off[b]!.round(), 5000 - wants.$3 - off[cc]!.round(), //
+    ], 'stock');
     return null;
   });
 
@@ -738,7 +763,7 @@ Future<void> _lab(
     await save(2);
     _same([
       for (final p in [a, cc]) num.parse('${(await inventory.getProduct(p))['stock']}').round(),
-    ], [5000 - wants.$1 + 4 + 11, 5000 - wants.$3 + 7], 'stock');
+    ], [5000 - wants.$1 - off[a]!.round() + 4 + 11, 5000 - wants.$3 - off[cc]!.round() + 7], 'stock');
     return null;
   });
 

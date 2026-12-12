@@ -39,6 +39,14 @@ mkdir -p test/sync_lab
 trap 'rm -rf -- "$here/test/sync_lab"; cleanup' EXIT
 cp tools/sync_lab/device.dart test/sync_lab/device_test.dart
 cp tools/sync_lab/extra_computer.dart test/sync_lab/extra.dart
+# PROPOSAL=<patch>: a change proposed for BOTH editions, tried on both (the
+# computer's source gets it back out at the end).
+if [ -n "${PROPOSAL:-}" ]; then
+  proposal=$(realpath "$PROPOSAL")
+  (cd "$work/phone" && patch -s -p1 < "$proposal")
+  patch -s -p1 < "$proposal"
+  trap 'patch -s -R -p1 < "$proposal"; rm -rf -- "$here/test/sync_lab"; cleanup' EXIT
+fi
 (cd "$work/phone" && flutter pub get ${PUB_FLAGS:-} >/dev/null)
 
 defines=(--dart-define=FYONA_DIRECTORY_PILOT=true --dart-define=FYONA_DIRECTORY_PILOT_SIGNUP=true
@@ -56,6 +64,7 @@ if ! diff "$work/mirror/mirror-phone.json" "$work/mirror/mirror-computer.json" >
 fi
 echo "SAME  mirror: $(wc -l < "$work/mirror/mirror-phone.json") rows, the same rules on both"
 fi
+[ -z "${SKIP_RELAY:-}" ] || exit 0
 for _ in $(seq 60); do [ -s "$work/relay/who.json" ] && curl -s -o /dev/null "http://127.0.0.1:$port/" && break; sleep 1; done
 [ -s "$work/relay/who.json" ] || { cat "$work/server.log"; exit 1; }
 go relay phone "$work/phone" & a=$!

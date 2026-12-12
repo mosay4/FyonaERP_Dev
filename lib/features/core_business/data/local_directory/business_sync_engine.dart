@@ -650,7 +650,10 @@ extension BusinessSyncEngine on DirectoryDatabase {
       await _syncPut(txn, 'confirmed_through', '$through');
       await _syncCountersUnchecked(
         txn,
-        () => _syncResolve(txn, through, complete: drained),
+        // The computer (12-12) asks for the place of its own work before it
+        // stores a delivery (placeOwnWork), so what has no number here comes
+        // after [head]: it is judged at its own place, when it has one.
+        () => _syncResolve(txn, through, complete: drained && !DesktopEdition.enabled),
       );
     }, exclusive: true);
     return stored;

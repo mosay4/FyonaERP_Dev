@@ -76,7 +76,13 @@ Future<void> _store(String mode) async {
           commandId: const Uuid().v4(), bankName: 'الصندوق', accountName: 'كاش',
           accountNumber: '1', currency: 'SAR', openingMinor: 12345);
       launchAtStartup.setup(appName: 'FYONA check', appPath: Platform.resolvedExecutable, args: const ['--background']);
-      await launchAtStartup.enable();
+      try {
+        await launchAtStartup.enable();
+      } catch (e) {
+        // As in the app (desk_background.dart): the start entry is written
+        // first; a profile without Windows' «approved» list answers this.
+        _say('start entry: ${'$e'.split('\n').first}');
+      }
       _say('starts with Windows, as the app sees it: ${await launchAtStartup.isEnabled()}');
     }
     final accounts = await db.ledger.accounts(access);

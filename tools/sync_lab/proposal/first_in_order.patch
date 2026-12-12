@@ -1,0 +1,70 @@
+--- a/lib/features/core_business/data/local_directory/business_sync_engine.dart
++++ b/lib/features/core_business/data/local_directory/business_sync_engine.dart
+@@ -1064,7 +1064,7 @@
+     int through, {
+     required bool complete,
+   }) async {
+-    for (var round = 0; round < 20; round++) {
++    for (var round = 0; round < 500; round++) {
+       final changed =
+           await _syncResolvePermissions(txn, through, complete: complete) |
+           await _syncResolveDuplicates(txn, through, complete: complete) |
+@@ -1303,7 +1303,19 @@
+     int through, {
+     required bool complete,
+   }) async {
+-    var changed = false;
++    // The first operation, in server order, that cannot hold — whichever row
++    // shows it. Only that one is cancelled, then everything is looked at
++    // again: an operation that fails only because of one about to go stays,
++    // and a device that received them all at once decides as one that
++    // received them one by one.
++    ({String op, int seq, BusinessSyncConflict reason, String? winner})? earliest;
++    void found(String op, int? seq, BusinessSyncConflict reason, String? winner) {
++      final at = seq ?? _syncNever;
++      if (earliest == null || at < earliest!.seq) {
++        earliest = (op: op, seq: at, reason: reason, winner: winner);
++      }
++    }
++
+     // Owner 08-12 (consistency audit): a limit is decided by replaying the
+     // row in server order — never by its value today. A later deposit made
+     // the till look fine on one device while another had cancelled the
+@@ -1407,8 +1419,7 @@
+                       closed(state) &&
+                       _syncAuthorSaw(e, floor.column) != null &&
+                       _syncAuthorSaw(e, floor.column) != before)) {
+-            await _syncReject(txn, op, BusinessSyncConflict.dependent, winner: previous);
+-            changed = true;
++            found(op, seq, BusinessSyncConflict.dependent, previous);
+             break;
+           }
+           final crossed = await crossedAt(state, seq);
+@@ -1422,19 +1433,22 @@
+               undecided &&
+               !(floor.column == 'balance_minor' && await _syncOverdraftAuthorized(txn, op)) &&
+               _syncDecidable(seq == _syncNever ? null : seq, through, complete)) {
+-            await _syncReject(txn, op, floor.reason, winner: previous);
+-            changed = true;
+-            break; // re-read the row: the rejection changed it
++            found(op, seq, floor.reason, previous);
++            break; // this row's first; the others may have an earlier one
+           }
+           if (move != 0) previous = op;
+         }
+       }
+     }
++    if (earliest case final it?) {
++      await _syncReject(txn, it.op, it.reason, winner: it.winner);
++      return true;
++    }
+     // Everything up to [through] is decided now, the same on every device.
+-    if (!changed && (saved == null || through > checked)) {
++    if ((saved == null || through > checked)) {
+       await _syncPut(txn, 'floors_checked_through', '$through');
+     }
+-    return changed;
++    return false;
+   }
+ 
+   /// The branch's negative-balance setting as of server position [seq]: the

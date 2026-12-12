@@ -22,11 +22,13 @@ async def seed() -> dict:
         employee_workspace_entities, hr_entities, invoice_entities,
         merchant_entities, purchase_entities, sales_entities,
     )
+    from app.domain.services import business_relay as relay
     from tests.unit.test_qa_business_ledger import _seed
 
     engine = create_async_engine(os.environ["DATABASE_URL"])
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+        await relay.install(conn)  # as the server does when it starts
     org, owner, branch, _ = await _seed(engine, f"sync-{uuid4().hex[:12]}@example.test")
     async with engine.begin() as conn:
         # A shop in its trial: the relay asks for a live subscription.

@@ -11,8 +11,9 @@ $x = (Get-Content "$PSScriptRoot\AppxManifest.xml" -Raw).Replace('@NAME@', $Name
 $x = $x.Replace('@OPEN@', $(if ($Open) { '<desktop6:FileSystemWriteVirtualization>disabled</desktop6:FileSystemWriteVirtualization><desktop6:RegistryWriteVirtualization>disabled</desktop6:RegistryWriteVirtualization>' }))
 $x = $x.Replace('@OPENCAP@', $(if ($Open) { '<rescap:Capability Name="unvirtualizedResources"/>' }))
 Set-Content "$dir\AppxManifest.xml" $x -Encoding utf8
-& "$kit\makeappx.exe" pack /o /q /d $dir /p $Out
+& "$kit\makeappx.exe" pack /o /d $dir /p $Out | Select-Object -Last 1
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-& "$kit\signtool.exe" sign /fd SHA256 /sha1 $env:PACKAGE_CERT $Out
+& "$kit\signtool.exe" sign /fd SHA256 /sha1 $env:PACKAGE_CERT $Out | Select-Object -Last 1
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+if (-not (Test-Path $Out)) { throw "no package: $Out" }
 Remove-Item $dir -Recurse -Force

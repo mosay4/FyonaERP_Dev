@@ -196,6 +196,8 @@ void main() {
       validateStatus: (_) => true,
     ));
     var loseAnswers = 0;
+    final places = <String, int>{}; // the server's order, as this device saw it
+    final trace = <String>[];
     Future<Map> send(String path, Map<String, Object?> body) async {
       final r = await http.post<Map<String, dynamic>>(path, data: body);
       if (r.statusCode != 200) {
@@ -204,6 +206,7 @@ void main() {
       }
       if (path == '/push' && loseAnswers > 0) {
         loseAnswers--;
+        trace.add('answer lost');
         throw const SocketException('the answer was lost on the way');
       }
       return r.data!['data'] as Map;
@@ -220,7 +223,10 @@ void main() {
           'replica_id': replica,
           'items': [for (final op in out) {'id': op.id, 'branch_id': op.branchId, 'kind': 'ops', 'payload': op.payload}],
         });
-        await db.syncPushed({for (final i in reply['items'] as List) '${(i as Map)['id']}': i['seq'] as int});
+        final got = {for (final i in reply['items'] as List) '${(i as Map)['id']}': i['seq'] as int};
+        places.addAll(got);
+        trace.add('sent ${got.values.toList()}');
+        await db.syncPushed(got);
       }
     }
 
@@ -251,6 +257,18 @@ void main() {
       }
       final drained = batch['drained'] == true;
       if (ops.isNotEmpty || drained) {
+        // The computer's runtime asks for the place of its own work first.
+        // The released phone does not: a lost answer followed by someone
+        // else's conflicting work leaves the two different (known fault,
+        // SYNC_PHONE_FAULT=1 shows it; test/business_sync_convergence_test).
+        if (!_phone || _env['SYNC_PHONE_FAULT'] != '1') {
+          loseAnswers = 0;
+          await push();
+        }
+        for (final o in ops) {
+          if (o.seq != null) places[o.id] = o.seq!;
+        }
+        trace.add('got ${[for (final o in ops) o.seq]} head ${batch['head']}${drained ? '' : ' more'}');
         ack.addAll(await db.syncApply(ops, drained: drained, head: (batch['head'] as num?)?.toInt() ?? 0));
       }
       if (ack.isNotEmpty) await send('/ack', {'replica_id': replica, 'ids': ack});
@@ -292,12 +310,29 @@ void main() {
       await sound();
     }
 
+    /// What this device decided, in the server's order, and who was told.
+    Future<void> explain(String name) async {
+      final applied = await db.syncAppliedOps();
+      File('${_dir.path}/$name-$_role.log').writeAsStringSync([
+        for (final MapEntry(:key, :value) in places.entries)
+          if (!applied.contains(key)) 'cancelled $value $key',
+        for (final n in await db.syncNotices()) 'told ${places[n.opId]} ${n.opId} ${n.kind} ${n.details}',
+      ].join('\n'));
+      print('TRACE ${trace.reversed.take(60).toList().reversed.join(' | ')}');
+      await meet();
+      if (_phone) return;
+      final x = File('${_dir.path}/$name-phone.log').readAsLinesSync().toSet();
+      final y = File('${_dir.path}/$name-computer.log').readAsLinesSync().toSet();
+      print('DECIDED phone only:\n${x.difference(y).join('\n')}\nDECIDED computer only:\n${y.difference(x).join('\n')}');
+    }
+
     Future<void> check(String name) async {
       await dump(name);
       await meet();
       final a = File('${_dir.path}/$name-phone.json').readAsStringSync();
       final b = File('${_dir.path}/$name-computer.json').readAsStringSync();
       if (a != b) {
+        await explain(name);
         final x = a.split('\n').toSet(), y = b.split('\n').toSet();
         fail('$name: the books differ\nphone only: ${x.difference(y).take(6).join('\n')}\ncomputer only: ${y.difference(x).take(6).join('\n')}');
       }

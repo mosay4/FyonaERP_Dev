@@ -1,3 +1,4 @@
+import '../../../../core/desktop/desktop_edition.dart';
 import '../../../../core/diagnostics/client_diagnostics.dart';
 import '../../../../core/background/background_sync.dart';
 import 'dart:async';
@@ -322,6 +323,21 @@ final _businessSyncRuntimeProvider = Provider.autoDispose<void>((ref) {
     }());
   }
 
+  /// 12-12 (computer edition): work that left without an answer may already
+  /// stand BEFORE what was just received. Asking again gives its place (the
+  /// relay never counts it twice); without an answer nothing is stored now
+  /// and the round is repeated.
+  Future<void> placeOwnWork() async {
+    if ((await local((db) => db.syncOutbox(limit: 1))).isEmpty) return;
+    try {
+      await push();
+    } on DioException catch (e) {
+      // Refused: it has no place there. What others did is still stored.
+      final status = e.response?.statusCode ?? 0;
+      if (status < 400 || status >= 500 || status == 408 || status == 429) rethrow;
+    }
+  }
+
   /// One receive round. Returns whether the relay had nothing more.
   Future<bool> receive({required int wait}) async {
     final id = await ready();
@@ -400,6 +416,7 @@ final _businessSyncRuntimeProvider = Provider.autoDispose<void>((ref) {
     // Even with nothing new, a drained inbox lets this device decide its own
     // pending conflicts for good.
     if (ops.isNotEmpty || drained) {
+      if (DesktopEdition.enabled) await placeOwnWork();
       ack.addAll(
         await local(
           (db) => db.syncApply(

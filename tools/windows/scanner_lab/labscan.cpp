@@ -177,6 +177,9 @@ static void ToFront(HWND w) {
   // An idle key press lets this program choose the window in front.
   keybd_event(VK_F24, 0, 0, 0);
   keybd_event(VK_F24, 0, KEYEVENTF_KEYUP, 0);
+  // Windows 11 asks for the Alt key itself.
+  keybd_event(VK_MENU, 0, 0, 0);
+  keybd_event(VK_MENU, 0, KEYEVENTF_KEYUP, 0);
   HWND now = GetForegroundWindow();
   DWORD other = now ? GetWindowThreadProcessId(now, nullptr) : 0, me = GetCurrentThreadId();
   if (other && other != me) AttachThreadInput(me, other, TRUE);
