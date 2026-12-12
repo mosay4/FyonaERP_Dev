@@ -196,4 +196,63 @@ void main() {
     expect(draft().qty, {'l-INV-1': 1.0});
     await tester.pump(const Duration(seconds: 5));
   });
+
+  testWidgets('a label names its batch: its own line is returned', (tester) async {
+    await tester.runAsync(() => AppLocalizations.preload('ar'));
+    final api = _Batches();
+    final c = ProviderContainer(
+      overrides: [
+        returnsApiProvider.overrideWithValue(api),
+        inventoryApiProvider.overrideWithValue(_Inventory()),
+      ],
+    );
+    addTearDown(c.dispose);
+    c.read(desktopSessionsProvider.notifier).open(DesktopSessionKind.purchaseReturn);
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: c,
+        child: MaterialApp(
+          locale: const Locale('ar'),
+          supportedLocales: AppLocalizations.supportedLocales,
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          home: const ReturnCreatePage(kind: 'purchase_return'),
+        ),
+      ),
+    );
+    Future<void> scan(String code) async {
+      DeskBarcode.submit(code, source: 'COM3');
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+    }
+
+    await tester.pump();
+    await scan('INV-9');
+    await scan(']C1010628100000001410CD');
+    await scan(']C1010628100000001410CD');
+    await scan('6281000000014');
+    final draft = c.read(returnDraftProvider)!;
+    expect(draft.qty, {'ab': 1.0, 'cd': 2.0});
+    expect(draft.lots['cd'], [(lot: 'CD', expiry: '', quantity: 2.0)]);
+    expect(draft.lots['ab'], isEmpty);
+    await tester.pump(const Duration(seconds: 5));
+  });
+}
+
+/// One product bought on two lines, a batch each.
+class _Batches extends _Returns {
+  @override
+  Future<Map<String, dynamic>> getInvoice(String id) async => {
+    ...await super.getInvoice(id),
+    'items': [
+      for (final l in ['ab', 'cd'])
+        {'id': l, 'product_id': 'p1', 'description': 'ماء', 'quantity': 3, 'unit_price': 10, 'discount': 0},
+    ],
+  };
+
+  @override
+  Future<List<Map<String, dynamic>>> lineLots(String invoiceId) async => [
+    {'invoice_item_id': 'ab', 'lot_number': 'AB', 'expiry_date': null, 'quantity': 3},
+    {'invoice_item_id': 'cd', 'lot_number': 'CD', 'expiry_date': null, 'quantity': 3},
+  ];
 }

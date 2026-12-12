@@ -11,6 +11,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 enum DesktopAction {
   newSale,
   newPurchase,
+  newSaleReturn,
+  newPurchaseReturn,
   closeSession,
   nextSession,
   home,
@@ -103,6 +105,15 @@ class DesktopKeys {
 const Map<DesktopAction, DesktopKeys> kDesktopDefaultShortcuts = {
   DesktopAction.newSale: DesktopKeys(LogicalKeyboardKey.keyN),
   DesktopAction.newPurchase: DesktopKeys(LogicalKeyboardKey.keyP),
+  // The invoice's own key with Shift: its return.
+  DesktopAction.newSaleReturn: DesktopKeys(
+    LogicalKeyboardKey.keyN,
+    shift: true,
+  ),
+  DesktopAction.newPurchaseReturn: DesktopKeys(
+    LogicalKeyboardKey.keyP,
+    shift: true,
+  ),
   DesktopAction.closeSession: DesktopKeys(LogicalKeyboardKey.keyW),
   DesktopAction.nextSession: DesktopKeys(LogicalKeyboardKey.tab),
   DesktopAction.home: DesktopKeys(LogicalKeyboardKey.keyH),
@@ -123,6 +134,8 @@ const kDesktopShortcutGroups = <String, List<DesktopAction>>{
   'deskGroupSessions': [
     DesktopAction.newSale,
     DesktopAction.newPurchase,
+    DesktopAction.newSaleReturn,
+    DesktopAction.newPurchaseReturn,
     DesktopAction.closeSession,
     DesktopAction.nextSession,
   ],
@@ -218,6 +231,16 @@ class DesktopShortcutsNotifier extends StateNotifier<DesktopShortcutsState> {
         for (final name in (data['off'] as List? ?? const []))
           ...DesktopAction.values.where((a) => a.name == name),
       };
+      // A shortcut newer than the saved copy never takes a combination the
+      // merchant gave to something else.
+      if (saved is Map) {
+        for (final a in DesktopAction.values) {
+          if (saved[a.name] == null &&
+              keys.entries.any((e) => e.key != a && e.value == keys[a])) {
+            off.add(a);
+          }
+        }
+      }
       state = DesktopShortcutsState(
         enabled: data['enabled'] != false,
         keys: keys,

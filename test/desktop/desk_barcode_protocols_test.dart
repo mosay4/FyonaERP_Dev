@@ -254,7 +254,7 @@ void main() {
     (DeskSerialScanners, List<(String, String)>) scanners(_FakeBackend b) {
       final codes = <(String, String)>[];
       final s = DeskSerialScanners(b, (c, p, _) {
-        codes.add((c, p));
+        codes.add((c, p.name));
         return true;
       }, clock: () => now);
       addTearDown(s.stop);
@@ -615,36 +615,96 @@ void main() {
   });
 
   group('one scan counts once, every real scan counts', () {
-    testWidgets('same code from keyboard and COM of one device → once', (
-      tester,
-    ) async {
+    void read(String source, String device, {int at = 5000, String code = '6281000000014'}) =>
+        expect(DeskBarcode.submit(code, source: source, device: device, at: at), isTrue);
+
+    testWidgets('two scanners, same product, same instant → both count',
+        (tester) async {
       final scans = await hostTarget(tester);
-      fakeNow = 1000;
-      expect(DeskBarcode.submit('6281000123456', source: 'COM3'), isTrue);
-      fakeNow = 1040;
-      DeskBarcode.submit('6281000123456');
+      read('pos:1', 'A');
+      read('keyboard:2', 'B');
+      read('COM3', 'C', at: 5001);
       await tester.pump();
-      expect(scans, ['6281000123456']);
+      expect(scans, hasLength(3));
+    });
+
+    testWidgets('a device Windows cannot name never loses a scan',
+        (tester) async {
+      final scans = await hostTarget(tester);
+      read('COM3', '');
+      read('keyboard', '');
+      read('pos:1', 'A');
+      await tester.pump();
+      expect(scans, hasLength(3));
+    });
+
+    testWidgets('one scan on two channels of one device → once',
+        (tester) async {
+      final scans = await hostTarget(tester);
+      read('COM3', 'A');
+      read('keyboard:7', 'A', at: 5300); // typing is slower than 120 ms
+      await tester.pump();
+      expect(scans, hasLength(1));
+    });
+
+    testWidgets('fast repeats on both channels: one per scan, in any order',
+        (tester) async {
+      final scans = await hostTarget(tester);
+      for (var i = 0; i < 5; i++) {
+        read('COM3', 'A', at: 5000 + i * 60);
+      }
+      for (var i = 0; i < 5; i++) {
+        read('keyboard:7', 'A', at: 5050 + i * 90);
+      }
+      for (var i = 0; i < 4; i++) {
+        read(i.isEven ? 'COM3' : 'keyboard:7', 'A', at: 20000 + i * 10);
+        read(i.isEven ? 'keyboard:7' : 'COM3', 'A', at: 20005 + i * 10);
+      }
+      await tester.pump();
+      expect(scans, hasLength(9));
+    });
+
+    testWidgets('the two channels may write one label differently',
+        (tester) async {
+      final scans = await hostTarget(tester);
+      read('pos:1', 'A', code: '01062810000000141726123110AB7\x1D21S1');
+      read('keyboard:7', 'A', code: ']C101062810000000141726123110AB721S1');
+      read('pos:1', 'A', code: '036000291452');
+      read('keyboard:7', 'A', code: '0036000291452');
+      await tester.pump();
+      expect(scans, hasLength(2));
     });
 
     testWidgets('stored scans sent together by one scanner all count',
         (tester) async {
       final scans = await hostTarget(tester);
-      fakeNow = 1000;
       for (var i = 0; i < 5; i++) {
-        DeskBarcode.submit('96385074', source: 'COM3');
+        read('COM3', 'A');
       }
       await tester.pump();
-      expect(scans, List.filled(5, '96385074'));
+      expect(scans, hasLength(5));
     });
 
-    testWidgets('two scanners, handled together but read apart, both count',
-        (tester) async {
+    testWidgets('two keyboard scanners of one model at once', (tester) async {
       final scans = await hostTarget(tester);
-      DeskBarcode.submit('96385074', source: 'COM3', at: 5000);
-      DeskBarcode.submit('96385074', source: 'pos:1', at: 5400);
-      await tester.pump();
-      expect(scans, hasLength(2));
+      DeskKeyboards.setDevices([
+        for (final (id, d) in [(11, 'A'), (12, 'B')])
+          DeskKeyboard(id, path: 'p$id', product: 'Barcode Scanner', device: d),
+      ]);
+      const codes = {9: 0x0A, 6: 0x07, 3: 0x04, 8: 0x09, 5: 0x06, 0: 0x0B, 7: 0x08, 4: 0x05};
+      const keys = {
+        9: LogicalKeyboardKey.digit9, 6: LogicalKeyboardKey.digit6, 3: LogicalKeyboardKey.digit3, //
+        8: LogicalKeyboardKey.digit8, 5: LogicalKeyboardKey.digit5, 0: LogicalKeyboardKey.digit0,
+        7: LogicalKeyboardKey.digit7, 4: LogicalKeyboardKey.digit4,
+      };
+      for (final n in [9, 6, 3, 8, 5, 0, 7, 4]) {
+        for (final id in [11, 12]) {
+          DeskKeyboards.onRawKey(id, codes[n]!, at: 9000);
+          await tester.sendKeyEvent(keys[n]!, character: '$n');
+        }
+      }
+      await tester.pump(const Duration(seconds: 1));
+      expect(scans, ['96385074', '96385074']);
     });
 
     testWidgets('scanning the same product again (real rescan) → twice', (

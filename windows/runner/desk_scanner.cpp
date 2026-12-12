@@ -5,6 +5,8 @@
 #include <devpkey.h>
 #include <ntddser.h>
 #include <setupapi.h>
+#include <cfgmgr32.h>
+#include <combaseapi.h>
 #include <hidsdi.h>
 // clang-format on
 
@@ -54,6 +56,59 @@ std::string Utf8(const std::wstring& s) {
   ::WideCharToMultiByte(CP_UTF8, 0, s.data(), static_cast<int>(s.size()),
                         out.data(), n, nullptr, nullptr);
   return out;
+}
+
+// ────────────────────── the physical device behind a channel ──────────────────────
+
+// One scanner can appear in Windows as several devices (a keyboard, a COM
+// port, a HID POS scanner). Windows gives all of them one «container»: the
+// thing on the desk. Where there is none (drivers without it), the device
+// they all hang from is taken. Empty when not known.
+std::string PhysicalDevice(DEVINST node) {
+  DEVPROPTYPE type = 0;
+  GUID container = {};
+  ULONG size = sizeof(container);
+  // All of the computer's own parts share this one: it names no scanner.
+  static constexpr GUID kComputer = {
+      0x00000000, 0x0000, 0x0000, {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF}};
+  if (::CM_Get_DevNode_PropertyW(node, &DEVPKEY_Device_ContainerId, &type,
+                                 reinterpret_cast<BYTE*>(&container), &size,
+                                 0) == CR_SUCCESS &&
+      type == DEVPROP_TYPE_GUID && container != GUID{} &&
+      container != kComputer) {
+    wchar_t text[40] = {};
+    ::StringFromGUID2(container, text, 40);
+    return Utf8(text);
+  }
+  for (int up = 0; up < 8; up++) {
+    wchar_t id[MAX_DEVICE_ID_LEN + 1] = {};
+    if (::CM_Get_Device_IDW(node, id, MAX_DEVICE_ID_LEN, 0) != CR_SUCCESS) break;
+    const std::wstring name = id;
+    // A collection of a HID device, or one function of a USB device.
+    if (name.rfind(L"HID\\", 0) != 0 &&
+        name.find(L"&MI_") == std::wstring::npos) {
+      return Utf8(name);
+    }
+    DEVINST parent = 0;
+    if (::CM_Get_Parent(&parent, node, 0) != CR_SUCCESS) break;
+    node = parent;
+  }
+  return {};
+}
+
+// The same, from the path a device is opened by.
+std::string PhysicalDeviceOf(const std::wstring& path) {
+  DEVPROPTYPE type = 0;
+  wchar_t id[MAX_DEVICE_ID_LEN + 1] = {};
+  ULONG size = sizeof(id) - sizeof(wchar_t);
+  DEVINST node = 0;
+  if (::CM_Get_Device_Interface_PropertyW(
+          path.c_str(), &DEVPKEY_Device_InstanceId, &type,
+          reinterpret_cast<BYTE*>(id), &size, 0) != CR_SUCCESS ||
+      ::CM_Locate_DevNodeW(&node, id, CM_LOCATE_DEVNODE_NORMAL) != CR_SUCCESS) {
+    return {};
+  }
+  return PhysicalDevice(node);
 }
 
 // ───────────────────────── keyboards (Raw Input) ─────────────────────────
@@ -108,6 +163,7 @@ EncodableList Keyboards() {
              reinterpret_cast<intptr_t>(list[i].hDevice)))},
         {EncodableValue("path"), EncodableValue(Utf8(name))},
         {EncodableValue("product"), EncodableValue(Utf8(HidProduct(name)))},
+        {EncodableValue("physical"), EncodableValue(PhysicalDeviceOf(name))},
     }));
   }
   return out;
@@ -173,6 +229,8 @@ EncodableList ComPorts() {
         {EncodableValue("maker"), text(SPDRP_MFG)},
         {EncodableValue("hardware"), text(SPDRP_HARDWAREID)},
         {EncodableValue("class"), text(SPDRP_CLASS)},
+        {EncodableValue("physical"),
+         EncodableValue(PhysicalDevice(info.DevInst))},
     }));
   }
   ::SetupDiDestroyDeviceInfoList(set);
@@ -182,6 +240,7 @@ EncodableList ComPorts() {
 struct PosEvent {
   bool scan = false;
   std::string device;
+  std::string physical;
   std::string name;
   std::string state;
   std::string symbology;
@@ -253,6 +312,7 @@ class PosScanners {
  private:
   struct Scanner {
     std::string name;
+    std::string physical;
     pos::BarcodeScanner device{nullptr};
     pos::ClaimedBarcodeScanner claimed{nullptr};
     winrt::event_token data{};
@@ -318,6 +378,7 @@ class PosScanners {
     if (scanners_.count(id) != 0) return;
     Scanner s;
     s.name = name;
+    s.physical = PhysicalDeviceOf(id);
     s.device = pos::BarcodeScanner::FromIdAsync(id).get();
     if (!s.device) return;
     // Windows lists web cameras as software barcode scanners too: the
@@ -358,8 +419,9 @@ class PosScanners {
     claimed.IsDisabledOnDataReceived(false);
     claimed.IsDecodeDataEnabled(true);
     s.data = claimed.DataReceived(
-        [this, key](auto&&, pos::BarcodeScannerDataReceivedEventArgs const& e) {
-          Received(key, e.Report());
+        [this, key, physical = s.physical](
+            auto&&, pos::BarcodeScannerDataReceivedEventArgs const& e) {
+          Received(key, physical, e.Report());
         });
     // Another program asks for the scanner: only kept while FYONA is the
     // program in front.
@@ -389,12 +451,13 @@ class PosScanners {
     return out;
   }
 
-  void Received(const std::string& key,
+  void Received(const std::string& key, const std::string& physical,
                 pos::BarcodeScannerReport const& report) {
     auto event = std::make_unique<PosEvent>();
     event->scan = true;
     event->at = NowMs();
     event->device = key;
+    event->physical = physical;
     try {
       // The decoded label; the raw data when the driver has no decoder for
       // the symbology. Separators (GS) are kept as they are.
@@ -520,6 +583,7 @@ void DeskScanner::OnMessage(UINT message, WPARAM wparam, LPARAM lparam) {
       Send("pos",
            EncodableMap{
                {EncodableValue("device"), EncodableValue(event->device)},
+               {EncodableValue("physical"), EncodableValue(event->physical)},
                {EncodableValue("symbology"), EncodableValue(event->symbology)},
                {EncodableValue("data"), EncodableValue(event->data)},
                {EncodableValue("at"), EncodableValue(event->at)},

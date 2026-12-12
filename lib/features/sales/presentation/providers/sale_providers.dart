@@ -1,3 +1,4 @@
+import '../../../../core/desktop/desk_scan.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 import '../../../../core/network/dio_provider.dart';
@@ -58,6 +59,10 @@ class SaleItem {
   final DateTime? expiryDate;
   final String? lotNumber;
 
+  /// Sale lines on the computer: the batches named by the scanned labels
+  /// (nothing shows them; stock is taken from them).
+  final List<DeskLotCount> lotScans;
+
   /// Independent per-currency SELL prices of the product (currency -> price).
   final Map<String, double>? sellPrices;
 
@@ -92,6 +97,7 @@ class SaleItem {
     this.newProduct,
     this.expiryDate,
     this.lotNumber,
+    this.lotScans = const [],
     this.sellPrices,
     this.priceCurrency,
     this.originalUnitPrice,
@@ -122,6 +128,7 @@ class SaleItem {
     Map<String, dynamic>? newProduct,
     DateTime? expiryDate,
     String? lotNumber,
+    List<DeskLotCount>? lotScans,
     Map<String, double>? sellPrices,
     String? priceCurrency,
     double? originalUnitPrice,
@@ -143,6 +150,7 @@ class SaleItem {
     newProduct: newProduct ?? this.newProduct,
     expiryDate: expiryDate ?? this.expiryDate,
     lotNumber: lotNumber ?? this.lotNumber,
+    lotScans: lotScans ?? this.lotScans,
     sellPrices: sellPrices ?? this.sellPrices,
     priceCurrency: priceCurrency ?? this.priceCurrency,
     originalUnitPrice: originalUnitPrice ?? this.originalUnitPrice,

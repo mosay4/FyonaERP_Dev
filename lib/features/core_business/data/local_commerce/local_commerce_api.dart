@@ -393,6 +393,7 @@ final class LocalCommerceBridge {
               isService: item['product_id'] == null,
               expiryDate: item['expiry_date']?.toString(),
               lotNumber: item['lot_number']?.toString(),
+              lotScans: _lotScans(item['lot_scans']),
               newProduct: item['new_product'] == null
                   ? null
                   : Map<String, Object?>.from(item['new_product'] as Map),
@@ -450,6 +451,15 @@ final class LocalCommerceBridge {
     if (receipt == null) throw const DirectoryAccessDenied();
     return receipt;
   }
+
+  static List<CommerceLotScan> _lotScans(Object? raw) => [
+    for (final s in (raw as List? ?? const []).whereType<Map>())
+      CommerceLotScan(
+        quantity: _decimal(s['quantity'] as num),
+        lotNumber: s['lot_number']?.toString(),
+        expiryDate: s['expiry_date']?.toString(),
+      ),
+  ];
 
   static String _invoiceCommand(Object? key, BusinessInvoiceKind kind) {
     if (key is! String || key.isEmpty || key.length > 100) {
@@ -1013,6 +1023,7 @@ final class LocalCommerceBridge {
               itemId: '${line['invoice_item_id']}',
               quantity: _decimal(line['quantity'] as num),
               restock: line['restock'] != false,
+              lotScans: _lotScans(line['lot_scans']),
             ),
         ],
       ),
@@ -1051,6 +1062,22 @@ final class LocalCommerceBridge {
         returnableOnly: true,
       ),
     );
+  }
+
+  /// The batches behind each line of an invoice that can be returned.
+  Future<List<Map<String, dynamic>>> returnableLots(String id) async {
+    for (final kind in BusinessInvoiceKind.values) {
+      if (!_can(_returnsPermission(kind))) continue;
+      final permissions = ['returns', _returnsPermission(kind)];
+      final lots = await _run(
+        {_invoiceRead(kind)},
+        permissions,
+        (ledger, grant) => ledger.commerceLineLots(grant, kind, id),
+      );
+      _require(permissions);
+      if (lots.isNotEmpty) return lots;
+    }
+    return const [];
   }
 
   Future<Map<String, dynamic>?> returnableDocument(String id) async {
@@ -1718,6 +1745,10 @@ final class LocalReturnsApi extends ReturnsApi {
   @override
   Future<List<dynamic>> searchInvoices(String invoiceType, String search) =>
       _bridge.returnableInvoices(invoiceType, search);
+
+  @override
+  Future<List<Map<String, dynamic>>> lineLots(String invoiceId) =>
+      _bridge.returnableLots(invoiceId);
 
   @override
   Future<Map<String, dynamic>> getInvoice(String id) async =>

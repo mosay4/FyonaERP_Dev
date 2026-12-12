@@ -7381,6 +7381,8 @@
   "deskGroupWindow": "النافذة",
   "deskAct_newSale": "جلسة فاتورة بيع جديدة",
   "deskAct_newPurchase": "جلسة فاتورة شراء جديدة",
+  "deskAct_newSaleReturn": "جلسة مرتجع عميل جديدة",
+  "deskAct_newPurchaseReturn": "جلسة مرتجع مورد جديدة",
   "deskAct_closeSession": "إغلاق الجلسة الحالية",
   "deskAct_nextSession": "الانتقال للجلسة التالية",
   "deskAct_home": "الرئيسية",

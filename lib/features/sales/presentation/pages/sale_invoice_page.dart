@@ -3,6 +3,7 @@ import 'package:fyona_flutter/core/desktop/desktop_edition.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import '../../../../core/desktop/desk_scan.dart';
 import '../../../core_business/presentation/widgets/business_number_field.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -267,6 +268,8 @@ class _SaleInvoicePageState extends ConsumerState<SaleInvoicePage>
               'unit_price': it.unitPrice,
               'discount': it.discountAmount,
               if (it.newProduct != null) 'new_product': it.newProduct,
+              if (it.lotScans.isNotEmpty)
+                'lot_scans': deskLotsBody(it.lotScans),
               if (it.originalUnitPrice != null)
                 'original_price': it.originalUnitPrice,
               if ((it.priceCurrency ?? '').isNotEmpty)

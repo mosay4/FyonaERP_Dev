@@ -30,6 +30,7 @@ class DeskPort {
     this.label = '',
     this.hardware = '',
     this.kind = '',
+    this.device = '',
   });
 
   factory DeskPort.fromWindows(Map<dynamic, dynamic> m) => DeskPort(
@@ -38,6 +39,7 @@ class DeskPort {
     label: '${m['reported']} ${m['friendly']} ${m['maker']}',
     hardware: '${m['hardware']}',
     kind: '${m['class']}',
+    device: '${m['physical'] ?? ''}',
   );
 
   /// COM3
@@ -48,6 +50,9 @@ class DeskPort {
   final String label;
   final String hardware;
   final String kind;
+
+  /// The physical device (the same for every channel of one scanner).
+  final String device;
 
   static final _other = RegExp(
     r'modem|\bgps\b|gnss|arduino|scale|weigh|balance|display|\bvfd\b|printer|'
@@ -171,7 +176,7 @@ class DeskSerialScanners {
   final DeskSerialBackend backend;
 
   /// A label from a port; returns whether a screen took it.
-  final bool Function(String label, String port, int at) onCode;
+  final bool Function(String label, DeskPort port, int at) onCode;
   final Duration rescanEvery;
 
   /// A pause this long ends a label that has no terminator.
@@ -345,7 +350,7 @@ class DeskSerialScanners {
         return false;
       }
     }
-    final taken = onCode(label, p.port.name, at);
+    final taken = onCode(label, p.port, at);
     // A whole item number a screen accepted: remember the device.
     final scan = DeskScan.parse(label);
     if (taken && !known && (scan.gs1 != null || gtinValid(scan.code))) {

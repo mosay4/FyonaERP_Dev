@@ -24,12 +24,18 @@ vscan.dll=1
 %Pos%=Pos,root\FyonaLabPos
 %Keys%=Keys,root\FyonaLabKeys
 %Hand%=Hand,root\FyonaLabHand
+%Both%=Both,root\FyonaLabBoth
+%Second%=Second,root\FyonaLabSecond
 
 [Pos.NT]
 CopyFiles=Files
 [Keys.NT]
 CopyFiles=Files
 [Hand.NT]
+CopyFiles=Files
+[Both.NT]
+CopyFiles=Files
+[Second.NT]
 CopyFiles=Files
 [Files]
 vscan.dll
@@ -40,6 +46,10 @@ AddReg=Filter,PosKind
 AddReg=Filter,KeysKind
 [Hand.NT.hw]
 AddReg=Filter,HandKind
+[Both.NT.hw]
+AddReg=Filter,BothKind
+[Second.NT.hw]
+AddReg=Filter,SecondKind
 [Filter]
 HKR,,"LowerFilters",0x00010000,"WUDFRd"
 [PosKind]
@@ -48,6 +58,10 @@ HKR,,Kind,0x00010001,1
 HKR,,Kind,0x00010001,2
 [HandKind]
 HKR,,Kind,0x00010001,3
+[BothKind]
+HKR,,Kind,0x00010001,4
+[SecondKind]
+HKR,,Kind,0x00010001,5
 
 [Pos.NT.Services]
 AddService=WUDFRd,0x000001f8,Reflector
@@ -56,6 +70,12 @@ AddService=mshidumdf,0x000001fa,HidUmdf
 AddService=WUDFRd,0x000001f8,Reflector
 AddService=mshidumdf,0x000001fa,HidUmdf
 [Hand.NT.Services]
+AddService=WUDFRd,0x000001f8,Reflector
+AddService=mshidumdf,0x000001fa,HidUmdf
+[Both.NT.Services]
+AddService=WUDFRd,0x000001f8,Reflector
+AddService=mshidumdf,0x000001fa,HidUmdf
+[Second.NT.Services]
 AddService=WUDFRd,0x000001f8,Reflector
 AddService=mshidumdf,0x000001fa,HidUmdf
 [Reflector]
@@ -90,6 +110,20 @@ UmdfKernelModeClientPolicy=AllowKernelModeClients
 UmdfFileObjectPolicy=AllowNullAndUnknownFileObjects
 UmdfMethodNeitherAction=Copy
 UmdfFsContextUsePolicy=CanUseFsContext2
+[Both.NT.Wdf]
+UmdfService=vscan,Umdf
+UmdfServiceOrder=vscan
+UmdfKernelModeClientPolicy=AllowKernelModeClients
+UmdfFileObjectPolicy=AllowNullAndUnknownFileObjects
+UmdfMethodNeitherAction=Copy
+UmdfFsContextUsePolicy=CanUseFsContext2
+[Second.NT.Wdf]
+UmdfService=vscan,Umdf
+UmdfServiceOrder=vscan
+UmdfKernelModeClientPolicy=AllowKernelModeClients
+UmdfFileObjectPolicy=AllowNullAndUnknownFileObjects
+UmdfMethodNeitherAction=Copy
+UmdfFsContextUsePolicy=CanUseFsContext2
 [Umdf]
 UmdfLibraryVersion=$UMDFVERSION$
 ServiceBinary=%13%\vscan.dll
@@ -100,3 +134,5 @@ Disk="FYONA Lab disk"
 Pos="FYONA Lab HID POS scanner"
 Keys="FYONA Lab keyboard scanner"
 Hand="FYONA Lab keyboard"
+Both="FYONA Lab two-way scanner"
+Second="FYONA Lab second POS scanner"

@@ -113,7 +113,7 @@ class _Player {
   /// Without devices (any computer): the labels go in directly, to check the
   /// lab's own steps. It proves nothing about scanners.
   Future<void> _rehearse(String command) async {
-    final m = RegExp(r'^(pos|com) (\S+) (\d+) (\d+) (.*)$').firstMatch(command);
+    final m = RegExp(r'^(pos|pos5|com) (\S+) (\d+) (\d+) (.*)$').firstMatch(command);
     final k = RegExp(r'^keys 2 \d+ (.*)$').firstMatch(command);
     if (m == null && k == null) return;
     final text = (m?[5] ?? k![1]!)
@@ -354,7 +354,7 @@ Future<void> _lab(
   await play('front');
 
   String states() => 'pos=${DeskScannerChannel.posScanners.value} '
-      'keyboards=${[for (final k in DeskKeyboards.all) '${k.product}${k.isScanner ? '*' : ''}']} '
+      'keyboards=${[for (final k in DeskKeyboards.all) '${k.product}${k.isScanner ? '*' : ''} @${k.device}']} '
       'ports=${DeskBarcode.ports.toList()} front=${DeskScannerChannel.active.value}';
   bool posReady() => DeskScannerChannel.posScanners.value.values.any((s) => s == 'listening');
   bool keysReady() => DeskKeyboards.hasScanner;
@@ -368,6 +368,50 @@ Future<void> _lab(
     _same(DeskKeyboards.all.where((k) => k.product.contains('USB Keyboard')).every((k) => !k.isScanner),
         true, 'the ordinary keyboard is not a scanner');
     return states();
+  }, devices: true);
+
+  // ── whose scan is it ──
+  await _check('one scanner that sends each scan on two channels: once', () async {
+    await _until(() => DeskScannerChannel.posScanners.value.values.where((s) => s == 'listening').length == 3 &&
+        DeskKeyboards.all.any((k) => k.product.contains('Two Ways')), states, seconds: 40);
+    _labels.clear();
+    DeskBarcode.copies = 0;
+    await play('both 30 25 $codeA');
+    await _pause(1500);
+    _same((_labels.length, DeskBarcode.copies), (25, 25), 'scans, copies');
+    return '25 scans, 50 events';
+  }, devices: true);
+  await _check('two HID POS scanners read one product at the same instant: all count', () async {
+    _labels.clear();
+    DeskBarcode.copies = 0;
+    await Future.wait([
+      play('pos ]E0 25 60 $codeA', beside: true),
+      play('pos5 ]E0 25 60 $codeA', beside: true),
+    ]);
+    await _until(() => _labels.length >= 120, () => '${_labels.length} labels');
+    await _pause(1000);
+    _same((_labels.length, DeskBarcode.copies), (120, 0), 'scans, copies');
+    return null;
+  }, devices: true);
+  await _check('five scanners of every kind, one product, same instant: all count', () async {
+    _labels.clear();
+    DeskBarcode.copies = 0;
+    await Future.wait([
+      play('pos ]E0 40 40 $codeA', beside: true),
+      play('pos5 ]E0 40 40 $codeA', beside: true),
+      play('com CNCB0 40 40 $codeA\\r', beside: true),
+      play('keys 2 4 ${'$codeA\\r' * 40}', beside: true),
+      play('both 10 20 $codeA', beside: true),
+    ]);
+    await _until(() => _labels.length >= 180, () => '${_labels.length} labels', seconds: 30);
+    await _pause(1500);
+    _same((_labels.length, DeskBarcode.copies), (180, 20), 'scans, copies');
+    _same(_typed.text, '', 'field');
+    await play('pull 4');
+    await play('pull 5');
+    await _until(() => DeskScannerChannel.posScanners.value.length == 1 &&
+        !DeskKeyboards.all.any((k) => k.product.contains('Two Ways')), states, seconds: 30);
+    return '4 × 40 + 20';
   }, devices: true);
 
   // ── who typed ──
@@ -692,5 +736,89 @@ Future<void> _lab(
       for (final p in [a, cc]) num.parse('${(await inventory.getProduct(p))['stock']}').round(),
     ], [5000 - wants.$1 + 4 + 11, 5000 - wants.$3 + 7], 'stock');
     return null;
+  });
+
+  // ── batches: sold and returned by their labels, sessions side by side ──
+  await _check('batches: two sales and a return, each from its own batch', () async {
+    final sessions = c.read(desktopSessionsProvider.notifier);
+    final api = c.read(salesApiProvider);
+    const cd = '010628100000001417270630${'10'}CD-8';
+    Future<String> lots() async => [
+      for (final l in await inventory.productLots(a))
+        if ('${l['lot_number'] ?? ''}'.isNotEmpty)
+          '${l['lot_number']}=${num.parse('${l['remaining']}').toInt()}',
+    ].join(' ');
+    Future<int> stock() async => num.parse('${(await inventory.getProduct(a))['stock']}').round();
+    void top(Type page) {
+      final on = _elements().where((e) => e.widget.runtimeType == page);
+      if (on.isNotEmpty) Navigator.of(on.first, rootNavigator: true).popUntil((r) => r.isFirst);
+    }
+    top(ReturnCreatePage);
+    final before = await stock();
+    _same(await lots(), 'AB-7=3 CD-8=1', 'before');
+    Future<String> openSale() async {
+      sessions.open(DesktopSessionKind.sale);
+      router.go('/type');
+      await _pause(400);
+      router.go(RouteNames.salesAdd);
+      await _pause(1200);
+      return c.read(desktopSessionsProvider).activeId;
+    }
+    Future<String> issue() async {
+      final known = {for (final i in await api.saleInvoices()) '${(i as Map)['id']}'};
+      c.read(saleDraftProvider.notifier)
+        ..setCurrency('SAR')
+        ..setCustomer(SaleCustomer(id: customer.id, name: 'عميل المعمل'))
+        ..setPayMode(2);
+      await _pause(300);
+      await _press(AppLocalizations.t('saleIssue'));
+      for (var i = 0; i < 100; i++) {
+        await _pause(100);
+        for (final n in await api.saleInvoices()) {
+          final id = '${(n as Map)['id']}';
+          if (known.contains(id)) continue;
+          await _pause(600);
+          top(SaleInvoicePage);
+          return id;
+        }
+      }
+      throw StateError('not saved: ${c.read(saleDraftProvider.notifier).validateForIssue()} / ${_shown()}');
+    }
+    final one = await openSale();
+    await play('pos ]C1 100 1 $cd');
+    await play('keys 2 4 $gs1\\r');
+    await _until(() => sold()[a] == 2, () => 'first sale ${sold()}');
+    await openSale();
+    await play('com CNCB0 100 1 $gs1\\r');
+    await _until(() => sold()[a] == 1, () => 'second sale ${sold()}');
+    await issue();
+    _same(await lots(), 'AB-7=2 CD-8=1', 'after the second sale');
+    sessions.activate(one);
+    router.go('/type');
+    await _pause(400);
+    router.go(RouteNames.salesAdd);
+    await _pause(1200);
+    _same(sold()[a], 2.0, 'the first sale is as it was left');
+    final sale = await issue();
+    _same(await lots(), 'AB-7=1 CD-8=0', 'after both sales');
+    _same(await stock(), before - 3, 'stock');
+    sessions.open(DesktopSessionKind.saleReturn);
+    router.go('/type');
+    await _pause(400);
+    router.go(RouteNames.returnsAdd);
+    await _pause(1200);
+    await play('keys 2 4 ${(await api.getInvoice(sale))['invoice_number']}\\r');
+    await _until(() => c.read(returnDraftProvider) != null, () => 'invoice not opened');
+    await _pause(300);
+    await play('pos ]C1 100 1 $gs1');
+    await _until(() => c.read(returnDraftProvider)!.qty.values.any((q) => q == 1), () => 'nothing ticked');
+    await _press(AppLocalizations.t('retConfirm'));
+    final returns = c.read(returnsApiProvider);
+    for (var i = 0; i < 100 && (await returns.list(invoiceId: sale)).isEmpty; i++) {
+      await _pause(100);
+    }
+    _same(await lots(), 'AB-7=2 CD-8=0', 'the returned piece is back in its batch');
+    _same(await stock(), before - 2, 'stock');
+    return lots();
   });
 }

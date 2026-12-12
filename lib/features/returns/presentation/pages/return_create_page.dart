@@ -64,6 +64,8 @@ class _ReturnCreatePageState extends ConsumerState<ReturnCreatePage> {
   final Map<String, double> _returned = {}; // invoice_item_id -> qty
   final Map<String, double> _qty = {}; // invoice_item_id -> chosen qty
   final Map<String, bool> _restock = {}; // invoice_item_id -> restock
+  // invoice_item_id -> batches named by the scanned labels (computer)
+  final Map<String, List<DeskLotCount>> _lots = {};
   AccountCurrencyPick? _account;
   double? _rate; // 1 account currency = _rate invoice currency
   String _rateSource = 'same';
@@ -103,6 +105,7 @@ class _ReturnCreatePageState extends ConsumerState<ReturnCreatePage> {
             qty: {..._qty},
             restock: {..._restock},
             reason: _reasonCtrl.text,
+            lots: {..._lots},
             account: _account,
             rate: _rate,
             rateSource: _rateSource,
@@ -122,6 +125,7 @@ class _ReturnCreatePageState extends ConsumerState<ReturnCreatePage> {
       _returned.addAll(d.returned);
       _qty.addAll(d.qty);
       _restock.addAll(d.restock);
+      _lots.addAll(d.lots);
       _account = d.account;
       _rate = d.rate;
       _rateSource = d.rateSource;
@@ -530,7 +534,8 @@ class _ReturnCreatePageState extends ConsumerState<ReturnCreatePage> {
   /// Computer + barcode scanner (owner 11-12): with an invoice open, the
   /// scanned product's line gets one more returned piece; before that, the
   /// scanned invoice QR (or a product only one invoice has) opens directly.
-  Future<void> _onScan(String code) async {
+  Future<void> _onScan(DeskScan scan) async {
+    final code = scan.code;
     if (!_current || _saving || _loadingInvoice) return;
     final l10n = AppLocalizations.of(context);
     if (_invoice != null && _items.isNotEmpty) {
@@ -540,11 +545,16 @@ class _ReturnCreatePageState extends ConsumerState<ReturnCreatePage> {
         pid = (res['product'] as Map?)?['id']?.toString();
       } catch (_) {}
       if (!_current) return;
-      final line = pid == null
-          ? null
-          : _items.where((it) =>
-              '${it['product_id']}' == pid &&
-              (_qty['${it['id']}'] ?? 0) < _remaining(it)).firstOrNull;
+      final lines = pid == null
+          ? const <Map<String, dynamic>>[]
+          : [
+              for (final it in _items)
+                if ('${it['product_id']}' == pid &&
+                    (_qty['${it['id']}'] ?? 0) < _remaining(it))
+                  it,
+            ];
+      final line = await _lineOfLot(lines, deskLotOf(scan.gs1));
+      if (!_current || _saving) return;
       if (line == null) {
         unawaited(ScanSfx.error());
         _msg(l10n.translate('returnScanNotInInvoice'));
@@ -553,7 +563,11 @@ class _ReturnCreatePageState extends ConsumerState<ReturnCreatePage> {
       final id = '${line['id']}';
       unawaited(ScanSfx.success());
       setState(() {
-        _qty[id] = ((_qty[id] ?? 0) + 1).clamp(0, _remaining(line)).toDouble();
+        final before = _qty[id] ?? 0;
+        final after = (before + 1).clamp(0, _remaining(line)).toDouble();
+        _qty[id] = after;
+        _lots[id] = deskCountLot(_lots[id] ?? const [], scan.gs1,
+            after - before, quantity: before);
         _restock[id] = _restock[id] ?? true;
       });
       return;
@@ -581,6 +595,35 @@ class _ReturnCreatePageState extends ConsumerState<ReturnCreatePage> {
       return;
     }
     await _loadInvoiceById((chosen['id'] ?? '').toString());
+  }
+
+  /// The line a scanned piece belongs to: the one that holds the batch its
+  /// label names (a product can be on the invoice twice, one line a batch),
+  /// otherwise the first line of the product.
+  Future<Map<String, dynamic>?> _lineOfLot(
+      List<Map<String, dynamic>> lines, (String, String)? lot) async {
+    if (lot == null || lines.length < 2) return lines.firstOrNull;
+    var held = const <Map<String, dynamic>>[];
+    try {
+      held = await _source.lineLots('${_invoice!['id']}');
+    } catch (_) {}
+    Map<String, dynamic>? used;
+    for (final line in lines) {
+      final id = '${line['id']}';
+      var left = 0.0;
+      for (final l in held) {
+        if ('${l['invoice_item_id']}' == id &&
+            deskSameLot(lot, l['lot_number'], l['expiry_date'])) {
+          left += (l['quantity'] as num).toDouble();
+          used ??= line;
+        }
+      }
+      for (final l in _lots[id] ?? const <DeskLotCount>[]) {
+        if (deskSameLot(lot, l.lot, l.expiry)) left -= l.quantity;
+      }
+      if (left > 0) return line;
+    }
+    return used ?? lines.firstOrNull;
   }
 
   Future<void> _pickInvoice() async {
@@ -659,6 +702,7 @@ class _ReturnCreatePageState extends ConsumerState<ReturnCreatePage> {
           ..clear()
           ..addAll(returned);
         _qty.clear();
+        _lots.clear();
         _restock.clear();
         for (final it in _items) {
           final id = (it['id'] ?? '').toString();
@@ -724,6 +768,8 @@ class _ReturnCreatePageState extends ConsumerState<ReturnCreatePage> {
             'invoice_item_id': '${it['id']}',
             'quantity': _qty['${it['id']}'],
             'restock': _restock['${it['id']}'] ?? true,
+            if ((_lots['${it['id']}'] ?? const []).isNotEmpty)
+              'lot_scans': deskLotsBody(_lots['${it['id']}']!),
           },
       ],
       if (local != null) 'expected_refund_minor': (_cashRefund * 100).round(),
@@ -836,7 +882,7 @@ class _ReturnCreatePageState extends ConsumerState<ReturnCreatePage> {
 
   @override
   Widget build(BuildContext context) => DeskScanTarget(
-        onScan: _onScan,
+        onLabel: _onScan,
         child: _buildBody(context),
       );
 

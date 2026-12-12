@@ -65,13 +65,15 @@ class DeskBarcode {
     await DeskLearnedDevices.load();
     final serial = _serial = DeskSerialScanners(
       WindowsSerialBackend(),
-      (label, port, at) => submit(label, source: port, at: at),
+      (label, port, at) =>
+          submit(label, source: port.name, device: port.device, at: at),
     );
     Timer? soon;
     await DeskScannerChannel.start(
-      onPos: (raw, symbology, device, at) => submit(
+      onPos: (raw, symbology, scanner, device, at) => submit(
         raw,
-        source: 'pos:$device',
+        source: 'pos:$scanner',
+        device: device,
         symbology: symbology,
         at: at,
       ),
@@ -104,37 +106,59 @@ class DeskBarcode {
   @visibleForTesting
   static int realMs() => DateTime.now().millisecondsSinceEpoch;
 
-  static String? _lastRaw;
-  static String? _lastSource;
-  static int _lastAt = -100000;
+  /// Labels already counted, from devices that could send them again on
+  /// another of their channels.
+  static final _counted = <_Counted>[];
 
-  /// One label read by any scanner → the screen on top. The same label from
-  /// two channels at once (some devices send both) counts once; everything
-  /// one channel sends counts, however fast. [at] is when the label was
-  /// read: a busy app may handle many of them together. Returns whether a
-  /// screen took it.
+  /// Second copies left out so far (for checks).
+  static int copies = 0;
+
+  /// How late the other channel of a device may be (typing a long label).
+  static const _channelLag = 2000;
+
+  /// One label read by any scanner → the screen on top. Every scan counts,
+  /// also the same product read by two scanners at the same instant. Only
+  /// the second copy of one scan is left out: some scanners send each label
+  /// on two channels (say as a keyboard and on a COM port). [device] is the
+  /// physical device behind [source] as Windows knows it, and each label of
+  /// one channel stands for exactly one label of the other, so fast repeats
+  /// all count. Without a known device nothing is ever left out.
+  /// [at] is when the label was read: a busy app may handle many together.
+  /// Returns whether a screen took it.
   static bool submit(
     String raw, {
     String source = 'keyboard',
+    String device = '',
     String symbology = '',
     int? at,
   }) {
     final scan = DeskScan.parse(raw, symbology: symbology);
     if (scan.code.isEmpty) return false;
     final now = at ?? clockMs();
-    if (scan.raw == _lastRaw &&
-        source != _lastSource &&
-        (now - _lastAt).abs() < 120) {
-      return true;
+    final label = _sameLabel(scan);
+    if (device.isNotEmpty) {
+      _counted.removeWhere((c) => (now - c.at).abs() > _channelLag);
+      for (final c in _counted) {
+        if (c.device == device && c.label == label && c.channels.add(source)) {
+          copies++;
+          return true;
+        }
+      }
     }
     final target = _current();
     if (target == null) return false;
-    _lastRaw = scan.raw;
-    _lastSource = source;
-    _lastAt = now;
+    if (device.isNotEmpty) {
+      _counted.add(_Counted(device, label, now, {source}));
+    }
     target._deliver(scan);
     return true;
   }
+
+  /// One printed label, however a channel writes it: with or without the
+  /// separators, an item number in its short or long form.
+  static String _sameLabel(DeskScan scan) => scan.gs1 == null && gtinValid(scan.code)
+      ? scan.code.padLeft(14, '0')
+      : scan.raw.replaceAll(RegExp(r'[\x00-\x20]'), '');
 
   /// For tests: forget any half-read burst.
   @visibleForTesting
@@ -151,8 +175,7 @@ class DeskBarcode {
     reset();
     DeskKeyboards.reset();
     DeskLearnedDevices.ids.clear();
-    _lastRaw = _lastSource = null;
-    _lastAt = -100000;
+    _counted.clear();
   }
 
   static final _modifiers = {
@@ -235,13 +258,13 @@ class DeskBarcode {
       if (!gapOk || !_isLabel(label, device)) {
         // The pause had ended the label, before the app had time to see it.
         if (scanner && label.isNotEmpty) {
-          submit(label, source: _source(device), at: lastMs);
+          _read(label, device, lastMs);
         }
         return scanner;
       }
       if (!scanner) _takeBackFromField(typed);
       device?.sawScan();
-      submit(label, source: _source(device), at: now);
+      _read(label, device, now);
       return true; // the Enter is the scanner's, not the form's
     }
 
@@ -259,7 +282,7 @@ class DeskBarcode {
       final lastMs = b.lastMs;
       b.clear();
       if (swallow && _isLabel(label, device)) {
-        submit(label, source: _source(device), at: lastMs);
+        _read(label, device, lastMs);
       }
     }
     b
@@ -275,7 +298,7 @@ class DeskBarcode {
         final label = b.label;
         b.clear();
         if (_isLabel(label, device)) {
-          submit(label, source: _source(device), at: now);
+          _read(label, device, now);
         }
       });
     }
@@ -300,8 +323,12 @@ class DeskBarcode {
     return false;
   }
 
-  static String _source(DeskKeyboard? device) =>
-      device == null ? 'keyboard' : 'keyboard:${device.id}';
+  static void _read(String label, DeskKeyboard? device, int? at) => submit(
+    label,
+    source: device == null ? 'keyboard' : 'keyboard:${device.id}',
+    device: device?.device ?? '',
+    at: at,
+  );
 
   static bool _isLabel(String label, DeskKeyboard? device) {
     final length = label.trim().length;
@@ -359,6 +386,15 @@ class DeskBarcode {
     // Text input may land a moment after the key events.
     Timer(const Duration(milliseconds: 70), strip);
   }
+}
+
+/// A label counted once, and the channels of its device that have sent it.
+class _Counted {
+  _Counted(this.device, this.label, this.at, this.channels);
+  final String device;
+  final String label;
+  final int at;
+  final Set<String> channels;
 }
 
 /// The characters one device is sending.

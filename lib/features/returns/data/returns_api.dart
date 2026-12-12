@@ -97,6 +97,10 @@ class ReturnsApi {
     return _map(r.data);
   }
 
+  /// The batches behind each line of an invoice (kept by the device's books).
+  Future<List<Map<String, dynamic>>> lineLots(String invoiceId) async =>
+      const [];
+
   Future<List<dynamic>> bankAccounts() async {
 
     final r = await _client.get('/business/payment-options');

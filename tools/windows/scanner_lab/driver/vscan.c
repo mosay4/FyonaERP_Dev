@@ -11,7 +11,8 @@
 typedef struct { UCHAR len; UCHAR data[CONTROL_SIZE]; } REPORT;
 
 typedef struct {
-    ULONG kind;             // 1 HID POS scanner, 2 keyboard scanner, 3 keyboard
+    ULONG kind;             // 1 HID POS scanner, 2 keyboard scanner, 3 keyboard,
+                            // 4 one scanner that is both 1 and 2, 5 a second 1
     WDFDEVICE device;
     WDFQUEUE reads;
     WDFWAITLOCK lock;
@@ -43,6 +44,29 @@ static const UCHAR PosReport[] = {
 };
 
 static const UCHAR KeysReport[] = {
+    0x05, 0x01, 0x09, 0x06, 0xA1, 0x01, 0x85, 0x01,
+      0x05, 0x07, 0x19, 0xE0, 0x29, 0xE7, 0x15, 0x00, 0x25, 0x01,
+      0x75, 0x01, 0x95, 0x08, 0x81, 0x02,
+      0x95, 0x01, 0x75, 0x08, 0x81, 0x03,
+      0x95, 0x06, 0x75, 0x08, 0x15, 0x00, 0x25, 0x65,
+      0x05, 0x07, 0x19, 0x00, 0x29, 0x65, 0x81, 0x00,
+    0xC0,
+    CONTROL_COLLECTION
+};
+
+// Each label comes out of both collections.
+static const UCHAR BothReport[] = {
+    0x05, 0x8C, 0x09, 0x02, 0xA1, 0x01,
+      0x09, 0x12, 0xA1, 0x02, 0x85, 0x02,
+        0x15, 0x00, 0x26, 0xFF, 0x00, 0x75, 0x08,
+        0x95, 0x01, 0x05, 0x01, 0x09, 0x3B, 0x81, 0x02,             // byte count
+        0x95, 0x01, 0x05, 0x8C, 0x09, 0xFB, 0x81, 0x02,             // AIM id 1
+        0x09, 0xFC, 0x81, 0x02, 0x09, 0xFD, 0x81, 0x02,             // AIM id 2, 3
+        0x95, 0x38, 0x09, 0xFE, 0x82, 0x02, 0x01,                   // decoded data
+        0x25, 0x01, 0x75, 0x01, 0x95, 0x01, 0x09, 0xFF, 0x81, 0x02, // continued
+        0x95, 0x07, 0x81, 0x03,
+      0xC0,
+    0xC0,
     0x05, 0x01, 0x09, 0x06, 0xA1, 0x01, 0x85, 0x01,
       0x05, 0x07, 0x19, 0xE0, 0x29, 0xE7, 0x15, 0x00, 0x25, 0x01,
       0x75, 0x01, 0x95, 0x08, 0x81, 0x02,
@@ -117,7 +141,8 @@ static NTSTATUS Feature(PLAB c, WDFREQUEST request) {
 
 static NTSTATUS String(PLAB c, WDFREQUEST request) {
     static const PCWSTR product[] = {L"", L"FYONA Lab POS Device",
-        L"FYONA Lab Barcode Scanner", L"FYONA Lab USB Keyboard"};
+        L"FYONA Lab Barcode Scanner", L"FYONA Lab USB Keyboard",
+        L"FYONA Lab Barcode Scanner Two Ways", L"FYONA Lab POS Device Two"};
     WDFMEMORY in;
     size_t size = 0;
     PCWSTR s;
@@ -181,6 +206,7 @@ NTSTATUS EvtDeviceAdd(WDFDRIVER driver, PWDFDEVICE_INIT init) {
     WDFDEVICE device;
     WDFKEY key;
     PLAB c;
+    size_t size;
     NTSTATUS status;
     DECLARE_CONST_UNICODE_STRING(name, L"Kind");
     UNREFERENCED_PARAMETER(driver);
@@ -197,15 +223,18 @@ NTSTATUS EvtDeviceAdd(WDFDRIVER driver, PWDFDEVICE_INIT init) {
         WdfRegistryQueryULong(key, &name, &c->kind);
         WdfRegistryClose(key);
     }
-    if (c->kind < 1 || c->kind > 3) return STATUS_INVALID_PARAMETER;
-    c->report = c->kind == 1 ? PosReport : KeysReport;
+    if (c->kind < 1 || c->kind > 5) return STATUS_INVALID_PARAMETER;
+    switch (c->kind) {
+        case 1: case 5: c->report = PosReport; size = sizeof(PosReport); break;
+        case 4: c->report = BothReport; size = sizeof(BothReport); break;
+        default: c->report = KeysReport; size = sizeof(KeysReport); break;
+    }
     c->hid.bLength = sizeof(HID_DESCRIPTOR);
     c->hid.bDescriptorType = 0x21;
     c->hid.bcdHID = 0x0111;
     c->hid.bNumDescriptors = 1;
     c->hid.DescriptorList[0].bReportType = 0x22;
-    c->hid.DescriptorList[0].wReportLength =
-        (USHORT)(c->kind == 1 ? sizeof(PosReport) : sizeof(KeysReport));
+    c->hid.DescriptorList[0].wReportLength = (USHORT)size;
 
     WDF_OBJECT_ATTRIBUTES_INIT(&attributes);
     attributes.ParentObject = device;

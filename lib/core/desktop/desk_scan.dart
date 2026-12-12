@@ -334,3 +334,57 @@ String deskDecodeBytes(List<int> bytes) {
     return latin1.decode(bytes);
   }
 }
+
+/// How many pieces of a line were read from labels that name their batch
+/// (lot «''»: the label has only a date; expiry «''»: only a batch).
+typedef DeskLotCount = ({String lot, String expiry, double quantity});
+
+/// The batch a label names; null when it names none or it is not certain.
+(String, String)? deskLotOf(Gs1Data? gs1) {
+  final lot = gs1?.lot ?? '';
+  final expiry = gs1?.expiry?.toIso8601String().split('T').first ?? '';
+  return lot.isEmpty && expiry.isEmpty ? null : (lot, expiry);
+}
+
+/// [lots] of a line of [quantity] pieces after [add] more were scanned from
+/// a label. Pieces taken off the line by hand leave it last scanned first.
+List<DeskLotCount> deskCountLot(
+  List<DeskLotCount> lots,
+  Gs1Data? gs1,
+  double add, {
+  required double quantity,
+}) {
+  var room = quantity;
+  final out = <DeskLotCount>[];
+  for (final l in lots) {
+    if (room <= 0) break;
+    final n = l.quantity < room ? l.quantity : room;
+    out.add((lot: l.lot, expiry: l.expiry, quantity: n));
+    room -= n;
+  }
+  final named = deskLotOf(gs1);
+  if (named == null) return out;
+  final (lot, expiry) = named;
+  final at = out.indexWhere((l) => l.lot == lot && l.expiry == expiry);
+  if (at < 0) return [...out, (lot: lot, expiry: expiry, quantity: add)];
+  out[at] = (lot: lot, expiry: expiry, quantity: out[at].quantity + add);
+  return out;
+}
+
+/// The same for the books.
+List<Map<String, Object?>> deskLotsBody(List<DeskLotCount> lots) => [
+  for (final l in lots)
+    {
+      if (l.lot.isNotEmpty) 'lot_number': l.lot,
+      if (l.expiry.isNotEmpty) 'expiry_date': l.expiry,
+      'quantity': l.quantity,
+    },
+];
+
+/// Whether a batch in the books ([lot], [expiry]) is the one a label names.
+bool deskSameLot((String, String) named, Object? lot, Object? expiry) {
+  final date = '${expiry ?? ''}'.split('T').first;
+  if (named.$1 != '${lot ?? ''}') return false;
+  if (named.$1.isEmpty) return named.$2 == date;
+  return named.$2.isEmpty || date.isEmpty || named.$2 == date;
+}

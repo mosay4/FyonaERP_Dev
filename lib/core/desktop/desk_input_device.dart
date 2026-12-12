@@ -71,11 +71,19 @@ class DeskLearnedDevices {
 
 /// One keyboard-type device: a person's keyboard, or a scanner that types.
 class DeskKeyboard {
-  DeskKeyboard(this.id, {this.path = '', this.product = ''});
+  DeskKeyboard(
+    this.id, {
+    this.path = '',
+    this.product = '',
+    this.device = '',
+  });
 
   final int id;
   final String path;
   final String product;
+
+  /// The physical device (the same for every channel of one scanner).
+  final String device;
 
   /// The device itself says what it is.
   bool get named => deskNamesScanner(path, product);
@@ -135,7 +143,10 @@ class DeskKeyboards {
     final keep = {for (final d in list) d.id: d};
     _devices.removeWhere((id, _) => id != 0 && !keep.containsKey(id));
     for (final d in list) {
-      _devices.putIfAbsent(d.id, () => d);
+      // Known only by its number until now (a key came before the list), or
+      // the number belongs to another device since.
+      final known = _devices[d.id];
+      if (known == null || known.path != d.path) _devices[d.id] = d;
     }
   }
 
@@ -232,7 +243,13 @@ class DeskScannerChannel {
   static final posScanners = ValueNotifier<Map<String, String>>(const {});
 
   static Future<void> start({
-    required void Function(String raw, String symbology, String device, int? at)
+    required void Function(
+      String raw,
+      String symbology,
+      String scanner,
+      String device,
+      int? at,
+    )
     onPos,
     required void Function() onDevices,
   }) async {
@@ -251,6 +268,7 @@ class DeskScannerChannel {
             deskDecodeBytes(a['data'] as Uint8List),
             '${a['symbology']}',
             '${a['device']}',
+            '${a['physical'] ?? ''}',
             a['at'] as int?,
           );
         case 'posState':
@@ -282,6 +300,7 @@ class DeskScannerChannel {
           d['id'] as int,
           path: '${d['path']}',
           product: '${d['product']}',
+          device: '${d['physical'] ?? ''}',
         ),
     ]);
   }

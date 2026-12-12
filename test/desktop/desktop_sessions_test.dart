@@ -1,5 +1,7 @@
 // Computer edition (owner 11-12): invoice sessions keep their own drafts,
 // shortcuts never collide, and phones never enter the computer frame.
+import 'dart:convert';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -128,6 +130,24 @@ void main() {
   });
 
   group('shortcuts', () {
+    test('returns have their own, beside the invoices', () async {
+      expect(kDesktopDefaultShortcuts[DesktopAction.newSaleReturn]!.label, 'Ctrl + Shift + N');
+      expect(kDesktopDefaultShortcuts[DesktopAction.newPurchaseReturn]!.label, 'Ctrl + Shift + P');
+      // A merchant who already gave Ctrl+Shift+N to something else keeps it.
+      SharedPreferences.setMockInitialValues({
+        'desktop_shortcuts_v1': jsonEncode({
+          'enabled': true,
+          'keys': {'reports': kDesktopDefaultShortcuts[DesktopAction.newSaleReturn]!.toJson()},
+          'off': <String>[],
+        }),
+      });
+      final n = DesktopShortcutsNotifier();
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(n.state.isOn(DesktopAction.reports), isTrue);
+      expect(n.state.isOn(DesktopAction.newSaleReturn), isFalse);
+      expect(n.state.isOn(DesktopAction.newPurchaseReturn), isTrue);
+    });
+
     test('defaults are unique and all use Ctrl', () {
       final combos = kDesktopDefaultShortcuts.values.toList();
       expect(combos.toSet(), hasLength(combos.length));

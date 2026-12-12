@@ -14,6 +14,7 @@ final class CommerceIssueLine {
     this.isService = false,
     this.expiryDate,
     this.lotNumber,
+    this.lotScans = const [],
     this.image,
     this.newProduct,
     this.originalUnitMinor,
@@ -31,6 +32,10 @@ final class CommerceIssueLine {
   final bool isService;
   final String? expiryDate;
   final String? lotNumber;
+
+  /// Sales: the batches named by the labels that were scanned. They are
+  /// taken from stock first; the rest follows the usual order.
+  final List<CommerceLotScan> lotScans;
   final String? image;
   final Map<String, Object?>? newProduct;
   final int? originalUnitMinor;
@@ -61,11 +66,15 @@ final class CommerceReturnLine {
     required this.itemId,
     required this.quantity,
     this.restock = true,
+    this.lotScans = const [],
   });
 
   final String itemId;
   final String quantity;
   final bool restock;
+
+  /// The batches named by the labels of the returned goods.
+  final List<CommerceLotScan> lotScans;
 }
 
 /// Ordinary invoices and their returns, written atomically to SQLCipher with
@@ -133,6 +142,8 @@ extension BusinessCommerceSales on BusinessLedger {
             line.isService,
             line.expiryDate,
             line.lotNumber,
+            if (line.lotScans.isNotEmpty)
+              [for (final s in line.lotScans) s._key],
             if (line.newProduct != null) line.newProduct,
             if (line.priceCurrency != null || line.originalUnitMinor != null)
               [
@@ -467,7 +478,14 @@ extension BusinessCommerceSales on BusinessLedger {
         if (rememberAllowNegative || expectedRefundMinor != null)
           ['overdraft', rememberAllowNegative, expectedRefundMinor],
         if (expectedAccountCurrency != null) expectedAccountCurrency,
-        for (final line in lines) [line.itemId, line.quantity, line.restock],
+        for (final line in lines)
+          [
+            line.itemId,
+            line.quantity,
+            line.restock,
+            if (line.lotScans.isNotEmpty)
+              [for (final s in line.lotScans) s._key],
+          ],
       ],
       (txn, now) async {
         final header = (await txn.query(
@@ -947,6 +965,7 @@ extension BusinessCommerceSales on BusinessLedger {
         line.baseMicro,
         now,
         saleItemId: itemId,
+        scans: _lotScansBase(line.line.lotScans, line.factor4),
       );
       if (stockRow != null) {
         await txn.update(
@@ -991,11 +1010,14 @@ extension BusinessCommerceSales on BusinessLedger {
     DateTime now, {
     String? saleItemId,
     String? preferredPurchaseItem,
+    List<_LotScan> scans = const [],
   }) async {
     var pending = needMicro;
     // Oldest receipt first even when later stock has an earlier expiry.
     // A supplier return first draws from the referenced receipt, then from
     // the other available batches for the same product if necessary.
+    // A scanned label that names its batch is that batch, not a guess: it
+    // is taken first, up to what was scanned of it and what is left of it.
     final lots = await _availableInventoryLots(txn, branch, product,
         preferredPurchaseItem: preferredPurchaseItem);
     final sliceKey = saleItemId ?? preferredPurchaseItem ?? product;
@@ -1010,9 +1032,31 @@ extension BusinessCommerceSales on BusinessLedger {
           'currency': currency,
           'created_us': now.microsecondsSinceEpoch,
         });
+    final named = <Object?, int>{};
+    var free = needMicro;
+    for (final scan in scans) {
+      var wanted = min(scan.micro, free);
+      for (final lot in lots) {
+        if (wanted <= 0) break;
+        if (!_isScannedLot(lot, scan)) continue;
+        final id = lot['id'];
+        final take = min(
+          (lot['remaining_micro'] as int) - (named[id] ?? 0),
+          wanted,
+        );
+        if (take <= 0) continue;
+        named[id] = (named[id] ?? 0) + take;
+        wanted -= take;
+        free -= take;
+      }
+    }
     for (final lot in lots) {
       if (pending == 0) break;
-      final take = min(lot['remaining_micro'] as int, pending);
+      final own = named[lot['id']] ?? 0;
+      final more = min((lot['remaining_micro'] as int) - own, free);
+      final take = own + more;
+      if (take <= 0) continue;
+      free -= more;
       await txn.update(
         _commerceLots,
         {'remaining_micro': (lot['remaining_micro'] as int) - take},
@@ -1096,9 +1140,13 @@ extension BusinessCommerceSales on BusinessLedger {
       }
       if (supplier) {
         await _consumeCommerceLots(txn, branch, returnId, product, baseMicro,
-            now, preferredPurchaseItem: entry.line.itemId);
+            now, preferredPurchaseItem: entry.line.itemId,
+            scans: _lotScansBase(entry.line.lotScans,
+                (entry.item['factor_4'] as int?) ?? 10000));
       } else {
-        await _markRestoredSlices(txn, branch, entry.line.itemId, baseMicro);
+        await _markRestoredSlices(txn, branch, entry.line.itemId, baseMicro,
+            scans: _lotScansBase(entry.line.lotScans,
+                (entry.item['factor_4'] as int?) ?? 10000));
       }
     }
     await txn.insert(_commerceMovements, {
@@ -1474,6 +1522,18 @@ extension BusinessCommerceSales on BusinessLedger {
       );
     }
     if (supplier && growing) {
+      // More of the same line is more of the same batch (computer edition:
+      // the phones' books stay as they are).
+      final batch = DesktopEdition.enabled
+          ? (await txn.query(
+              _commerceLots,
+              columns: ['expiry_date', 'lot_number'],
+              where: 'branch_id = ? AND item_id = ?',
+              whereArgs: [branch, itemId],
+              orderBy: 'created_us, id',
+              limit: 1,
+            )).singleOrNull
+          : null;
       await _receiveInventoryBatch(
         txn, branch: branch,
         id: const Uuid().v5(commandId, 'fyona.commerce.adjust.lot.v1'),
@@ -1481,6 +1541,8 @@ extension BusinessCommerceSales on BusinessLedger {
         cost4: basePrice * 100, currency: header['currency'] as String,
         invoiceId: header['id'] as String, itemId: itemId,
         supplierId: header['party_id'] as String?, unitId: item['unit_id'] as String?,
+        expiryDate: batch?['expiry_date'] as String?,
+        lotNumber: batch?['lot_number'] as String?,
       );
     } else if (supplier) {
       await _consumeCommerceLots(

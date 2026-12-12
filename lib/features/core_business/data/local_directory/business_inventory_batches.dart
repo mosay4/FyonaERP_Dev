@@ -153,19 +153,62 @@ Future<void> _upgradeInventoryBatches(DatabaseExecutor db) async {
   }
 }
 
+/// How much of a line was read from labels that name their batch.
+final class CommerceLotScan {
+  const CommerceLotScan({required this.quantity, this.lotNumber, this.expiryDate});
+
+  /// In the line's own unit, as an exact decimal string.
+  final String quantity;
+  final String? lotNumber;
+
+  /// `YYYY-MM-DD`
+  final String? expiryDate;
+
+  List<Object?> get _key => [lotNumber, expiryDate, quantity];
+}
+
+/// The same scans in base units, as the batches are kept.
+typedef _LotScan = ({String? lot, String? expiry, int micro});
+
+List<_LotScan> _lotScansBase(List<CommerceLotScan> scans, int factor4) => [
+  for (final s in scans)
+    if ((s.lotNumber ?? '').isNotEmpty || (s.expiryDate ?? '').isNotEmpty)
+      (
+        lot: s.lotNumber,
+        expiry: s.expiryDate,
+        micro: _commerceRatioRound(
+          BigInt.from(_commerceMicro(s.quantity)) * BigInt.from(factor4),
+          BigInt.from(10000),
+        ),
+      ),
+];
+
+/// The batch a label names. A date the label or the receipt does not carry
+/// is no contradiction; two different dates are two batches.
+bool _isScannedLot(_CommerceRow lot, _LotScan scan) {
+  final number = lot['lot_number'] as String?;
+  final expiry = (lot['expiry_date'] as String?)?.split('T').first;
+  if ((number ?? '') != (scan.lot ?? '')) return false;
+  if ((scan.lot ?? '').isEmpty) return expiry == scan.expiry;
+  return scan.expiry == null || expiry == null || expiry == scan.expiry;
+}
+
 /// When [before] is supplied during v7 upgrade, the physical restoration
 /// already happened. Mark the old allocations only; never post the stock again.
+/// [scans]: the batches named by the labels of the returned goods come back
+/// first, each up to what this line took from it.
 Future<void> _markRestoredSlices(
   DatabaseExecutor db,
   String branch,
   String item,
   int pending, {
   int? before,
+  List<_LotScan> scans = const [],
 }) async {
   final rows = await db.rawQuery(
     '''
     SELECT c.id, c.lot_id, c.quantity_micro - c.restored_micro AS available,
-      l.remaining_micro, l.received_micro
+      l.remaining_micro, l.received_micro, l.lot_number, l.expiry_date
     FROM $_commerceConsumptions c JOIN $_commerceLots l
       ON l.branch_id = c.branch_id AND l.id = c.lot_id
     WHERE c.branch_id = ? AND c.item_id = ? AND c.quantity_micro > c.restored_micro
@@ -175,17 +218,19 @@ Future<void> _markRestoredSlices(
     [branch, item, ?before],
   );
   final capacity = <String, int>{};
-  for (final row in rows) {
-    if (pending <= 0) break;
+  final credited = <Object?, int>{};
+  Future<int> restore(_CommerceRow row, int wanted) async {
     final lot = row['lot_id'] as String;
-    var credit = min(row['available'] as int, pending);
+    final done = credited[row['id']] ?? 0;
+    var credit = min((row['available'] as int) - done, wanted);
+    if (credit <= 0) return 0;
     if (before == null) {
       final room = capacity.putIfAbsent(
         lot,
         () => (row['received_micro'] as int) - (row['remaining_micro'] as int),
       );
       credit = min(credit, room);
-      if (credit == 0) continue;
+      if (credit <= 0) return 0;
       await db.rawUpdate(
         '''
         UPDATE $_commerceLots SET remaining_micro = remaining_micro + ?
@@ -202,7 +247,23 @@ Future<void> _markRestoredSlices(
     ''',
       [credit, branch, row['id']],
     );
-    pending -= credit;
+    credited[row['id']] = done + credit;
+    return credit;
+  }
+
+  for (final scan in scans) {
+    var named = min(scan.micro, pending);
+    for (final row in rows) {
+      if (named <= 0) break;
+      if (!_isScannedLot(row, scan)) continue;
+      final credit = await restore(row, named);
+      named -= credit;
+      pending -= credit;
+    }
+  }
+  for (final row in rows) {
+    if (pending <= 0) break;
+    pending -= await restore(row, pending);
   }
 }
 
@@ -214,7 +275,8 @@ Future<List<_CommerceRow>> _availableInventoryLots(
   int? receivedBeforeUs,
 }) => db.rawQuery(
   '''
-  SELECT l.id, l.remaining_micro, l.unit_cost_4, l.currency
+  SELECT l.id, l.remaining_micro, l.unit_cost_4, l.currency,
+    l.lot_number, l.expiry_date
   FROM $_commerceLots l
   LEFT JOIN $_commerceLots receipt ON receipt.branch_id = l.branch_id
     AND receipt.id = l.receipt_lot_id

@@ -7278,6 +7278,8 @@
   "deskGroupWindow": "Window",
   "deskAct_newSale": "New sale invoice session",
   "deskAct_newPurchase": "New purchase invoice session",
+  "deskAct_newSaleReturn": "New customer return session",
+  "deskAct_newPurchaseReturn": "New supplier return session",
   "deskAct_closeSession": "Close the current session",
   "deskAct_nextSession": "Next session",
   "deskAct_home": "Home",

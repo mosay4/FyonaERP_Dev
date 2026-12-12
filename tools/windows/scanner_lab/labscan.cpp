@@ -1,9 +1,11 @@
 // Plays the lab's devices (test machines only). One command a line on stdin,
 // one «ok …» or «bad …» a line on stdout. Texts use \r \t \\ \xHH.
 //   pos <AIM id> <gap ms> <count> <text>   scans of the HID POS scanner
+//   pos5 …                                 the same, of the second HID POS one
+//   both <gap ms> <count> <text>           the scanner that sends on two channels
 //   keys <2|3> <gap ms> <text>             keys of the scanner / the keyboard
 //   com <port> <gap ms> <count> <text>     bytes written to a port
-//   pull <1|2>                            the device is pulled out
+//   pull <kind>                            the device is pulled out
 //   comon <port> | comoff <port>          the COM scanner is there / gone
 //   close                                 closes FYONA's window
 //   hold <port> | drop                     another program takes a port
@@ -107,7 +109,7 @@ static std::string Unescape(const std::string& s) {
   return out;
 }
 
-static bool Pos(const std::string& aim, const std::string& text) {
+static bool Pos(int kind, const std::string& aim, const std::string& text) {
   for (size_t at = 0; at < text.size(); at += 56) {
     const size_t n = (std::min)(text.size() - at, static_cast<size_t>(56));
     std::vector<BYTE> r(62);
@@ -116,7 +118,7 @@ static bool Pos(const std::string& aim, const std::string& text) {
     for (size_t i = 0; i < 3 && i < aim.size(); i++) r[2 + i] = aim[i];
     memcpy(&r[5], text.data() + at, n);
     r[61] = at + n < text.size() ? 1 : 0;
-    if (!Report(1, r)) return false;
+    if (!Report(kind, r)) return false;
   }
   return true;
 }
@@ -206,12 +208,22 @@ static std::string Do(const std::string& line) {
   std::string cmd, text;
   in >> cmd;
   const auto rest = [&] { std::getline(in, text); if (!text.empty()) text.erase(0, 1); text = Unescape(text); };
-  if (cmd == "pos" || cmd == "com") {
+  if (cmd == "both") {   // one scanner, each label on its two channels
+    double gap; int count;
+    in >> gap >> count;
+    rest();
+    for (int i = 0; i < count; i++) {
+      if (!Pos(4, "]E0", text) || !Keys(4, 4, text + "\r")) return "bad both " + std::to_string(GetLastError());
+      if (gap > 0) Pause(gap);
+    }
+    return "ok";
+  }
+  if (cmd == "pos" || cmd == "pos5" || cmd == "com") {
     std::string who; double gap; int count;
     in >> who >> gap >> count;
     rest();
     for (int i = 0; i < count; i++) {
-      if (!(cmd == "pos" ? Pos(who, text) : Com(who, text))) return "bad " + cmd + " " + std::to_string(GetLastError());
+      if (!(cmd == "com" ? Com(who, text) : Pos(cmd == "pos" ? 1 : 5, who, text))) return "bad " + cmd + " " + std::to_string(GetLastError());
       if (gap > 0) Pause(gap);
     }
     return "ok";

@@ -114,7 +114,8 @@ class _SaleItemsSectionState extends ConsumerState<SaleItemsSection> {
   /// invoice adds to its quantity instead of a second line. Only a plain
   /// line (same product and unit, no lot/expiry/new product) is merged;
   /// prices and totals stay the line's own.
-  bool _bumpScannedLine(String? productId, String? unitId, double add) {
+  bool _bumpScannedLine(
+      String? productId, String? unitId, double add, Gs1Data? gs1) {
     if (productId == null) return false;
     final notifier = ref.read(saleDraftProvider.notifier);
     final items = ref.read(saleDraftProvider).items;
@@ -125,14 +126,20 @@ class _SaleItemsSectionState extends ConsumerState<SaleItemsSection> {
           it.newProduct == null &&
           it.lotNumber == null &&
           it.expiryDate == null) {
-        notifier.updateItem(i, it.copyWith(quantity: it.quantity + add));
+        notifier.updateItem(
+            i,
+            it.copyWith(
+              quantity: it.quantity + add,
+              lotScans:
+                  deskCountLot(it.lotScans, gs1, add, quantity: it.quantity),
+            ));
         return true;
       }
     }
     return false;
   }
 
-  Future<void> _addByBarcode({bool sound = false}) async {
+  Future<void> _addByBarcode({bool sound = false, Gs1Data? gs1}) async {
     final code = _barcodeCtrl.text.trim();
     if (code.isEmpty) return;
     final l10n = AppLocalizations.of(context);
@@ -142,7 +149,7 @@ class _SaleItemsSectionState extends ConsumerState<SaleItemsSection> {
       final p = Map<String, dynamic>.from(res['product'] as Map);
       final u = Map<String, dynamic>.from(res['unit'] as Map);
       if (sound && _bumpScannedLine(p['id']?.toString(), u['id']?.toString(),
-          (res['suggested_quantity'] as num?)?.toDouble() ?? 1)) {
+          (res['suggested_quantity'] as num?)?.toDouble() ?? 1, gs1)) {
         _barcodeCtrl.clear();
         unawaited(ScanSfx.success());
         return;
@@ -157,6 +164,9 @@ class _SaleItemsSectionState extends ConsumerState<SaleItemsSection> {
             unitPrice: (res['suggested_price'] as num?)?.toDouble() ?? 0,
             isService: p['is_service'] == true,
             stock: asDoubleValue(p['stock']),
+            lotScans: deskCountLot(const [], gs1,
+                (res['suggested_quantity'] as num?)?.toDouble() ?? 1,
+                quantity: 0),
           ));
       _barcodeCtrl.clear();
       if (sound) unawaited(ScanSfx.success());
@@ -651,9 +661,9 @@ class _SaleItemsSectionState extends ConsumerState<SaleItemsSection> {
   Widget build(BuildContext context) => DeskScanTarget(
         // Computer + barcode scanner (owner 11-12): a scan adds the product
         // straight to the invoice — no picker, no window.
-        onScan: (code) async {
-          _barcodeCtrl.text = code;
-          await _addByBarcode(sound: true);
+        onLabel: (scan) async {
+          _barcodeCtrl.text = scan.code;
+          await _addByBarcode(sound: true, gs1: scan.gs1);
         },
         child: _buildBody(context),
       );

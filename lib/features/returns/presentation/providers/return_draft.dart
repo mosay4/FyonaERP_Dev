@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../../core/desktop/desk_scan.dart';
 import '../../../sales/presentation/widgets/sale_payment_section.dart'
     show AccountCurrencyPick;
 import '../../data/returns_api.dart';
@@ -17,6 +18,7 @@ class ReturnDraft {
     required this.qty,
     required this.restock,
     required this.reason,
+    this.lots = const {},
     this.account,
     this.rate,
     this.rateSource = 'same',
@@ -33,6 +35,9 @@ class ReturnDraft {
   final Map<String, double> qty;
   final Map<String, bool> restock;
   final String reason;
+
+  /// The batches named by the scanned labels, by invoice line.
+  final Map<String, List<DeskLotCount>> lots;
   final AccountCurrencyPick? account;
   final double? rate;
   final String rateSource;

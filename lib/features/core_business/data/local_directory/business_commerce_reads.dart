@@ -262,6 +262,53 @@ extension BusinessCommerceReads on BusinessLedger {
     });
   }
 
+  /// The batches behind each line of an invoice, with what can still come
+  /// back of each (in the line's own unit). Sales: what the line took from
+  /// stock; purchases: what is left of what it brought in.
+  Future<List<Map<String, dynamic>>> commerceLineLots(
+    BusinessLedgerAccess access,
+    BusinessInvoiceKind kind,
+    String invoiceId,
+  ) {
+    final branch = _branch(
+      access,
+      kind == BusinessInvoiceKind.purchase
+          ? BusinessLedgerAction.readPurchaseInvoice
+          : BusinessLedgerAction.readSaleInvoice,
+    );
+    return _directory._transaction((txn) async {
+      final rows = await txn.rawQuery(
+        '''
+        SELECT i.id AS item_id, i.factor_4, l.lot_number, l.expiry_date,
+          ${kind == BusinessInvoiceKind.purchase ? 'l.remaining_micro' : 'c.quantity_micro - c.restored_micro'} AS micro
+        FROM $_commerceInvoices h
+        JOIN $_commerceLines i ON i.branch_id = h.branch_id AND i.invoice_id = h.id
+        ${kind == BusinessInvoiceKind.purchase ? '' : 'JOIN $_commerceConsumptions c ON c.branch_id = i.branch_id AND c.item_id = i.id'}
+        JOIN $_commerceLots l ON l.branch_id = i.branch_id
+          AND ${kind == BusinessInvoiceKind.purchase ? 'l.item_id = i.id' : 'l.id = c.lot_id'}
+        WHERE h.branch_id = ? AND h.id = ? AND h.invoice_type = ?
+          AND h.deleted_us IS NULL
+          AND (l.lot_number IS NOT NULL OR l.expiry_date IS NOT NULL)
+        ORDER BY i.rowid, l.created_us, l.id
+        ''',
+        [branch, invoiceId, kind.name],
+      );
+      return [
+        for (final r in rows)
+          {
+            'invoice_item_id': r['item_id'],
+            'lot_number': r['lot_number'],
+            'expiry_date': r['expiry_date'],
+            'quantity':
+                (r['micro'] as int) /
+                1000000 *
+                10000 /
+                ((r['factor_4'] as int?) ?? 10000),
+          },
+      ];
+    });
+  }
+
   /// Resolve one return by id across both kinds, for the return detail screen.
   Future<Map<String, dynamic>?> commerceReturnById(
     BusinessLedgerAccess access,

@@ -156,6 +156,10 @@ class _DesktopFrameState extends ConsumerState<DesktopFrame> {
         _openSession(DesktopSessionKind.sale);
       case DesktopAction.newPurchase:
         _openSession(DesktopSessionKind.purchase);
+      case DesktopAction.newSaleReturn:
+        _openSession(DesktopSessionKind.saleReturn);
+      case DesktopAction.newPurchaseReturn:
+        _openSession(DesktopSessionKind.purchaseReturn);
       case DesktopAction.closeSession:
         await _closeSession(ref.read(desktopSessionsProvider).activeId);
       case DesktopAction.nextSession:
@@ -1089,11 +1093,11 @@ class _SessionBar extends ConsumerWidget {
                           'bizReturns',
                           size: 20,
                         ),
-                        label: l10n.translate(
-                          kind == DesktopSessionKind.saleReturn
-                              ? 'retCustomerReturn'
-                              : 'retSupplierReturn',
-                        ),
+                        label: kind == DesktopSessionKind.saleReturn
+                            ? l10n.translate('retCustomerReturn') +
+                                  hint(DesktopAction.newSaleReturn)
+                            : l10n.translate('retSupplierReturn') +
+                                  hint(DesktopAction.newPurchaseReturn),
                       ),
                     ),
             ],

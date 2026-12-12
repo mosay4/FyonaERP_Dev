@@ -12,6 +12,8 @@ on:
       - 'lib/features/returns/**'
       - 'lib/features/purchases/**'
       - 'lib/features/sales/**'
+      - 'lib/features/core_business/data/**'
+      - 'test/business_lot_tracking_test.dart'
       - 'tools/windows/scanner_lab/**'
       - '.github/workflows/windows-scanners.yml'
   workflow_dispatch:
@@ -75,6 +77,40 @@ jobs:
             com
             labscan.exe
           retention-days: 3
+
+  # Batches, several devices offline, conflicts between them: the encrypted
+  # store and the sync engine themselves, on both Windows versions.
+  engine:
+    name: Batches and offline devices on ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - shell: bash
+        run: >-
+          flutter test --no-pub -r expanded
+          --dart-define=FYONA_DIRECTORY_PILOT=true
+          --dart-define=FYONA_DIRECTORY_PILOT_SIGNUP=true
+          --dart-define=FYONA_BUSINESS_CASH_RELAY_QA=true
+          --dart-define=FYONA_BUSINESS_LEDGER_QA=true
+          test/business_lot_tracking_test.dart
+          test/business_sync_engine_test.dart
+          test/business_sync_convergence_test.dart
+          test/business_commerce_sales_test.dart
+          test/desktop/desk_barcode_protocols_test.dart
+          test/desktop/desk_return_sessions_test.dart
+          test/desktop/desk_purchase_lot_test.dart
+          test/desktop/desk_gs1_test.dart
 
   app:
     name: Build the app
@@ -158,7 +194,7 @@ jobs:
             }
           }
           '@
-          foreach ($id in 'root\FyonaLabPos','root\FyonaLabKeys','root\FyonaLabHand') { [Dev]::Add($id, $inf.FullName); "added $id" }
+          foreach ($id in 'root\FyonaLabPos','root\FyonaLabKeys','root\FyonaLabHand','root\FyonaLabBoth','root\FyonaLabSecond') { [Dev]::Add($id, $inf.FullName); "added $id" }
           Push-Location lab\com
           .\setupc.exe --silent install PortName=COM20,PlugInMode=yes -
           .\setupc.exe --silent list
