@@ -743,11 +743,11 @@ Future<void> _lab(
     final sessions = c.read(desktopSessionsProvider.notifier);
     final api = c.read(salesApiProvider);
     const cd = '010628100000001417270630${'10'}CD-8';
-    Future<String> lots() async => [
+    Future<String> lots() async => ([
       for (final l in await inventory.productLots(a))
         if ('${l['lot_number'] ?? ''}'.isNotEmpty)
           '${l['lot_number']}=${num.parse('${l['remaining']}').toInt()}',
-    ].join(' ');
+    ]..sort()).join(' ');
     Future<int> stock() async => num.parse('${(await inventory.getProduct(a))['stock']}').round();
     void top(Type page) {
       final on = _elements().where((e) => e.widget.runtimeType == page);
